@@ -1,0 +1,136 @@
+@import "tailwindcss";
+@import "@heroui/styles";
+
+@theme inline {
+  --font-sans:
+    ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial,
+    "Noto Sans", sans-serif;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-surface: var(--surface);
+  --color-surface-foreground: var(--surface-foreground);
+  --color-surface-secondary: var(--surface-secondary);
+  --color-surface-secondary-foreground: var(--surface-secondary-foreground);
+  --color-surface-tertiary: var(--surface-tertiary);
+  --color-surface-tertiary-foreground: var(--surface-tertiary-foreground);
+  --color-overlay: var(--overlay);
+  --color-overlay-foreground: var(--overlay-foreground);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-soft-foreground: var(--accent-soft-foreground);
+  --color-default: var(--default);
+  --color-default-foreground: var(--default-foreground);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-danger: var(--danger);
+  --color-danger-foreground: var(--danger-foreground);
+  --color-border: var(--border);
+  --color-separator: var(--separator);
+  --color-focus: var(--focus);
+  --color-link: var(--link);
+  --radius-lg: var(--radius);
+}
+
+:root {
+  --radius: 0.75rem;
+
+  --background: oklch(97.02% 0.0151 305);
+  --foreground: oklch(21.03% 0.0059 305);
+
+  --surface: oklch(100% 0.01 305);
+  --surface-foreground: oklch(21.03% 0.01 305);
+  --surface-secondary: oklch(95.24% 0.016 305);
+  --surface-secondary-foreground: oklch(21.03% 0.02 305);
+  --surface-tertiary: oklch(93.73% 0.016 305);
+  --surface-tertiary-foreground: oklch(21.03% 0.02 305);
+
+  --overlay: oklch(100% 0.0045 305);
+  --overlay-foreground: oklch(21.03% 0.0059 305);
+  --backdrop: oklch(0% 0 0 / 20%);
+
+  --muted: oklch(55.17% 0.0302 305);
+  --default: oklch(94% 0.0151 305);
+  --default-foreground: oklch(21.03% 0.0059 305);
+
+  --accent: oklch(77% 0.13 305);
+  --accent-foreground: oklch(15% 0.026 305);
+  --accent-soft: oklch(92% 0.05 305);
+  --accent-soft-foreground: oklch(38% 0.12 305);
+
+  --success: oklch(73.29% 0.1993 156.95);
+  --success-foreground: oklch(21.03% 0.0059 156.95);
+  --warning: oklch(78.19% 0.1633 78.47);
+  --warning-foreground: oklch(21.03% 0.0059 78.47);
+  --danger: oklch(65.32% 0.2398 31.88);
+  --danger-foreground: oklch(99.11% 0 0);
+
+  --border: oklch(90% 0.0151 305);
+  --separator: oklch(82% 0.0151 305);
+  --focus: oklch(77% 0.13 305);
+  --link: oklch(62% 0.17 310);
+
+  --field-background: oklch(100% 0.0076 305);
+  --field-foreground: oklch(21.03% 0.0059 305);
+  --field-placeholder: var(--muted);
+  --field-border: oklch(90% 0.0151 305);
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+
+  html {
+    scroll-behavior: smooth;
+  }
+
+  body {
+    min-height: 100dvh;
+    background:
+      radial-gradient(1200px 600px at 100% -10%, oklch(92% 0.06 320 / 55%), transparent 60%),
+      radial-gradient(900px 500px at -10% 10%, oklch(94% 0.05 285 / 60%), transparent 55%),
+      var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  ::selection {
+    background: var(--accent-soft);
+    color: var(--accent-soft-foreground);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+}
+
+@utility app-shell {
+  margin-inline: auto;
+  width: 100%;
+  max-width: 72rem;
+  padding-inline: 1rem;
+}
+
+@utility card-soft {
+  border-radius: 1.25rem;
+  border: 1px solid var(--border);
+  background: color-mix(in oklab, var(--surface) 88%, transparent);
+  box-shadow: 0 18px 40px -28px oklch(30% 0.08 305 / 45%);
+  backdrop-filter: blur(10px);
+}
+
+@utility focus-ring {
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+
+  &:focus-visible {
+    outline-color: var(--focus);
+  }
+}
