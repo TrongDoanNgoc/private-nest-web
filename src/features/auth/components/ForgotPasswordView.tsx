@@ -12,6 +12,7 @@ import { type ForgotPasswordFormValues, forgotPasswordSchema } from '@/features/
 import { isSupabaseConfigured } from '@/lib/env'
 import { t } from '@/lib/i18n'
 import { safeNextPath } from '@/lib/navigation'
+import { serializeAuthNext } from '@/lib/searchParams'
 
 export function ForgotPasswordView({ next }: { next: string }) {
   const forgot = useForgotPassword()
@@ -28,7 +29,7 @@ export function ForgotPasswordView({ next }: { next: string }) {
         footer={
           <Link
             className="font-medium text-accent-soft-foreground underline underline-offset-2"
-            href={`/login?next=${encodeURIComponent(safeNextPath(next))}`}
+            href={serializeAuthNext('/login', { next })}
           >
             {t('common.back')}
           </Link>
@@ -52,7 +53,7 @@ export function ForgotPasswordView({ next }: { next: string }) {
       footer={
         <Link
           className="font-medium text-accent-soft-foreground underline underline-offset-2"
-          href={`/login?next=${encodeURIComponent(safeNextPath(next))}`}
+          href={serializeAuthNext('/login', { next })}
         >
           {t('common.back')}
         </Link>

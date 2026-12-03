@@ -13,6 +13,7 @@ import { type ResetPasswordFormValues, resetPasswordSchema } from '@/features/au
 import { isSupabaseConfigured } from '@/lib/env'
 import { t } from '@/lib/i18n'
 import { safeNextPath } from '@/lib/navigation'
+import { serializeAuthNext } from '@/lib/searchParams'
 
 export function ResetPasswordView({ next, recovery }: { next: string; recovery: boolean }) {
   const { data: user, isLoading } = useAuthUser()
@@ -29,7 +30,7 @@ export function ResetPasswordView({ next, recovery }: { next: string; recovery: 
         footer={
           <Link
             className="font-medium text-accent-soft-foreground underline underline-offset-2"
-            href={`/forgot-password?next=${encodeURIComponent(safeNextPath(next))}`}
+            href={serializeAuthNext('/forgot-password', { next })}
           >
             {t('auth.forgot_password')}
           </Link>
@@ -64,7 +65,7 @@ export function ResetPasswordView({ next, recovery }: { next: string; recovery: 
         footer={
           <Link
             className="font-medium text-accent-soft-foreground underline underline-offset-2"
-            href={`/forgot-password?next=${encodeURIComponent(safeNextPath(next))}`}
+            href={serializeAuthNext('/forgot-password', { next })}
           >
             {t('auth.forgot_password')}
           </Link>

@@ -5,6 +5,7 @@ import { ConfigBanner } from '@/components/ui/ConfigBanner'
 import { InviteView } from '@/features/invite/components/InviteView'
 import { inviteContinuation } from '@/lib/continuation'
 import { t } from '@/lib/i18n'
+import { serializeAuthNext } from '@/lib/searchParams'
 
 export const metadata: Metadata = {
   title: 'Lời mời ghép đôi · Private Nest',
@@ -14,7 +15,7 @@ export const metadata: Metadata = {
 export default async function InvitePage({ params }: { params: Promise<{ token: string }> }) {
   const { token } = await params
   const continuation = inviteContinuation(token)
-  const loginHref = continuation ? `/login?next=${encodeURIComponent(continuation)}` : '/login'
+  const loginHref = continuation ? serializeAuthNext('/login', { next: continuation }) : '/login'
 
   return (
     <div className="flex min-h-dvh flex-col">

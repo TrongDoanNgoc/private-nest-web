@@ -17,6 +17,7 @@ import { inviteContinuation } from '@/lib/continuation'
 import { toAppError } from '@/lib/errors'
 import { formatDate } from '@/lib/format'
 import { t } from '@/lib/i18n'
+import { serializeAuthNext } from '@/lib/searchParams'
 import { isSameVerifiedViewer } from '@/lib/viewer'
 
 type FailureReason =
@@ -104,8 +105,8 @@ export function InviteView({ token }: { token: string }) {
   const [roleGate, setRoleGate] = useState<RoleGate>('none')
 
   const continuation = inviteContinuation(token) ?? '/home'
-  const loginHref = `/login?next=${encodeURIComponent(continuation)}`
-  const registerHref = `/register?next=${encodeURIComponent(continuation)}`
+  const loginHref = serializeAuthNext('/login', { next: continuation })
+  const registerHref = serializeAuthNext('/register', { next: continuation })
   const appLink = `homemind://crush/join?token=${encodeURIComponent(token)}`
 
   useEffect(() => {

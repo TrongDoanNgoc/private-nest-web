@@ -1,7 +1,7 @@
 import type { Metadata } from 'next'
 import { LoginView } from '@/features/auth/components/LoginView'
 import { safeNextPath } from '@/lib/navigation'
-import { firstParam } from '@/lib/searchParams'
+import { loadAuthSearchParams } from '@/lib/searchParams'
 
 export const metadata: Metadata = { title: 'Đăng nhập' }
 
@@ -14,12 +14,12 @@ export default async function LoginPage({
     auth_error?: string | string[]
   }>
 }) {
-  const params = await searchParams
+  const params = await loadAuthSearchParams(searchParams)
   return (
     <LoginView
-      authError={firstParam(params.auth_error) === '1'}
-      next={safeNextPath(firstParam(params.next))}
-      resetDone={firstParam(params.reset) === '1'}
+      authError={params.auth_error === '1'}
+      next={safeNextPath(params.next)}
+      resetDone={params.reset === '1'}
     />
   )
 }

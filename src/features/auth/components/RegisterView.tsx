@@ -13,6 +13,7 @@ import { type RegisterFormValues, registerSchema } from '@/features/auth/schema'
 import { buildAuthCallbackUrl, isSupabaseConfigured } from '@/lib/env'
 import { t } from '@/lib/i18n'
 import { safeNextPath } from '@/lib/navigation'
+import { serializeAuthNext } from '@/lib/searchParams'
 import { getSupabaseBrowserClient } from '@/lib/supabase/client'
 
 export function RegisterView({ next }: { next: string }) {
@@ -50,7 +51,7 @@ export function RegisterView({ next }: { next: string }) {
         footer={
           <Link
             className="font-medium text-accent-soft-foreground underline underline-offset-2"
-            href={`/login?next=${encodeURIComponent(safeNextPath(next))}`}
+            href={serializeAuthNext('/login', { next })}
           >
             {t('common.login')}
           </Link>
@@ -97,7 +98,7 @@ export function RegisterView({ next }: { next: string }) {
           {t('auth.have_account')}{' '}
           <Link
             className="font-medium text-accent-soft-foreground underline underline-offset-2"
-            href={`/login?next=${encodeURIComponent(safeNextPath(next))}`}
+            href={serializeAuthNext('/login', { next })}
           >
             {t('common.login')}
           </Link>
