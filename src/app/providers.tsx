@@ -5,7 +5,13 @@ import { type ReactNode, useState } from 'react'
 import { AuthOutcomeTracker } from '@/features/auth/components/AuthOutcomeTracker'
 import { AuthSessionWatcher } from '@/features/auth/components/AuthSessionWatcher'
 
-export function Providers({ children }: { children: ReactNode }) {
+export function Providers({
+  children,
+  oauthProvider,
+}: {
+  children: ReactNode
+  oauthProvider: string | null
+}) {
   const [queryClient] = useState(
     () =>
       new QueryClient({
@@ -21,7 +27,7 @@ export function Providers({ children }: { children: ReactNode }) {
 
   return (
     <QueryClientProvider client={queryClient}>
-      <AuthOutcomeTracker />
+      <AuthOutcomeTracker provider={oauthProvider} />
       <AuthSessionWatcher />
       {children}
     </QueryClientProvider>

@@ -17,6 +17,7 @@ import {
   type MemoryFormValues,
   memoryFormSchema,
 } from '@/features/memories/schema'
+import { toAppError } from '@/lib/errors'
 import { formatDate, formatDateTime, initials } from '@/lib/format'
 import { t } from '@/lib/i18n'
 
@@ -36,7 +37,6 @@ export function MemoryDetailView({ memoryId }: { memoryId: string }) {
 
   const memory = memoryQuery.data
   const isOwn = memory?.userId === userId
-  const hasPartner = Boolean(relationship.data)
 
   useEffect(() => {
     if (!memory) return
@@ -74,12 +74,15 @@ export function MemoryDetailView({ memoryId }: { memoryId: string }) {
     )
   }
 
-  const creatorName = memory.creatorDisplayName ?? (isOwn ? t('common.you') : t('common.partner'))
+  const partnerId = relationship.data?.partnerId ?? null
+  const isPartner = Boolean(partnerId && memory.userId === partnerId)
+  const creatorName =
+    memory.creatorDisplayName ?? (isOwn ? t('common.you') : t('memories.creator_unknown'))
   const shareLabel = isOwn
-    ? hasPartner
-      ? t('memories.shared_with_partner')
-      : t('memories.private_only')
-    : t('memories.shared_by', { name: creatorName })
+    ? t('memories.owned_by_you')
+    : isPartner
+      ? t('memories.shared_by_partner')
+      : t('memories.shared_by', { name: creatorName })
 
   return (
     <div className="flex flex-col gap-6">
@@ -117,6 +120,7 @@ export function MemoryDetailView({ memoryId }: { memoryId: string }) {
             <MemoryImage
               alt={memory.title}
               className="aspect-4/3 w-full rounded-3xl object-cover shadow-sm"
+              onRetry={() => void memoryQuery.refetch()}
               src={memory.imageUrl ?? memory.posterUrl}
             />
           )}
@@ -144,6 +148,7 @@ export function MemoryDetailView({ memoryId }: { memoryId: string }) {
             <span className="w-fit rounded-full bg-accent-soft/70 px-3 py-1 text-xs font-medium text-accent-soft-foreground">
               {shareLabel}
             </span>
+            <p className="text-xs text-muted">{t('memories.visibility_note')}</p>
           </div>
 
           {memory.caption ? (
@@ -253,6 +258,20 @@ export function MemoryDetailView({ memoryId }: { memoryId: string }) {
                   <Alert.Indicator />
                   <Alert.Content>
                     <Alert.Title>{t('common.error_title')}</Alert.Title>
+                    <Alert.Description>{toAppError(remove.error).message}</Alert.Description>
+                  </Alert.Content>
+                </Alert>
+              ) : null}
+              {remove.cleanupPaths ? (
+                <Alert status="warning">
+                  <Alert.Indicator />
+                  <Alert.Content>
+                    <Alert.Title>{t('memories.delete_cleanup_pending')}</Alert.Title>
+                    {remove.retryCleanup.isError ? (
+                      <Alert.Description>
+                        {toAppError(remove.retryCleanup.error).message}
+                      </Alert.Description>
+                    ) : null}
                   </Alert.Content>
                 </Alert>
               ) : null}
@@ -261,16 +280,35 @@ export function MemoryDetailView({ memoryId }: { memoryId: string }) {
               <Button slot="close" variant="secondary">
                 {t('common.cancel')}
               </Button>
-              <Button
-                isDisabled={remove.isPending}
-                onPress={() =>
-                  remove.mutate(memoryId, { onSuccess: () => router.push('/memories') })
-                }
-                variant="danger"
-              >
-                {remove.isPending ? <Spinner color="current" size="sm" /> : null}
-                {t('memories.delete_confirm')}
-              </Button>
+              {remove.cleanupPaths ? (
+                <Button
+                  isDisabled={remove.retryCleanup.isPending}
+                  onPress={() =>
+                    remove.retryCleanup.mutate(undefined, {
+                      onSuccess: () => router.push('/memories'),
+                    })
+                  }
+                  variant="secondary"
+                >
+                  {remove.retryCleanup.isPending ? <Spinner color="current" size="sm" /> : null}
+                  {t('memories.delete_cleanup_retry')}
+                </Button>
+              ) : (
+                <Button
+                  isDisabled={remove.isPending}
+                  onPress={() =>
+                    remove.mutate(memoryId, {
+                      onSuccess: (result) => {
+                        if (!result.cleanupFailed) router.push('/memories')
+                      },
+                    })
+                  }
+                  variant="danger"
+                >
+                  {remove.isPending ? <Spinner color="current" size="sm" /> : null}
+                  {t('memories.delete_confirm')}
+                </Button>
+              )}
             </Modal.Footer>
           </Modal.Dialog>
         </Modal.Container>

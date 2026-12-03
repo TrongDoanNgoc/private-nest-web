@@ -212,6 +212,15 @@ export function AccountView() {
       <div className="grid gap-4 lg:grid-cols-2">
         <section className="card-soft flex flex-col gap-3 p-5 sm:p-6">
           <h2 className="text-lg font-semibold text-foreground">{t('account.session_section')}</h2>
+          {signOut.isError ? (
+            <Alert status="danger">
+              <Alert.Indicator />
+              <Alert.Content>
+                <Alert.Title>{t('common.error_title')}</Alert.Title>
+                <Alert.Description>{toAppError(signOut.error).message}</Alert.Description>
+              </Alert.Content>
+            </Alert>
+          ) : null}
           <Button
             className="w-fit"
             isDisabled={signOut.isPending}

@@ -129,8 +129,7 @@ export function useResetPassword() {
     onSuccess: (_data, variables) => {
       const params = new URLSearchParams({ reset: '1' })
       if (variables.next) params.set('next', safeNextPath(variables.next))
-      router.replace(`/login?${params.toString()}`)
-      router.refresh()
+      router.replace(`/auth/recovery/clear?${params.toString()}`)
     },
   })
 }
@@ -198,7 +197,7 @@ export function useSignOut() {
       if (error) throw error
       return true
     },
-    onSettled: () => {
+    onSuccess: () => {
       clearSignedMediaUrlCache()
       queryClient.clear()
       router.replace('/')

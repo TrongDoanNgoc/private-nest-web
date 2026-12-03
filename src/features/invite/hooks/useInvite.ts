@@ -8,7 +8,6 @@ import {
   getOrCreateInviteToken,
   previewInvite,
 } from '@/features/invite/services/invite.service'
-import { clearRememberedInvite } from '@/features/invite/storage/pendingInvite'
 import { memoryKeys } from '@/features/memories/api/memoryKeys'
 import { isSupabaseConfigured } from '@/lib/env'
 
@@ -34,9 +33,8 @@ export function useAcceptInvite(token: string) {
   return useMutation({
     mutationFn: () => acceptInvite(token),
     onSuccess: async () => {
-      clearRememberedInvite()
       await queryClient.invalidateQueries({ queryKey: authKeys.all })
-      await queryClient.invalidateQueries({ queryKey: memoryKeys.all })
+      await queryClient.invalidateQueries({ queryKey: memoryKeys.root })
     },
   })
 }

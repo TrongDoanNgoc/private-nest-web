@@ -19,7 +19,8 @@ export function RegisterView({ next }: { next: string }) {
   const register = useRegister()
   const [serverError, setServerError] = useState('')
   const [pendingEmail, setPendingEmail] = useState('')
-  const [resendState, setResendState] = useState<'idle' | 'sending' | 'sent'>('idle')
+  const [resendState, setResendState] = useState<'idle' | 'sending' | 'sent' | 'error'>('idle')
+  const [resendError, setResendError] = useState('')
   const form = useForm<RegisterFormValues>({
     resolver: zodResolver(registerSchema),
     defaultValues: { fullName: '', email: '', password: '', confirmPassword: '' },
@@ -28,13 +29,19 @@ export function RegisterView({ next }: { next: string }) {
   async function resend() {
     if (!pendingEmail) return
     setResendState('sending')
+    setResendError('')
     const supabase = getSupabaseBrowserClient()
     const { error } = await supabase.auth.resend({
       type: 'signup',
       email: pendingEmail,
       options: { emailRedirectTo: buildAuthCallbackUrl(safeNextPath(next)) },
     })
-    setResendState(error ? 'idle' : 'sent')
+    if (error) {
+      setResendState('error')
+      setResendError(describeAuthError(error))
+      return
+    }
+    setResendState('sent')
   }
 
   if (pendingEmail) {
@@ -64,8 +71,21 @@ export function RegisterView({ next }: { next: string }) {
           variant="secondary"
         >
           {resendState === 'sending' ? <Spinner color="current" size="sm" /> : null}
-          {resendState === 'sent' ? t('auth.resend_sent') : t('auth.resend_email')}
+          {resendState === 'sent'
+            ? t('auth.resend_sent')
+            : resendState === 'error'
+              ? t('auth.resend_retry')
+              : t('auth.resend_email')}
         </Button>
+        {resendError ? (
+          <Alert status="danger">
+            <Alert.Indicator />
+            <Alert.Content>
+              <Alert.Title>{t('common.error_title')}</Alert.Title>
+              <Alert.Description>{resendError}</Alert.Description>
+            </Alert.Content>
+          </Alert>
+        ) : null}
       </AuthCard>
     )
   }

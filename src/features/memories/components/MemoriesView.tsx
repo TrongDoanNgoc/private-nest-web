@@ -86,9 +86,9 @@ export function MemoriesView() {
           {visible.map((memory) => (
             <MemoryCard
               currentUserId={userId}
-              hasPartner={hasPartner}
               key={memory.id}
               memory={memory}
+              partnerId={partnerId ?? null}
             />
           ))}
         </div>

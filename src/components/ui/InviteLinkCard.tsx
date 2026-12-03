@@ -2,9 +2,13 @@
 
 import { Alert, Button, Spinner } from '@heroui/react'
 import { useEffect, useState } from 'react'
+import { CrushRolePicker } from '@/components/ui/CrushRolePicker'
+import { useAuthUser } from '@/features/auth/hooks/useAuthUser'
+import { useProfile, useUpdateCrushRole } from '@/features/auth/hooks/useProfile'
+import type { CrushRole } from '@/features/auth/types'
 import { useCreateInvite } from '@/features/invite/hooks/useInvite'
 import { trackEvent } from '@/lib/analytics'
-import { isSupabaseConfigured } from '@/lib/env'
+import { getSiteOrigin, isSupabaseConfigured } from '@/lib/env'
 import { toAppError } from '@/lib/errors'
 import { formatDate } from '@/lib/format'
 import { t } from '@/lib/i18n'
@@ -14,17 +18,22 @@ type InviteLinkCardProps = {
 }
 
 export function InviteLinkCard({ showTitle = true }: InviteLinkCardProps) {
+  const authUser = useAuthUser()
+  const profile = useProfile(authUser.data?.userId ?? '')
+  const updateRole = useUpdateCrushRole(authUser.data?.userId ?? '')
   const createInvite = useCreateInvite()
   const [origin, setOrigin] = useState('')
   const [copied, setCopied] = useState<'web' | 'app' | null>(null)
 
   useEffect(() => {
-    setOrigin(window.location.origin)
+    setOrigin(getSiteOrigin())
   }, [])
 
   const payload = createInvite.data
   const webLink = payload && origin ? `${origin}/invite/${payload.token}` : ''
   const appLink = payload ? `homemind://crush/join?token=${encodeURIComponent(payload.token)}` : ''
+  const role = profile.data?.crushRole ?? null
+  const roleReady = Boolean(role)
 
   async function copy(value: string, kind: 'web' | 'app') {
     if (!value) return
@@ -35,11 +44,15 @@ export function InviteLinkCard({ showTitle = true }: InviteLinkCardProps) {
       trackEvent('invite_shared', {
         invite_type: 'couple',
         channel: 'clipboard',
-        format: 'deep_link',
+        format: kind === 'web' ? 'web_link' : 'deep_link',
       })
     } catch {
       setCopied(null)
     }
+  }
+
+  function selectRole(nextRole: CrushRole) {
+    updateRole.mutate(nextRole)
   }
 
   return (
@@ -51,7 +64,39 @@ export function InviteLinkCard({ showTitle = true }: InviteLinkCardProps) {
         </div>
       ) : null}
 
-      {!payload ? (
+      {authUser.isLoading || profile.isLoading ? (
+        <div className="flex items-center gap-2 text-sm text-muted">
+          <Spinner size="sm" />
+          {t('states.loading')}
+        </div>
+      ) : profile.isError ? (
+        <Alert status="danger">
+          <Alert.Indicator />
+          <Alert.Content>
+            <Alert.Title>{t('common.error_title')}</Alert.Title>
+            <Alert.Description>{toAppError(profile.error).message}</Alert.Description>
+            <Button
+              className="mt-2"
+              onPress={() => profile.refetch()}
+              size="sm"
+              variant="secondary"
+            >
+              {t('common.retry')}
+            </Button>
+          </Alert.Content>
+        </Alert>
+      ) : !roleReady ? (
+        <div className="flex flex-col gap-3">
+          <CrushRolePicker
+            error={updateRole.isError ? toAppError(updateRole.error).message : undefined}
+            hint={t('invite.role_gate_hint')}
+            isSaving={updateRole.isPending}
+            onSelect={selectRole}
+            title={t('invite.role_gate_title')}
+          />
+          <p className="text-xs text-muted">{t('invite.role_gate_locked')}</p>
+        </div>
+      ) : !payload ? (
         <div className="flex flex-col gap-3">
           <p className="text-sm text-muted">{t('invite.keep_note')}</p>
           <Button

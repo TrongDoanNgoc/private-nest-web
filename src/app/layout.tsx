@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from 'next'
+import { cookies } from 'next/headers'
 import type { ReactNode } from 'react'
 import { Providers } from '@/app/providers'
 import { getSiteOrigin } from '@/lib/env'
@@ -27,11 +28,13 @@ export const viewport: Viewport = {
   themeColor: 'oklch(97.02% 0.0151 305)',
 }
 
-export default function RootLayout({ children }: { children: ReactNode }) {
+export default async function RootLayout({ children }: { children: ReactNode }) {
+  const oauthProvider = (await cookies()).get('pn_oauth_provider')?.value ?? null
+
   return (
     <html lang="vi">
       <body>
-        <Providers>{children}</Providers>
+        <Providers oauthProvider={oauthProvider}>{children}</Providers>
       </body>
     </html>
   )

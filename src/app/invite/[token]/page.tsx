@@ -3,6 +3,7 @@ import Link from 'next/link'
 import { AppFooter } from '@/components/ui/AppFooter'
 import { ConfigBanner } from '@/components/ui/ConfigBanner'
 import { InviteView } from '@/features/invite/components/InviteView'
+import { inviteContinuation } from '@/lib/continuation'
 import { t } from '@/lib/i18n'
 
 export const metadata: Metadata = {
@@ -12,6 +13,8 @@ export const metadata: Metadata = {
 
 export default async function InvitePage({ params }: { params: Promise<{ token: string }> }) {
   const { token } = await params
+  const continuation = inviteContinuation(token)
+  const loginHref = continuation ? `/login?next=${encodeURIComponent(continuation)}` : '/login'
 
   return (
     <div className="flex min-h-dvh flex-col">
@@ -28,7 +31,7 @@ export default async function InvitePage({ params }: { params: Promise<{ token: 
           </Link>
           <Link
             className="focus-ring rounded-full px-4 py-2 text-sm font-medium text-muted hover:text-foreground"
-            href="/login"
+            href={loginHref}
           >
             {t('common.login')}
           </Link>

@@ -7,6 +7,7 @@ import { useState } from 'react'
 import { useCurrentUser } from '@/features/auth/context/CurrentUserContext'
 import { useSignOut } from '@/features/auth/hooks/useAuthMutations'
 import { useProfile } from '@/features/auth/hooks/useProfile'
+import { toAppError } from '@/lib/errors'
 import { initials } from '@/lib/format'
 import { t } from '@/lib/i18n'
 
@@ -104,6 +105,15 @@ export function AppHeader() {
           </Button>
         </div>
       </div>
+
+      {signOut.isError ? (
+        <div
+          className="border-t border-danger/20 bg-danger/5 px-4 py-2 text-center text-xs text-danger"
+          role="alert"
+        >
+          {toAppError(signOut.error).message}
+        </div>
+      ) : null}
 
       {menuOpen ? (
         <div className="border-t border-border/70 bg-surface md:hidden">

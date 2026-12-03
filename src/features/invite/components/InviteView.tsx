@@ -4,13 +4,15 @@ import { Alert, Button, Spinner } from '@heroui/react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { type ReactNode, useEffect, useState } from 'react'
+import { CrushRolePicker } from '@/components/ui/CrushRolePicker'
 import { InviteLinkCard } from '@/components/ui/InviteLinkCard'
 import { StatePanel } from '@/components/ui/StatePanel'
 import { useAuthUser } from '@/features/auth/hooks/useAuthUser'
-import { useRelationship } from '@/features/auth/hooks/useProfile'
+import { useRelationship, useUpdateCrushRole } from '@/features/auth/hooks/useProfile'
+import type { CrushRole } from '@/features/auth/types'
 import { useAcceptInvite, useInvitePreview } from '@/features/invite/hooks/useInvite'
-import { rememberInvite } from '@/features/invite/storage/pendingInvite'
 import { trackEvent } from '@/lib/analytics'
+import { inviteContinuation } from '@/lib/continuation'
 import { toAppError } from '@/lib/errors'
 import { formatDate } from '@/lib/format'
 import { t } from '@/lib/i18n'
@@ -22,8 +24,12 @@ type FailureReason =
   | 'self_invite'
   | 'already_partnered'
   | 'conflict'
+  | 'role_required'
+  | 'partner_role_required'
   | 'network'
   | 'unknown'
+
+type RoleGate = 'none' | 'self' | 'partner'
 
 function failureReason(error: unknown): FailureReason {
   switch (toAppError(error).code) {
@@ -39,6 +45,10 @@ function failureReason(error: unknown): FailureReason {
       return 'already_partnered'
     case 'invite_accept_conflict':
       return 'conflict'
+    case 'role_required':
+      return 'role_required'
+    case 'partner_role_required':
+      return 'partner_role_required'
     case 'network':
       return 'network'
     default:
@@ -78,14 +88,16 @@ export function InviteView({ token }: { token: string }) {
   const { data: authUser, isLoading: authLoading } = useAuthUser()
   const relationship = useRelationship(authUser?.userId ?? '')
   const accept = useAcceptInvite(token)
+  const roleMutation = useUpdateCrushRole(authUser?.userId ?? '')
   const [confirmError, setConfirmError] = useState('')
+  const [roleGate, setRoleGate] = useState<RoleGate>('none')
 
-  const invitePath = `/invite/${token}`
-  const loginHref = `/login?next=${encodeURIComponent(invitePath)}`
-  const registerHref = `/register?next=${encodeURIComponent(invitePath)}`
+  const continuation = inviteContinuation(token) ?? '/home'
+  const loginHref = `/login?next=${encodeURIComponent(continuation)}`
+  const registerHref = `/register?next=${encodeURIComponent(continuation)}`
+  const appLink = `homemind://crush/join?token=${encodeURIComponent(token)}`
 
   useEffect(() => {
-    rememberInvite(token)
     const key = `pn_invite_opened:${token}`
     if (window.sessionStorage.getItem(key)) return
     window.sessionStorage.setItem(key, '1')
@@ -108,6 +120,45 @@ export function InviteView({ token }: { token: string }) {
       reason: failureReason(previewQuery.error),
     })
   }, [previewQuery.isError, previewQuery.error])
+
+  function runAccept() {
+    setConfirmError('')
+    trackEvent('invite_accept_started', { invite_type: 'couple' })
+    accept.mutate(undefined, {
+      onSuccess: () => {
+        setRoleGate('none')
+      },
+      onError: (error) => {
+        const code = toAppError(error).code
+        setConfirmError(toAppError(error).message)
+        trackEvent('invite_failed', {
+          invite_type: 'couple',
+          stage: 'accept',
+          reason: failureReason(error),
+        })
+        if (code === 'role_required') {
+          setRoleGate('self')
+          return
+        }
+        if (code === 'partner_role_required') {
+          setRoleGate('partner')
+        }
+      },
+    })
+  }
+
+  function selectRole(role: CrushRole) {
+    setConfirmError('')
+    roleMutation.mutate(role, {
+      onSuccess: () => {
+        setRoleGate('none')
+        runAccept()
+      },
+      onError: (error) => {
+        setConfirmError(toAppError(error).message)
+      },
+    })
+  }
 
   if (previewQuery.isLoading) {
     return (
@@ -138,6 +189,28 @@ export function InviteView({ token }: { token: string }) {
     )
   }
 
+  if (accept.data) {
+    return (
+      <InviteShell description={t('invite.accepted_body')} title={t('invite.accepted_title')}>
+        <Alert status="success">
+          <Alert.Indicator />
+          <Alert.Content>
+            <Alert.Title>{t('invite.accepted_title')}</Alert.Title>
+            <Alert.Description>{t('invite.accepted_body')}</Alert.Description>
+          </Alert.Content>
+        </Alert>
+        <div className="flex flex-wrap gap-2">
+          <Button onPress={() => router.push('/memories')} variant="primary">
+            {t('invite.go_memories')}
+          </Button>
+          <Button onPress={() => router.push('/home')} variant="secondary">
+            {t('invite.go_home')}
+          </Button>
+        </div>
+      </InviteShell>
+    )
+  }
+
   if (preview.status === 'invalid' || preview.status === 'expired' || preview.status === 'used') {
     const copy = {
       invalid: { title: t('invite.invalid_title'), body: t('invite.invalid_body') },
@@ -162,6 +235,21 @@ export function InviteView({ token }: { token: string }) {
               </Button>
             )}
           </div>
+          {preview.status === 'used' && authUser ? (
+            <div className="flex flex-col gap-2 rounded-2xl bg-surface-secondary/60 p-3">
+              <p className="text-xs text-muted">{t('invite.used_retry_hint')}</p>
+              <Button
+                isDisabled={accept.isPending}
+                onPress={runAccept}
+                size="sm"
+                variant="secondary"
+              >
+                {accept.isPending ? <Spinner color="current" size="sm" /> : null}
+                {t('invite.used_retry')}
+              </Button>
+              {confirmError ? <p className="text-xs text-danger">{confirmError}</p> : null}
+            </div>
+          ) : null}
         </InviteShell>
       </div>
     )
@@ -213,30 +301,14 @@ export function InviteView({ token }: { token: string }) {
             </Button>
           </div>
           <p className="text-xs text-muted">{t('invite.keep_note')}</p>
+          <a
+            className="text-xs font-medium text-accent-soft-foreground underline underline-offset-2"
+            href={appLink}
+          >
+            {t('invite.open_in_app')}
+          </a>
         </InviteShell>
       </div>
-    )
-  }
-
-  if (accept.data) {
-    return (
-      <InviteShell description={t('invite.accepted_body')} title={t('invite.accepted_title')}>
-        <Alert status="success">
-          <Alert.Indicator />
-          <Alert.Content>
-            <Alert.Title>{t('invite.accepted_title')}</Alert.Title>
-            <Alert.Description>{t('invite.accepted_body')}</Alert.Description>
-          </Alert.Content>
-        </Alert>
-        <div className="flex flex-wrap gap-2">
-          <Button onPress={() => router.push('/memories')} variant="primary">
-            {t('invite.go_memories')}
-          </Button>
-          <Button onPress={() => router.push('/home')} variant="secondary">
-            {t('invite.go_home')}
-          </Button>
-        </div>
-      </InviteShell>
     )
   }
 
@@ -258,6 +330,39 @@ export function InviteView({ token }: { token: string }) {
     )
   }
 
+  if (!preview.inviterRoleReady || roleGate === 'partner') {
+    return (
+      <InviteShell description={t('invite.valid_subtitle')} title={t('invite.valid_title')}>
+        <Alert status="warning">
+          <Alert.Indicator />
+          <Alert.Content>
+            <Alert.Title>{t('invite.partner_role_required_title')}</Alert.Title>
+            <Alert.Description>{t('invite.partner_role_required_body')}</Alert.Description>
+          </Alert.Content>
+        </Alert>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            isDisabled={previewQuery.isFetching}
+            onPress={() => {
+              setRoleGate('none')
+              void previewQuery.refetch()
+            }}
+            variant="secondary"
+          >
+            {previewQuery.isFetching ? <Spinner color="current" size="sm" /> : null}
+            {t('invite.role_retry')}
+          </Button>
+          <a
+            className="text-xs font-medium text-accent-soft-foreground underline underline-offset-2"
+            href={appLink}
+          >
+            {t('invite.open_in_app')}
+          </a>
+        </div>
+      </InviteShell>
+    )
+  }
+
   return (
     <InviteShell description={t('invite.valid_subtitle')} title={t('invite.valid_title')}>
       {preview.expiresAt ? (
@@ -265,46 +370,49 @@ export function InviteView({ token }: { token: string }) {
           {t('invite.expires_at', { date: formatDate(preview.expiresAt) })}
         </p>
       ) : null}
-      <Alert status="accent">
-        <Alert.Indicator />
-        <Alert.Content>
-          <Alert.Title>{t('invite.confirm_title')}</Alert.Title>
-          <Alert.Description>{t('invite.confirm_body')}</Alert.Description>
-        </Alert.Content>
-      </Alert>
-      {confirmError ? (
-        <Alert status="danger">
-          <Alert.Indicator />
-          <Alert.Content>
-            <Alert.Title>{t('invite.error_generic')}</Alert.Title>
-            <Alert.Description>{confirmError}</Alert.Description>
-          </Alert.Content>
-        </Alert>
-      ) : null}
-      <Button
-        isDisabled={accept.isPending}
-        onPress={() => {
-          setConfirmError('')
-          trackEvent('invite_accept_started', { invite_type: 'couple' })
-          accept.mutate(undefined, {
-            onError: (error) => {
-              setConfirmError(toAppError(error).message)
-              trackEvent('invite_failed', {
-                invite_type: 'couple',
-                stage: 'accept',
-                reason: failureReason(error),
-              })
-            },
-          })
-        }}
-        variant="primary"
-      >
-        {accept.isPending ? <Spinner color="current" size="sm" /> : null}
-        {accept.isPending ? t('invite.accepting') : t('invite.accept')}
-      </Button>
-      <Link className="text-xs text-muted underline underline-offset-2" href="/home">
-        {t('invite.go_home')}
-      </Link>
+      {roleGate === 'self' ? (
+        <CrushRolePicker
+          error={confirmError}
+          hint={t('invite.role_required_body')}
+          isSaving={roleMutation.isPending}
+          onSelect={selectRole}
+          title={t('invite.role_required_title')}
+        />
+      ) : (
+        <>
+          <Alert status="accent">
+            <Alert.Indicator />
+            <Alert.Content>
+              <Alert.Title>{t('invite.confirm_title')}</Alert.Title>
+              <Alert.Description>{t('invite.confirm_body')}</Alert.Description>
+            </Alert.Content>
+          </Alert>
+          {confirmError ? (
+            <Alert status="danger">
+              <Alert.Indicator />
+              <Alert.Content>
+                <Alert.Title>{t('invite.error_generic')}</Alert.Title>
+                <Alert.Description>{confirmError}</Alert.Description>
+              </Alert.Content>
+            </Alert>
+          ) : null}
+          <Button isDisabled={accept.isPending} onPress={runAccept} variant="primary">
+            {accept.isPending ? <Spinner color="current" size="sm" /> : null}
+            {accept.isPending ? t('invite.accepting') : t('invite.accept')}
+          </Button>
+        </>
+      )}
+      <div className="flex flex-wrap items-center gap-3">
+        <Link className="text-xs text-muted underline underline-offset-2" href="/home">
+          {t('invite.go_home')}
+        </Link>
+        <a
+          className="text-xs font-medium text-accent-soft-foreground underline underline-offset-2"
+          href={appLink}
+        >
+          {t('invite.open_in_app')}
+        </a>
+      </div>
     </InviteShell>
   )
 }

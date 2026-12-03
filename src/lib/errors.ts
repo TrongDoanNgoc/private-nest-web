@@ -11,6 +11,8 @@ export type AppErrorCode =
   | 'already_in_relationship'
   | 'inviter_already_in_relationship'
   | 'invite_accept_conflict'
+  | 'role_required'
+  | 'partner_role_required'
   | 'not_authenticated'
   | 'permission_denied'
   | 'network'
@@ -34,6 +36,8 @@ const MESSAGES: Record<AppErrorCode, string> = {
   already_in_relationship: 'Tài khoản này đã có người ghép đôi.',
   inviter_already_in_relationship: 'Người gửi lời mời đã ghép đôi với tài khoản khác.',
   invite_accept_conflict: 'Lời mời vừa thay đổi. Tải lại trang và thử lại.',
+  role_required: 'Chọn bạn là Nam hay Nữ trước khi kết nối nhé.',
+  partner_role_required: 'Người ấy chưa chọn Nam/Nữ. Nhờ họ mở app và chọn trước nhé.',
   not_authenticated: 'Bạn cần đăng nhập để tiếp tục.',
   permission_denied: 'Bạn không còn quyền xem nội dung này.',
   network: 'Kết nối chưa ổn. Kiểm tra mạng rồi thử lại.',
@@ -60,6 +64,8 @@ const CODE_BY_TEXT: Array<[string, AppErrorCode]> = [
   ['already_in_relationship', 'already_in_relationship'],
   ['inviter_already_in_relationship', 'inviter_already_in_relationship'],
   ['invite_accept_conflict', 'invite_accept_conflict'],
+  ['role_required', 'role_required'],
+  ['partner_role_required', 'partner_role_required'],
   ['not_authenticated', 'not_authenticated'],
   ['row-level security', 'permission_denied'],
   ['permission denied', 'permission_denied'],

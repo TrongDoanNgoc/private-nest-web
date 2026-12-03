@@ -13,10 +13,14 @@ export async function getOrCreateInviteToken(): Promise<InviteTokenPayload> {
   if (error) throw error
 
   const payload = parseInviteTokenPayload(data)
-  trackEvent('invite_created', {
-    invite_type: 'couple',
-    token_operation: payload.created ? 'provisioned' : 'rotated',
-  })
+  if (payload.created) {
+    trackEvent('invite_created', {
+      invite_type: 'couple',
+      token_operation: 'provisioned',
+    })
+  } else {
+    trackEvent('invite_reused', { invite_type: 'couple' })
+  }
   return payload
 }
 
@@ -33,13 +37,17 @@ export async function acceptInvite(token: string): Promise<InviteAcceptance> {
   if (error) throw error
 
   const result = parseInviteAcceptance(data)
-  trackEvent('invite_accepted', {
-    invite_type: 'couple',
-    acceptance_path: 'direct_invite',
-  })
-  trackEvent('couple_connected', {
-    connection_type: 'couple',
-    source: 'invite_acceptance',
-  })
+  if (result.status === 'accepted') {
+    trackEvent('invite_accepted', {
+      invite_type: 'couple',
+      acceptance_path: 'direct_invite',
+    })
+    trackEvent('couple_connected', {
+      connection_type: 'couple',
+      source: 'invite_acceptance',
+    })
+  } else {
+    trackEvent('invite_accept_reused', { invite_type: 'couple' })
+  }
   return result
 }

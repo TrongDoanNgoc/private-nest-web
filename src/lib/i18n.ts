@@ -76,6 +76,7 @@ const vi = {
     'Mình đã gửi liên kết xác nhận tới {email}. Bấm liên kết đó để hoàn tất, sau đó quay lại lời mời đang mở.',
   'auth.resend_email': 'Gửi lại email xác nhận',
   'auth.resend_sent': 'Đã gửi lại. Bạn kiểm tra cả mục thư rác nhé.',
+  'auth.resend_retry': 'Thử gửi lại',
   'auth.or_continue': 'hoặc tiếp tục với',
   'auth.google': 'Google',
   'auth.apple': 'Apple',
@@ -91,6 +92,9 @@ const vi = {
   'auth.session_expired': 'Phiên đăng nhập đã hết hạn. Bạn đăng nhập lại nhé.',
   'auth.reset_expired_title': 'Liên kết đặt lại đã hết hạn',
   'auth.reset_expired_body': 'Mở lại trang quên mật khẩu để nhận liên kết mới.',
+  'auth.recovery_required_title': 'Cần mở liên kết đặt lại',
+  'auth.recovery_required_body':
+    'Trang này chỉ mở sau khi bạn bấm liên kết đặt lại mật khẩu trong email. Mở lại quên mật khẩu để nhận liên kết mới.',
 
   'invite.valid_title': 'Bạn được mời ghép đôi',
   'invite.valid_subtitle':
@@ -102,6 +106,9 @@ const vi = {
   'invite.expired_body': 'Lời mời chỉ sống 14 ngày. Nhờ người ấy tạo link mới là xong.',
   'invite.used_title': 'Lời mời đã được dùng',
   'invite.used_body': 'Link này đã ghép đôi cho một tài khoản khác. Bạn xin link mới nhé.',
+  'invite.used_retry_hint':
+    'Nếu bạn vừa bấm xác nhận mà mất kết nối, kiểm tra lại để nhận đúng kết quả. Không hiển thị danh tính người khác.',
+  'invite.used_retry': 'Tôi vừa xác nhận, kiểm tra lại',
   'invite.self_title': 'Đây là lời mời của chính bạn',
   'invite.self_body': 'Bạn gửi link này cho người ấy, rồi quay lại đây để xem kết quả.',
   'invite.partnered_title': 'Tài khoản đã có người ghép đôi',
@@ -126,10 +133,24 @@ const vi = {
   'invite.open_app_link': 'Mở trong app',
   'invite.link_copied': 'Đã sao chép link',
   'invite.share_hint':
-    'Link web dành cho trình duyệt. Link mở app dùng cho người đã cài Private Nest.',
+    'Link web là link HTTPS chính thức, mở được trên trình duyệt. Link mở app dành cho người đã cài Private Nest. Cả hai đều cần người nhận xác nhận ghép đôi.',
   'invite.keep_note': 'Lời mời được giữ khi bạn đăng nhập hoặc xác nhận email.',
   'invite.error_generic': 'Chưa ghép đôi được. Bạn thử lại nhé.',
   'invite.preview_loading': 'Đang kiểm tra lời mời…',
+  'invite.role_required_title': 'Chọn vai của bạn',
+  'invite.role_required_body':
+    'Private Nest cần biết bạn là Nam hay Nữ để ghép đôi đúng cách. Chọn một lần rồi thử lại.',
+  'invite.role_male': 'Nam',
+  'invite.role_female': 'Nữ',
+  'invite.role_retry': 'Kiểm tra lại',
+  'invite.partner_role_required_title': 'Người mời chưa chọn vai',
+  'invite.partner_role_required_body':
+    'Người ấy cần mở app Private Nest và chọn Nam hoặc Nữ trước khi hai bạn ghép đôi được.',
+  'invite.role_gate_title': 'Chọn vai trước khi tạo link',
+  'invite.role_gate_hint':
+    'Link mời cần vai của bạn để người nhận ghép đôi đúng. Chọn Nam hoặc Nữ để tiếp tục.',
+  'invite.role_gate_locked': 'Sau khi chọn vai, bạn mới tạo được link mời.',
+  'invite.open_in_app': 'Đã cài app? Mở trong Private Nest',
 
   'home.greeting': 'Chào {name}',
   'home.subtitle': 'Một chỗ nhỏ để hai người cùng nhớ.',
@@ -206,6 +227,18 @@ const vi = {
   'memories.permission_denied_body':
     'Liên kết ảnh đã hết hạn hoặc bạn đã ngắt kết nối. Tải lại trang để kiểm tra quyền mới.',
   'memories.image_locked': 'Không tải được ảnh',
+  'memories.image_retry': 'Thử tải lại ảnh',
+  'memories.animated_photo':
+    'Ảnh động chưa được hỗ trợ. Bạn chọn ảnh tĩnh JPG, PNG, WebP hoặc HEIC nhé.',
+  'memories.draft_committed': 'Kỷ niệm này đã được lưu trước đó. Ảnh được giữ lại.',
+  'memories.draft_cleanup_pending': 'Chưa dọn được ảnh nháp. Ảnh có thể còn trong kho lưu trữ.',
+  'memories.owned_by_you': 'Kỷ niệm của bạn',
+  'memories.shared_by_partner': 'Người ấy chia sẻ với bạn',
+  'memories.creator_unknown': 'Người tạo',
+  'memories.visibility_note': 'Quyền xem do kết nối hiện có quyết định.',
+  'memories.delete_cleanup_pending':
+    'Kỷ niệm đã xoá nhưng ảnh chưa dọn xong. Bạn thử dọn lại để hoàn tất.',
+  'memories.delete_cleanup_retry': 'Thử dọn ảnh lại',
   'memories.upload_one_failed': 'Ảnh chưa lưu được. Bạn thử lại nhé.',
   'memories.retry_save': 'Thử lưu lại',
   'memories.created_by': 'Người tạo',

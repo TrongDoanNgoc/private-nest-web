@@ -1,12 +1,14 @@
 'use client'
 
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { authKeys } from '@/features/auth/api/authKeys'
 import {
   fetchPairRelationship,
   fetchPartnerProfile,
   fetchProfile,
+  updateCrushRole,
 } from '@/features/auth/services/profile.service'
+import type { CrushRole } from '@/features/auth/types'
 import { isSupabaseConfigured } from '@/lib/env'
 
 export function useProfile(userId: string) {
@@ -33,5 +35,16 @@ export function usePartnerProfile(partnerId: string | null | undefined) {
     queryFn: () => fetchPartnerProfile(partnerId as string),
     enabled: isSupabaseConfigured && Boolean(partnerId),
     staleTime: 60_000,
+  })
+}
+
+export function useUpdateCrushRole(userId: string) {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: (role: CrushRole) => updateCrushRole(userId, role),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: authKeys.profile(userId) })
+    },
   })
 }

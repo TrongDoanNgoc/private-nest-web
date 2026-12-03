@@ -4,7 +4,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { memoryKeys } from '@/features/memories/api/memoryKeys'
 import type { MemoryFormValues } from '@/features/memories/schema'
-import { createMemory } from '@/features/memories/services/memory.service'
+import { cleanupUncommittedDraft, createMemory } from '@/features/memories/services/memory.service'
 import {
   isSupportedImage,
   uploadMemoryPhoto,
@@ -13,6 +13,7 @@ import { trackEvent } from '@/lib/analytics'
 
 export type PhotoSaveStatus = 'idle' | 'uploading' | 'uploaded' | 'saving' | 'saved' | 'error'
 export type PhotoSaveStage = 'upload' | 'save' | null
+export type DraftCleanupWarning = 'committed' | 'pending' | null
 
 export type PhotoDraft = {
   memoryId: string
@@ -55,8 +56,10 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
   const [draft, setDraft] = useState<PhotoDraft | null>(null)
   const [isRunning, setIsRunning] = useState(false)
   const [saved, setSaved] = useState(false)
+  const [cleanupWarning, setCleanupWarning] = useState<DraftCleanupWarning>(null)
   const runLock = useRef(false)
   const previewUrlRef = useRef<string | null>(null)
+  const payloadRef = useRef<MemoryFormValues | null>(null)
 
   useEffect(() => {
     return () => {
@@ -64,21 +67,40 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
     }
   }, [])
 
+  function scheduleDraftCleanup(previous: PhotoDraft) {
+    if (!previous.path) return
+    void cleanupUncommittedDraft(userId, previous.memoryId, previous.path)
+      .then((result) => {
+        setCleanupWarning(result.committed ? 'committed' : null)
+      })
+      .catch(() => {
+        setCleanupWarning('pending')
+      })
+  }
+
   function selectFile(file: File | null | undefined) {
     if (!file || isRunning || !isSupportedImage(file)) return
+    const previous = draft
     if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current)
     const next = createDraft(file)
     previewUrlRef.current = next.previewUrl
+    payloadRef.current = null
     setDraft(next)
     setSaved(false)
+    setCleanupWarning(null)
+    if (previous) scheduleDraftCleanup(previous)
   }
 
   function clearDraft() {
     if (isRunning) return
+    const previous = draft
     if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current)
     previewUrlRef.current = null
+    payloadRef.current = null
     setDraft(null)
     setSaved(false)
+    setCleanupWarning(null)
+    if (previous) scheduleDraftCleanup(previous)
   }
 
   async function save(values: MemoryFormValues, options: { isFirstMemory: boolean }) {
@@ -86,6 +108,12 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
     runLock.current = true
     setIsRunning(true)
     setSaved(false)
+    setCleanupWarning(null)
+
+    if (!payloadRef.current) {
+      payloadRef.current = { ...values }
+    }
+    const payload = payloadRef.current
 
     let path = draft.path
 
@@ -122,10 +150,10 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
       try {
         const memory = await createMemory(userId, {
           id: draft.memoryId,
-          title: values.title,
-          caption: values.caption || null,
+          title: payload.title,
+          caption: payload.caption || null,
           photoPath: path,
-          memoryDate: values.memoryDate || null,
+          memoryDate: payload.memoryDate || null,
           creatorDisplayName: creator.fullName,
           creatorAvatarUrl: creator.avatarUrl,
         })
@@ -151,7 +179,7 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
       }
 
       if (persisted) {
-        await queryClient.invalidateQueries({ queryKey: memoryKeys.all }).catch(() => {
+        await queryClient.invalidateQueries({ queryKey: memoryKeys.all(userId) }).catch(() => {
           return
         })
       }
@@ -165,6 +193,7 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
     draft,
     isRunning,
     saved,
+    cleanupWarning,
     selectFile,
     clearDraft,
     save,

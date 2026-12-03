@@ -1,5 +1,10 @@
 import { resolveUserAvatarUrl } from '@/features/auth/services/userAvatar.service'
-import type { PairRelationship, PartnerProfile, UserProfile } from '@/features/auth/types'
+import type {
+  CrushRole,
+  PairRelationship,
+  PartnerProfile,
+  UserProfile,
+} from '@/features/auth/types'
 import { getSupabaseBrowserClient } from '@/lib/supabase/client'
 
 type ProfileRow = {
@@ -7,6 +12,8 @@ type ProfileRow = {
   email: string | null
   full_name: string | null
   avatar_url: string | null
+  gender: string | null
+  crush_mood_role: string | null
 }
 
 type RelationshipRow = {
@@ -16,12 +23,20 @@ type RelationshipRow = {
   status: string
 }
 
+function resolveCrushRole(gender: string | null, role: string | null): CrushRole | null {
+  if (gender === 'male' || gender === 'female') return gender
+  if (role === 'male' || role === 'female') return role
+  return null
+}
+
 function mapProfile(row: ProfileRow): UserProfile {
   return {
     id: row.id,
     email: row.email,
     fullName: row.full_name?.trim() || null,
     avatarUrl: resolveUserAvatarUrl(row.avatar_url),
+    gender: row.gender,
+    crushRole: resolveCrushRole(row.gender, row.crush_mood_role),
   }
 }
 
@@ -29,7 +44,7 @@ export async function fetchProfile(userId: string): Promise<UserProfile | null> 
   const supabase = getSupabaseBrowserClient()
   const { data, error } = await supabase
     .from('user_profiles')
-    .select('id,email,full_name,avatar_url')
+    .select('id,email,full_name,avatar_url,gender,crush_mood_role')
     .eq('id', userId)
     .maybeSingle()
 
@@ -60,6 +75,19 @@ export async function updateDisplayName(userId: string, fullName: string): Promi
     .upsert({ id: userId, full_name: fullName.trim() })
 
   if (error) throw error
+}
+
+export async function updateCrushRole(userId: string, role: CrushRole): Promise<void> {
+  const supabase = getSupabaseBrowserClient()
+  const { data, error } = await supabase
+    .from('user_profiles')
+    .update({ crush_mood_role: role })
+    .eq('id', userId)
+    .select('id')
+    .maybeSingle()
+
+  if (error) throw error
+  if (!data) throw new Error('profile_not_ready')
 }
 
 export async function fetchPairRelationship(userId: string): Promise<PairRelationship | null> {

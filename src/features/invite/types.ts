@@ -4,6 +4,7 @@ export type InvitePreview = {
   status: InvitePreviewStatus
   expiresAt: string | null
   canShowIdentity: false
+  inviterRoleReady: boolean
 }
 
 export type InviteTokenPayload = {

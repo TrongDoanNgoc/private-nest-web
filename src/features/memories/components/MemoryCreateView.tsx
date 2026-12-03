@@ -11,13 +11,16 @@ import { PageHeader } from '@/components/ui/PageHeader'
 import { useCurrentUser } from '@/features/auth/context/CurrentUserContext'
 import { useProfile } from '@/features/auth/hooks/useProfile'
 import { type PhotoSaveStatus, useCreateMemory } from '@/features/memories/hooks/useCreateMemory'
-import { useMemoryCount } from '@/features/memories/hooks/useMemories'
+import { useOwnMemoryCount } from '@/features/memories/hooks/useMemories'
 import {
   emptyMemoryForm,
   type MemoryFormValues,
   memoryFormSchema,
 } from '@/features/memories/schema'
-import { isSupportedImage } from '@/features/memories/services/memoryPhoto.service'
+import {
+  assertStaticImage,
+  isSupportedImage,
+} from '@/features/memories/services/memoryPhoto.service'
 import { todayIsoDate } from '@/lib/format'
 import { t } from '@/lib/i18n'
 
@@ -34,7 +37,7 @@ export function MemoryCreateView() {
   const router = useRouter()
   const { userId, email } = useCurrentUser()
   const profile = useProfile(userId)
-  const count = useMemoryCount()
+  const count = useOwnMemoryCount(userId)
   const emailName = email ? email.split('@')[0] : null
   const create = useCreateMemory(userId, {
     fullName: profile.data?.fullName ?? emailName,
@@ -56,10 +59,10 @@ export function MemoryCreateView() {
     }
     if (create.saved || create.isRunning) return
     setFormError('')
-    void create.save(values, { isFirstMemory: (count.data ?? 0) === 0 })
+    void create.save(values, { isFirstMemory: count.isSuccess && count.data === 0 })
   }
 
-  function selectFirstFile(files: FileList | null) {
+  async function selectFirstFile(files: FileList | null) {
     if (!files || files.length === 0) return
     if (files.length > 1) {
       setDropNotice(t('memories.single_photo_notice'))
@@ -71,6 +74,12 @@ export function MemoryCreateView() {
       setDropNotice(t('memories.unsupported_photo'))
       return
     }
+    try {
+      await assertStaticImage(file)
+    } catch {
+      setDropNotice(t('memories.animated_photo'))
+      return
+    }
     create.selectFile(file)
   }
 
@@ -78,7 +87,7 @@ export function MemoryCreateView() {
     event.preventDefault()
     setDragActive(false)
     if (create.isRunning) return
-    selectFirstFile(event.dataTransfer.files)
+    void selectFirstFile(event.dataTransfer.files)
   }
 
   const draft = create.draft
@@ -151,10 +160,10 @@ export function MemoryCreateView() {
               </span>
             </button>
             <input
-              accept="image/jpeg,image/png,image/webp,image/heic,image/heif,image/gif"
+              accept="image/jpeg,image/png,image/webp,image/heic,image/heif"
               className="hidden"
               onChange={(event) => {
-                selectFirstFile(event.target.files)
+                void selectFirstFile(event.target.files)
                 event.target.value = ''
               }}
               ref={inputRef}
@@ -176,6 +185,24 @@ export function MemoryCreateView() {
               <Alert.Indicator />
               <Alert.Content>
                 <Alert.Title>{formError}</Alert.Title>
+              </Alert.Content>
+            </Alert>
+          ) : null}
+
+          {create.cleanupWarning === 'committed' ? (
+            <Alert status="warning">
+              <Alert.Indicator />
+              <Alert.Content>
+                <Alert.Title>{t('memories.draft_committed')}</Alert.Title>
+              </Alert.Content>
+            </Alert>
+          ) : null}
+
+          {create.cleanupWarning === 'pending' ? (
+            <Alert status="warning">
+              <Alert.Indicator />
+              <Alert.Content>
+                <Alert.Title>{t('memories.draft_cleanup_pending')}</Alert.Title>
               </Alert.Content>
             </Alert>
           ) : null}

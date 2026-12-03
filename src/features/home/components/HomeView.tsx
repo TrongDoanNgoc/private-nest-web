@@ -151,9 +151,9 @@ export function HomeView() {
             {recent.data.map((memory) => (
               <MemoryCard
                 currentUserId={userId}
-                hasPartner={hasPartner}
                 key={memory.id}
                 memory={memory}
+                partnerId={relationship.data?.partnerId ?? null}
               />
             ))}
           </div>

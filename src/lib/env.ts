@@ -1,3 +1,5 @@
+import { resolveContinuation } from '@/lib/continuation'
+
 const rawUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL ?? '').trim()
 const rawKey = (
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ??
@@ -22,7 +24,7 @@ export function getSiteOrigin(): string {
 
 export function buildAuthCallbackUrl(nextPath: string, method?: string): string {
   const url = new URL('/auth/callback', getSiteOrigin())
-  url.searchParams.set('next', nextPath)
+  url.searchParams.set('next', resolveContinuation(nextPath, getSiteOrigin(), '/home'))
   if (method) url.searchParams.set('method', method)
   return url.toString()
 }

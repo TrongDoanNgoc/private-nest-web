@@ -1,4 +1,5 @@
 import type { Metadata } from 'next'
+import { cookies } from 'next/headers'
 import { ResetPasswordView } from '@/features/auth/components/ResetPasswordView'
 import { safeNextPath } from '@/lib/navigation'
 import { firstParam } from '@/lib/searchParams'
@@ -11,5 +12,6 @@ export default async function ResetPasswordPage({
   searchParams: Promise<{ next?: string | string[] }>
 }) {
   const params = await searchParams
-  return <ResetPasswordView next={safeNextPath(firstParam(params.next))} />
+  const recovery = (await cookies()).get('pn_recovery')?.value === '1'
+  return <ResetPasswordView next={safeNextPath(firstParam(params.next))} recovery={recovery} />
 }

@@ -8,17 +8,18 @@ import { t } from '@/lib/i18n'
 type MemoryCardProps = {
   memory: Memory
   currentUserId: string
-  hasPartner: boolean
+  partnerId: string | null
 }
 
-export function MemoryCard({ memory, currentUserId, hasPartner }: MemoryCardProps) {
+export function MemoryCard({ memory, currentUserId, partnerId }: MemoryCardProps) {
   const isOwn = memory.userId === currentUserId
-  const creatorName = memory.creatorDisplayName ?? (isOwn ? t('common.you') : t('common.partner'))
+  const isPartner = Boolean(partnerId && memory.userId === partnerId)
+  const creatorName = memory.creatorDisplayName ?? t('memories.creator_unknown')
   const shareLabel = isOwn
-    ? hasPartner
-      ? t('memories.shared_with_partner')
-      : t('memories.private_only')
-    : t('memories.shared_by', { name: creatorName })
+    ? t('memories.owned_by_you')
+    : isPartner
+      ? t('memories.shared_by_partner')
+      : t('memories.shared_by', { name: creatorName })
 
   return (
     <Link

@@ -14,7 +14,7 @@ import { isSupabaseConfigured } from '@/lib/env'
 import { t } from '@/lib/i18n'
 import { safeNextPath } from '@/lib/navigation'
 
-export function ResetPasswordView({ next }: { next: string }) {
+export function ResetPasswordView({ next, recovery }: { next: string; recovery: boolean }) {
   const { data: user, isLoading } = useAuthUser()
   const reset = useResetPassword()
   const [serverError, setServerError] = useState('')
@@ -22,6 +22,31 @@ export function ResetPasswordView({ next }: { next: string }) {
     resolver: zodResolver(resetPasswordSchema),
     defaultValues: { password: '', confirmPassword: '' },
   })
+
+  if (!recovery) {
+    return (
+      <AuthCard
+        footer={
+          <Link
+            className="font-medium text-accent-soft-foreground underline underline-offset-2"
+            href={`/forgot-password?next=${encodeURIComponent(safeNextPath(next))}`}
+          >
+            {t('auth.forgot_password')}
+          </Link>
+        }
+        subtitle={t('auth.reset_subtitle')}
+        title={t('auth.reset_title')}
+      >
+        <Alert status="warning">
+          <Alert.Indicator />
+          <Alert.Content>
+            <Alert.Title>{t('auth.recovery_required_title')}</Alert.Title>
+            <Alert.Description>{t('auth.recovery_required_body')}</Alert.Description>
+          </Alert.Content>
+        </Alert>
+      </AuthCard>
+    )
+  }
 
   if (isLoading) {
     return (

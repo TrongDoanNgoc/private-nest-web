@@ -18,6 +18,7 @@ const previewSchema = z.object({
   status: z.enum(STATUSES).catch('invalid'),
   expires_at: z.string().min(1).nullish(),
   can_show_identity: z.boolean().optional(),
+  inviter_role_ready: z.boolean().optional(),
 })
 
 const acceptanceSchema = z.object({
@@ -40,6 +41,7 @@ export function parseInvitePreview(value: unknown): InvitePreview {
     status: parsed.status as InvitePreviewStatus,
     expiresAt: parsed.expires_at ?? null,
     canShowIdentity: false,
+    inviterRoleReady: parsed.inviter_role_ready !== false,
   }
 }
 

@@ -9,13 +9,27 @@ const EXTENSION_BY_TYPE: Record<string, string> = {
   'image/webp': 'webp',
   'image/heic': 'heic',
   'image/heif': 'heif',
-  'image/gif': 'gif',
 }
 
 const ALLOWED_TYPES = new Set(Object.keys(EXTENSION_BY_TYPE))
 
 export function isSupportedImage(file: File): boolean {
   return ALLOWED_TYPES.has(file.type) && file.size > 0 && file.size <= MAX_PHOTO_BYTES
+}
+
+async function containsAsciiMarker(file: File, markers: string[]): Promise<boolean> {
+  const bytes = new Uint8Array(await file.slice(0, 4096).arrayBuffer())
+  const text = new TextDecoder('latin1').decode(bytes)
+  return markers.some((marker) => text.includes(marker))
+}
+
+export async function assertStaticImage(file: File): Promise<void> {
+  if (file.type === 'image/webp' && (await containsAsciiMarker(file, ['ANIM', 'ANMF']))) {
+    throw new Error('animated_image')
+  }
+  if (file.type === 'image/png' && (await containsAsciiMarker(file, ['acTL']))) {
+    throw new Error('animated_image')
+  }
 }
 
 function buildMemoryPhotoPath(userId: string, memoryId: string, file: File): string {
@@ -31,6 +45,7 @@ export async function uploadMemoryPhoto(
   if (!isSupportedImage(file)) {
     throw new Error('unsupported_image')
   }
+  await assertStaticImage(file)
 
   const supabase = getSupabaseBrowserClient()
   const path = buildMemoryPhotoPath(userId, memoryId, file)

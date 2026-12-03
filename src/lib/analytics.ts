@@ -6,6 +6,8 @@ type InviteFailureReason =
   | 'self_invite'
   | 'already_partnered'
   | 'conflict'
+  | 'role_required'
+  | 'partner_role_required'
   | 'network'
   | 'unknown'
 
@@ -13,16 +15,18 @@ type AnalyticsEventMap = {
   invite_opened: { invite_type: InviteType; source: 'deep_link' | 'manual_entry' | 'qr_scan' }
   invite_preview_viewed: { invite_type: InviteType }
   invite_created: { invite_type: InviteType; token_operation: 'provisioned' | 'rotated' }
+  invite_reused: { invite_type: InviteType }
   invite_shared: {
     invite_type: InviteType
     channel: 'system_share' | 'clipboard'
-    format: 'qr_image' | 'deep_link'
+    format: 'qr_image' | 'deep_link' | 'web_link'
   }
   invite_accept_started: { invite_type: InviteType }
   invite_accepted: {
     invite_type: InviteType
     acceptance_path: 'incoming_request' | 'accepted_by_partner' | 'direct_invite'
   }
+  invite_accept_reused: { invite_type: InviteType }
   invite_failed: {
     invite_type: InviteType
     stage: 'preview' | 'accept'
@@ -48,9 +52,11 @@ const ALLOWED_KEYS: Record<AnalyticsEventName, readonly string[]> = {
   invite_opened: ['invite_type', 'source'],
   invite_preview_viewed: ['invite_type'],
   invite_created: ['invite_type', 'token_operation'],
+  invite_reused: ['invite_type'],
   invite_shared: ['invite_type', 'channel', 'format'],
   invite_accept_started: ['invite_type'],
   invite_accepted: ['invite_type', 'acceptance_path'],
+  invite_accept_reused: ['invite_type'],
   invite_failed: ['invite_type', 'stage', 'reason'],
   couple_connected: ['connection_type', 'source'],
   login_completed: ['method'],
@@ -100,6 +106,8 @@ export function trackEvent<Name extends AnalyticsEventName>(
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(payload),
     keepalive: true,
+    referrerPolicy: 'no-referrer',
+    credentials: 'omit',
   }).catch(() => {
     return
   })

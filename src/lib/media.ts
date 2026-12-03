@@ -10,6 +10,7 @@ type CacheEntry = {
 
 const cache = new Map<string, CacheEntry>()
 const REFRESH_BEFORE_MS = 5 * 60 * 1000
+let mediaEpoch = 0
 
 export function isDirectMediaUri(value: string): boolean {
   if (/^https?:\/\//i.test(value)) return true
@@ -21,6 +22,7 @@ export function isDirectMediaUri(value: string): boolean {
 }
 
 export function clearSignedMediaUrlCache(): void {
+  mediaEpoch += 1
   cache.clear()
 }
 
@@ -71,10 +73,12 @@ export async function resolveSignedMediaUrls(
   if (pendingPaths.length === 0) return results
 
   const supabase = getSupabaseBrowserClient()
+  const epoch = mediaEpoch
   const { data, error } = await supabase.storage
     .from(bucket)
     .createSignedUrls(pendingPaths, SIGNED_MEDIA_URL_TTL_SEC)
 
+  if (epoch !== mediaEpoch) return new Array(values.length).fill(null)
   if (error) throw error
 
   const byPath = new Map<string, string>()
