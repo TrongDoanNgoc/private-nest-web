@@ -11,3 +11,5 @@ build
 coverage
 next-env.d.ts
 *.tsbuildinfo
+# heroui-agents-md
+.heroui-docs/
