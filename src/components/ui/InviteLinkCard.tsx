@@ -4,7 +4,8 @@ import { Alert, Button, Spinner } from '@heroui/react'
 import { useEffect, useState } from 'react'
 import { CrushRolePicker } from '@/components/ui/CrushRolePicker'
 import { useAuthUser } from '@/features/auth/hooks/useAuthUser'
-import { useProfile, useUpdateCrushRole } from '@/features/auth/hooks/useProfile'
+import { useUpdateCrushRole } from '@/features/auth/hooks/useProfile'
+import { useProfileBootstrap } from '@/features/auth/hooks/useProfileBootstrap'
 import type { CrushRole } from '@/features/auth/types'
 import { useCreateInvite } from '@/features/invite/hooks/useInvite'
 import { trackEvent } from '@/lib/analytics'
@@ -19,7 +20,12 @@ type InviteLinkCardProps = {
 
 export function InviteLinkCard({ showTitle = true }: InviteLinkCardProps) {
   const authUser = useAuthUser()
-  const profile = useProfile(authUser.data?.userId ?? '')
+  const {
+    profile,
+    bootstrapError,
+    isBootstrapping,
+    retry: retryProfile,
+  } = useProfileBootstrap(authUser.data)
   const updateRole = useUpdateCrushRole(authUser.data?.userId ?? '')
   const createInvite = useCreateInvite()
   const [origin, setOrigin] = useState('')
@@ -64,7 +70,7 @@ export function InviteLinkCard({ showTitle = true }: InviteLinkCardProps) {
         </div>
       ) : null}
 
-      {authUser.isLoading || profile.isLoading ? (
+      {authUser.isLoading || profile.isLoading || isBootstrapping ? (
         <div className="flex items-center gap-2 text-sm text-muted">
           <Spinner size="sm" />
           {t('states.loading')}
@@ -75,12 +81,17 @@ export function InviteLinkCard({ showTitle = true }: InviteLinkCardProps) {
           <Alert.Content>
             <Alert.Title>{t('common.error_title')}</Alert.Title>
             <Alert.Description>{toAppError(profile.error).message}</Alert.Description>
-            <Button
-              className="mt-2"
-              onPress={() => profile.refetch()}
-              size="sm"
-              variant="secondary"
-            >
+            <Button className="mt-2" onPress={retryProfile} size="sm" variant="secondary">
+              {t('common.retry')}
+            </Button>
+          </Alert.Content>
+        </Alert>
+      ) : bootstrapError ? (
+        <Alert status="warning">
+          <Alert.Indicator />
+          <Alert.Content>
+            <Alert.Title>{t('invite.profile_not_ready')}</Alert.Title>
+            <Button className="mt-2" onPress={retryProfile} size="sm" variant="secondary">
               {t('common.retry')}
             </Button>
           </Alert.Content>

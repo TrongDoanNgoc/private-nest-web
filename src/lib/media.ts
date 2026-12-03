@@ -26,15 +26,25 @@ export function clearSignedMediaUrlCache(): void {
   cache.clear()
 }
 
-function cacheKey(bucket: string, path: string): string {
-  return `${bucket}:${path}`
+export function invalidateSignedMediaPaths(paths: string[]): void {
+  if (paths.length === 0) return
+  for (const key of cache.keys()) {
+    if (paths.some((path) => key.endsWith(`:${MEMORIES_BUCKET}:${path}`))) {
+      cache.delete(key)
+    }
+  }
 }
 
-function readFresh(bucket: string, path: string): string | null {
-  const entry = cache.get(cacheKey(bucket, path))
+function cacheKey(viewerId: string | null, bucket: string, path: string): string {
+  return `${viewerId ?? 'anon'}:${bucket}:${path}`
+}
+
+function readFresh(viewerId: string | null, bucket: string, path: string): string | null {
+  const key = cacheKey(viewerId, bucket, path)
+  const entry = cache.get(key)
   if (!entry) return null
   if (entry.expiresAtMs - REFRESH_BEFORE_MS <= Date.now()) {
-    cache.delete(cacheKey(bucket, path))
+    cache.delete(key)
     return null
   }
   return entry.url
@@ -45,6 +55,11 @@ export async function resolveSignedMediaUrls(
   values: Array<string | null | undefined>,
 ): Promise<Array<string | null>> {
   if (values.length === 0) return []
+
+  const supabase = getSupabaseBrowserClient()
+  const { data: sessionData } = await supabase.auth.getSession()
+  const viewerId = sessionData.session?.user?.id ?? null
+  const epoch = mediaEpoch
 
   const results: Array<string | null> = new Array(values.length).fill(null)
   const pendingPaths: string[] = []
@@ -58,7 +73,7 @@ export async function resolveSignedMediaUrls(
       results[index] = value
       continue
     }
-    const cached = readFresh(bucket, value)
+    const cached = readFresh(viewerId, bucket, value)
     if (cached) {
       results[index] = cached
       continue
@@ -72,8 +87,6 @@ export async function resolveSignedMediaUrls(
 
   if (pendingPaths.length === 0) return results
 
-  const supabase = getSupabaseBrowserClient()
-  const epoch = mediaEpoch
   const { data, error } = await supabase.storage
     .from(bucket)
     .createSignedUrls(pendingPaths, SIGNED_MEDIA_URL_TTL_SEC)
@@ -85,7 +98,7 @@ export async function resolveSignedMediaUrls(
   for (const row of data ?? []) {
     if (!row.path || !row.signedUrl || row.error) continue
     byPath.set(row.path, row.signedUrl)
-    cache.set(cacheKey(bucket, row.path), {
+    cache.set(cacheKey(viewerId, bucket, row.path), {
       url: row.signedUrl,
       expiresAtMs: Date.now() + SIGNED_MEDIA_URL_TTL_SEC * 1000,
     })
@@ -94,7 +107,7 @@ export async function resolveSignedMediaUrls(
   for (const index of pendingIndexes) {
     const path = values[index]
     if (!path) continue
-    results[index] = byPath.get(path) ?? readFresh(bucket, path)
+    results[index] = byPath.get(path) ?? readFresh(viewerId, bucket, path)
   }
 
   return results

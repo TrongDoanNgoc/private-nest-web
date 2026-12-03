@@ -50,6 +50,7 @@ export function useLogin() {
   return useMutation({
     mutationFn: async (input: LoginInput) => {
       const supabase = getSupabaseBrowserClient()
+      window.sessionStorage.removeItem('pn_oauth_initiated')
       const { data, error } = await supabase.auth.signInWithPassword({
         email: input.email.trim(),
         password: input.password,
@@ -73,6 +74,7 @@ export function useRegister() {
   return useMutation({
     mutationFn: async (input: RegisterInput): Promise<RegisterResult> => {
       const supabase = getSupabaseBrowserClient()
+      window.sessionStorage.removeItem('pn_oauth_initiated')
       const email = input.email.trim()
       const { data, error } = await supabase.auth.signUp({
         email,
@@ -108,7 +110,7 @@ export function useForgotPassword() {
         ? `/reset-password?next=${encodeURIComponent(safeNextPath(input.next))}`
         : '/reset-password'
       const { error } = await supabase.auth.resetPasswordForEmail(input.email.trim(), {
-        redirectTo: buildAuthCallbackUrl(resetPath, 'recovery'),
+        redirectTo: buildAuthCallbackUrl(resetPath),
       })
       if (error) throw error
       return true
@@ -159,13 +161,16 @@ export function useOAuthSignIn() {
       const { data, error } = await supabase.auth.signInWithOAuth({
         provider: input.provider,
         options: {
-          redirectTo: buildAuthCallbackUrl(safeNextPath(input.next), input.provider),
+          redirectTo: buildAuthCallbackUrl(safeNextPath(input.next)),
           ...(input.provider === 'facebook' ? { scopes: 'email,public_profile' } : {}),
         },
       })
       if (error) throw error
       if (!data.url) throw new Error('oauth_missing_url')
-      window.sessionStorage.setItem('pn_oauth_provider', input.provider)
+      window.sessionStorage.setItem(
+        'pn_oauth_initiated',
+        JSON.stringify({ provider: input.provider, at: Date.now() }),
+      )
       window.location.assign(data.url)
       return true
     },

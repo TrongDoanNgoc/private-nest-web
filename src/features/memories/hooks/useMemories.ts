@@ -1,13 +1,10 @@
 'use client'
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
 import { useCurrentUser } from '@/features/auth/context/CurrentUserContext'
 import { memoryKeys } from '@/features/memories/api/memoryKeys'
 import {
-  cleanupMemoryMedia,
   countAccessibleMemories,
-  countOwnMemories,
   deleteMemory,
   getAccessibleMemory,
   listAccessibleMemories,
@@ -57,15 +54,6 @@ export function useMemoryCount() {
   })
 }
 
-export function useOwnMemoryCount(userId: string) {
-  return useQuery({
-    queryKey: memoryKeys.ownCount(userId),
-    queryFn: () => countOwnMemories(userId),
-    enabled: isSupabaseConfigured && Boolean(userId),
-    staleTime: 15_000,
-  })
-}
-
 export function useUpdateMemory() {
   const { userId } = useCurrentUser()
   const queryClient = useQueryClient()
@@ -81,46 +69,16 @@ export function useUpdateMemory() {
   })
 }
 
-export type DeleteMemoryResult = {
-  mediaPaths: string[]
-  cleanupFailed: boolean
-}
-
 export function useDeleteMemory() {
   const { userId } = useCurrentUser()
   const queryClient = useQueryClient()
-  const [cleanupPaths, setCleanupPaths] = useState<string[] | null>(null)
 
-  const remove = useMutation({
-    mutationFn: async (memoryId: string): Promise<DeleteMemoryResult> => {
-      const { mediaPaths } = await deleteMemory(userId, memoryId)
-      try {
-        await cleanupMemoryMedia(userId, mediaPaths)
-        return { mediaPaths, cleanupFailed: false }
-      } catch {
-        setCleanupPaths(mediaPaths)
-        return { mediaPaths, cleanupFailed: true }
-      }
-    },
-    onSuccess: async (result, memoryId) => {
+  return useMutation({
+    mutationFn: (memoryId: string) => deleteMemory(userId, memoryId),
+    onSuccess: async (_data, memoryId) => {
       trackEvent('memory_deleted', { surface: 'memories' })
-      await queryClient.invalidateQueries({
-        queryKey: memoryKeys.all(userId),
-        predicate: (query) => query.queryKey[2] !== 'detail',
-      })
-      if (!result.cleanupFailed) {
-        queryClient.removeQueries({ queryKey: memoryKeys.detail(userId, memoryId) })
-      }
+      queryClient.removeQueries({ queryKey: memoryKeys.detail(userId, memoryId) })
+      await queryClient.invalidateQueries({ queryKey: memoryKeys.all(userId) })
     },
   })
-
-  const retryCleanup = useMutation({
-    mutationFn: async () => {
-      if (!cleanupPaths) return
-      await cleanupMemoryMedia(userId, cleanupPaths)
-      setCleanupPaths(null)
-    },
-  })
-
-  return { ...remove, cleanupPaths, retryCleanup }
 }

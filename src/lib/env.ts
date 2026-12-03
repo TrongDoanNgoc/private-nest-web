@@ -22,9 +22,8 @@ export function getSiteOrigin(): string {
   return 'http://localhost:3000'
 }
 
-export function buildAuthCallbackUrl(nextPath: string, method?: string): string {
+export function buildAuthCallbackUrl(nextPath: string): string {
   const url = new URL('/auth/callback', getSiteOrigin())
   url.searchParams.set('next', resolveContinuation(nextPath, getSiteOrigin(), '/home'))
-  if (method) url.searchParams.set('method', method)
   return url.toString()
 }

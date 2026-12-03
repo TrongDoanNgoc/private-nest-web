@@ -27,6 +27,12 @@ export function AuthSessionWatcher() {
         const previousId = identityRef.current
 
         if (event === 'INITIAL_SESSION' || event === 'TOKEN_REFRESHED') {
+          if (previousId && nextId && previousId !== nextId) {
+            void queryClient.cancelQueries()
+            clearSignedMediaUrlCache()
+            queryClient.clear()
+            router.refresh()
+          }
           identityRef.current = nextId
           return
         }

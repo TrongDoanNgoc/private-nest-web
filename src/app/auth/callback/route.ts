@@ -2,9 +2,10 @@ import type { EmailOtpType } from '@supabase/supabase-js'
 import { type NextRequest, NextResponse } from 'next/server'
 import { resolveContinuation } from '@/lib/continuation'
 import { isSupabaseConfigured } from '@/lib/env'
+import { serializeRecoveryState } from '@/lib/recovery'
 import { createSupabaseServerClient } from '@/lib/supabase/server'
 
-const OAUTH_METHODS = new Set(['google', 'apple', 'facebook'])
+const OAUTH_PROVIDERS = new Set(['google', 'apple', 'facebook'])
 const OTP_TYPES = new Set<EmailOtpType>([
   'signup',
   'invite',
@@ -41,7 +42,6 @@ export async function GET(request: NextRequest) {
   const url = new URL(request.url)
   const origin = url.origin
   const next = resolveContinuation(url.searchParams.get('next'), origin, '/home')
-  const method = url.searchParams.get('method') ?? ''
   const code = url.searchParams.get('code')
   const tokenHash = url.searchParams.get('token_hash')
   const rawType = url.searchParams.get('type') ?? ''
@@ -53,31 +53,47 @@ export async function GET(request: NextRequest) {
   const supabase = await createSupabaseServerClient()
   let verified = false
   let otpType: EmailOtpType | null = null
+  let userId: string | null = null
+  let providers: string[] = []
 
   if (code) {
-    const { error: exchangeError } = await supabase.auth.exchangeCodeForSession(code)
-    if (exchangeError) return loginRedirect(origin, next)
+    const { data, error: exchangeError } = await supabase.auth.exchangeCodeForSession(code)
+    if (exchangeError || !data.session || !data.user) return loginRedirect(origin, next)
     verified = true
+    userId = data.user.id
+    providers = (data.user.identities ?? []).map((identity) => identity.provider)
   } else if (tokenHash && OTP_TYPES.has(rawType as EmailOtpType)) {
     otpType = rawType as EmailOtpType
-    const { error: otpError } = await supabase.auth.verifyOtp({
+    const { data, error: otpError } = await supabase.auth.verifyOtp({
       token_hash: tokenHash,
       type: otpType,
     })
-    if (otpError) return loginRedirect(origin, next)
+    if (otpError || !data.session || !data.user) return loginRedirect(origin, next)
     verified = true
+    userId = data.user.id
+    providers = (data.user.identities ?? []).map((identity) => identity.provider)
   }
 
-  if (!verified) return loginRedirect(origin, next)
+  if (!verified || !userId) return loginRedirect(origin, next)
 
   const response = NextResponse.redirect(new URL(next, origin))
   const secure = url.protocol === 'https:'
 
-  if (method === 'recovery' || otpType === 'recovery') {
-    setShortCookie(response, 'pn_recovery', '1', secure, 600)
+  if (otpType === 'recovery') {
+    const { data: claimsData, error: claimsError } = await supabase.auth.getClaims()
+    const claims = claimsData?.claims
+    if (!claimsError && claims?.sub && claims.session_id) {
+      const state = serializeRecoveryState({
+        userId: claims.sub,
+        sessionId: claims.session_id,
+        exp: Date.now() + 600_000,
+      })
+      setShortCookie(response, 'pn_recovery', state, secure, 600)
+    }
   }
-  if (OAUTH_METHODS.has(method)) {
-    setShortCookie(response, 'pn_oauth_provider', method, secure, 120)
+
+  if (code && providers.some((provider) => OAUTH_PROVIDERS.has(provider))) {
+    setShortCookie(response, 'pn_oauth_completed', '1', secure, 120)
   }
 
   return response

@@ -13,6 +13,8 @@ export type AppErrorCode =
   | 'invite_accept_conflict'
   | 'role_required'
   | 'partner_role_required'
+  | 'profile_not_ready'
+  | 'memory_payload_conflict'
   | 'not_authenticated'
   | 'permission_denied'
   | 'network'
@@ -37,11 +39,38 @@ const MESSAGES: Record<AppErrorCode, string> = {
   inviter_already_in_relationship: 'Người gửi lời mời đã ghép đôi với tài khoản khác.',
   invite_accept_conflict: 'Lời mời vừa thay đổi. Tải lại trang và thử lại.',
   role_required: 'Chọn bạn là Nam hay Nữ trước khi kết nối nhé.',
-  partner_role_required: 'Người ấy chưa chọn Nam/Nữ. Nhờ họ mở app và chọn trước nhé.',
+  partner_role_required:
+    'Người ấy chưa chọn Nam hoặc Nữ trong Private Nest. Nhờ họ chọn trước nhé.',
+  profile_not_ready: 'Hồ sơ tài khoản chưa sẵn sàng. Tải lại trang rồi thử lại nhé.',
+  memory_payload_conflict:
+    'Kỷ niệm đã được lưu với nội dung khác. Tải lại danh sách để xem bản đã lưu.',
   not_authenticated: 'Bạn cần đăng nhập để tiếp tục.',
   permission_denied: 'Bạn không còn quyền xem nội dung này.',
   network: 'Kết nối chưa ổn. Kiểm tra mạng rồi thử lại.',
   unknown: 'Đã có lỗi xảy ra. Bạn thử lại nhé.',
+}
+
+const EXACT_CODES: Record<string, AppErrorCode> = {
+  invalid_credentials: 'invalid_credentials',
+  email_not_confirmed: 'email_not_confirmed',
+  email_exists: 'email_exists',
+  user_already_exists: 'email_exists',
+  weak_password: 'weak_password',
+  over_email_send_rate_limit: 'rate_limited',
+  over_request_rate_limit: 'rate_limited',
+  same_password: 'same_password',
+  invalid_or_expired_token: 'invalid_or_expired_token',
+  invite_already_used: 'invite_already_used',
+  cannot_request_self: 'cannot_request_self',
+  already_in_relationship: 'already_in_relationship',
+  inviter_already_in_relationship: 'inviter_already_in_relationship',
+  invite_accept_conflict: 'invite_accept_conflict',
+  role_required: 'role_required',
+  partner_role_required: 'partner_role_required',
+  profile_not_ready: 'profile_not_ready',
+  memory_payload_conflict: 'memory_payload_conflict',
+  memory_not_found_or_forbidden: 'permission_denied',
+  not_authenticated: 'not_authenticated',
 }
 
 const CODE_BY_TEXT: Array<[string, AppErrorCode]> = [
@@ -61,11 +90,14 @@ const CODE_BY_TEXT: Array<[string, AppErrorCode]> = [
   ['invalid_or_expired_token', 'invalid_or_expired_token'],
   ['invite_already_used', 'invite_already_used'],
   ['cannot_request_self', 'cannot_request_self'],
-  ['already_in_relationship', 'already_in_relationship'],
   ['inviter_already_in_relationship', 'inviter_already_in_relationship'],
+  ['already_in_relationship', 'already_in_relationship'],
   ['invite_accept_conflict', 'invite_accept_conflict'],
-  ['role_required', 'role_required'],
   ['partner_role_required', 'partner_role_required'],
+  ['role_required', 'role_required'],
+  ['profile_not_ready', 'profile_not_ready'],
+  ['memory_payload_conflict', 'memory_payload_conflict'],
+  ['memory_not_found_or_forbidden', 'permission_denied'],
   ['not_authenticated', 'not_authenticated'],
   ['row-level security', 'permission_denied'],
   ['permission denied', 'permission_denied'],
@@ -75,9 +107,13 @@ const CODE_BY_TEXT: Array<[string, AppErrorCode]> = [
 
 export function toAppError(error: unknown): AppError {
   const raw = error as { code?: unknown; message?: unknown; status?: unknown } | null
-  const text = `${typeof raw?.code === 'string' ? raw.code : ''} ${
-    typeof raw?.message === 'string' ? raw.message : ''
-  }`.toLowerCase()
+  const rawCode = typeof raw?.code === 'string' ? raw.code.toLowerCase() : ''
+  const exact = EXACT_CODES[rawCode]
+  if (exact) {
+    return { code: exact, message: MESSAGES[exact] }
+  }
+
+  const text = `${rawCode} ${typeof raw?.message === 'string' ? raw.message : ''}`.toLowerCase()
 
   for (const [needle, code] of CODE_BY_TEXT) {
     if (text.includes(needle)) {

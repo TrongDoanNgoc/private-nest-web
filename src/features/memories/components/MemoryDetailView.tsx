@@ -20,6 +20,7 @@ import {
 import { toAppError } from '@/lib/errors'
 import { formatDate, formatDateTime, initials } from '@/lib/format'
 import { t } from '@/lib/i18n'
+import { invalidateSignedMediaPaths } from '@/lib/media'
 
 export function MemoryDetailView({ memoryId }: { memoryId: string }) {
   const router = useRouter()
@@ -84,6 +85,16 @@ export function MemoryDetailView({ memoryId }: { memoryId: string }) {
       ? t('memories.shared_by_partner')
       : t('memories.shared_by', { name: creatorName })
 
+  function retryMedia() {
+    if (!memory) return
+    invalidateSignedMediaPaths(
+      [memory.photoPath, memory.videoPath, memory.posterPath].filter((path): path is string =>
+        Boolean(path),
+      ),
+    )
+    void memoryQuery.refetch()
+  }
+
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -120,7 +131,8 @@ export function MemoryDetailView({ memoryId }: { memoryId: string }) {
             <MemoryImage
               alt={memory.title}
               className="aspect-4/3 w-full rounded-3xl object-cover shadow-sm"
-              onRetry={() => void memoryQuery.refetch()}
+              isRetrying={memoryQuery.isFetching}
+              onRetry={retryMedia}
               src={memory.imageUrl ?? memory.posterUrl}
             />
           )}
@@ -262,53 +274,23 @@ export function MemoryDetailView({ memoryId }: { memoryId: string }) {
                   </Alert.Content>
                 </Alert>
               ) : null}
-              {remove.cleanupPaths ? (
-                <Alert status="warning">
-                  <Alert.Indicator />
-                  <Alert.Content>
-                    <Alert.Title>{t('memories.delete_cleanup_pending')}</Alert.Title>
-                    {remove.retryCleanup.isError ? (
-                      <Alert.Description>
-                        {toAppError(remove.retryCleanup.error).message}
-                      </Alert.Description>
-                    ) : null}
-                  </Alert.Content>
-                </Alert>
-              ) : null}
             </Modal.Body>
             <Modal.Footer>
               <Button slot="close" variant="secondary">
                 {t('common.cancel')}
               </Button>
-              {remove.cleanupPaths ? (
-                <Button
-                  isDisabled={remove.retryCleanup.isPending}
-                  onPress={() =>
-                    remove.retryCleanup.mutate(undefined, {
-                      onSuccess: () => router.push('/memories'),
-                    })
-                  }
-                  variant="secondary"
-                >
-                  {remove.retryCleanup.isPending ? <Spinner color="current" size="sm" /> : null}
-                  {t('memories.delete_cleanup_retry')}
-                </Button>
-              ) : (
-                <Button
-                  isDisabled={remove.isPending}
-                  onPress={() =>
-                    remove.mutate(memoryId, {
-                      onSuccess: (result) => {
-                        if (!result.cleanupFailed) router.push('/memories')
-                      },
-                    })
-                  }
-                  variant="danger"
-                >
-                  {remove.isPending ? <Spinner color="current" size="sm" /> : null}
-                  {t('memories.delete_confirm')}
-                </Button>
-              )}
+              <Button
+                isDisabled={remove.isPending}
+                onPress={() =>
+                  remove.mutate(memoryId, {
+                    onSuccess: () => router.push('/memories'),
+                  })
+                }
+                variant="danger"
+              >
+                {remove.isPending ? <Spinner color="current" size="sm" /> : null}
+                {t('memories.delete_confirm')}
+              </Button>
             </Modal.Footer>
           </Modal.Dialog>
         </Modal.Container>

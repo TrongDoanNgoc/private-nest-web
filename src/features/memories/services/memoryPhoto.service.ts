@@ -17,18 +17,38 @@ export function isSupportedImage(file: File): boolean {
   return ALLOWED_TYPES.has(file.type) && file.size > 0 && file.size <= MAX_PHOTO_BYTES
 }
 
-async function containsAsciiMarker(file: File, markers: string[]): Promise<boolean> {
-  const bytes = new Uint8Array(await file.slice(0, 4096).arrayBuffer())
-  const text = new TextDecoder('latin1').decode(bytes)
-  return markers.some((marker) => text.includes(marker))
-}
-
-export async function assertStaticImage(file: File): Promise<void> {
-  if (file.type === 'image/webp' && (await containsAsciiMarker(file, ['ANIM', 'ANMF']))) {
-    throw new Error('animated_image')
+export async function prepareStaticImage(file: File): Promise<File> {
+  if (typeof createImageBitmap !== 'function') {
+    throw new Error('image_normalize_unsupported')
   }
-  if (file.type === 'image/png' && (await containsAsciiMarker(file, ['acTL']))) {
-    throw new Error('animated_image')
+
+  let bitmap: ImageBitmap
+  try {
+    bitmap = await createImageBitmap(file)
+  } catch {
+    throw new Error('image_decode_failed')
+  }
+
+  try {
+    const canvas = document.createElement('canvas')
+    canvas.width = bitmap.width
+    canvas.height = bitmap.height
+    const context = canvas.getContext('2d')
+    if (!context) throw new Error('image_normalize_failed')
+
+    context.drawImage(bitmap, 0, 0)
+    const blob = await new Promise<Blob | null>((resolve) => {
+      canvas.toBlob(resolve, 'image/jpeg', 0.92)
+    })
+    if (!blob) throw new Error('image_normalize_failed')
+
+    const baseName = file.name.replace(/\.[^.]+$/, '') || 'photo'
+    return new File([blob], `${baseName}.jpg`, {
+      type: 'image/jpeg',
+      lastModified: file.lastModified,
+    })
+  } finally {
+    bitmap.close()
   }
 }
 
@@ -41,17 +61,24 @@ export async function uploadMemoryPhoto(
   userId: string,
   memoryId: string,
   file: File,
+  options?: { prepared?: boolean },
 ): Promise<string> {
   if (!isSupportedImage(file)) {
     throw new Error('unsupported_image')
   }
-  await assertStaticImage(file)
+
+  const uploadFile =
+    options?.prepared && file.type === 'image/jpeg' ? file : await prepareStaticImage(file)
+
+  if (!isSupportedImage(uploadFile)) {
+    throw new Error('unsupported_image')
+  }
 
   const supabase = getSupabaseBrowserClient()
-  const path = buildMemoryPhotoPath(userId, memoryId, file)
-  const contentType = file.type || 'image/jpeg'
+  const path = buildMemoryPhotoPath(userId, memoryId, uploadFile)
+  const contentType = uploadFile.type || 'image/jpeg'
 
-  const { error } = await supabase.storage.from(MEMORIES_BUCKET).upload(path, file, {
+  const { error } = await supabase.storage.from(MEMORIES_BUCKET).upload(path, uploadFile, {
     contentType,
     upsert: true,
   })

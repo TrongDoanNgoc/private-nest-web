@@ -11,16 +11,17 @@ import { PageHeader } from '@/components/ui/PageHeader'
 import { useCurrentUser } from '@/features/auth/context/CurrentUserContext'
 import { useProfile } from '@/features/auth/hooks/useProfile'
 import { type PhotoSaveStatus, useCreateMemory } from '@/features/memories/hooks/useCreateMemory'
-import { useOwnMemoryCount } from '@/features/memories/hooks/useMemories'
 import {
   emptyMemoryForm,
   type MemoryFormValues,
   memoryFormSchema,
 } from '@/features/memories/schema'
+import { countOwnMemories } from '@/features/memories/services/memory.service'
 import {
-  assertStaticImage,
   isSupportedImage,
+  prepareStaticImage,
 } from '@/features/memories/services/memoryPhoto.service'
+import { createSelectionGate } from '@/features/memories/utils/writeGuards'
 import { todayIsoDate } from '@/lib/format'
 import { t } from '@/lib/i18n'
 
@@ -37,50 +38,87 @@ export function MemoryCreateView() {
   const router = useRouter()
   const { userId, email } = useCurrentUser()
   const profile = useProfile(userId)
-  const count = useOwnMemoryCount(userId)
   const emailName = email ? email.split('@')[0] : null
   const create = useCreateMemory(userId, {
     fullName: profile.data?.fullName ?? emailName,
     avatarUrl: profile.data?.avatarUrl ?? null,
   })
   const inputRef = useRef<HTMLInputElement>(null)
+  const selectionGate = useRef(createSelectionGate()).current
   const [dragActive, setDragActive] = useState(false)
   const [formError, setFormError] = useState('')
   const [dropNotice, setDropNotice] = useState('')
+  const [isSelecting, setIsSelecting] = useState(false)
   const form = useForm<MemoryFormValues>({
     resolver: zodResolver(memoryFormSchema),
     defaultValues: { ...emptyMemoryForm, memoryDate: todayIsoDate() },
   })
 
-  function submit(values: MemoryFormValues) {
+  async function submit(values: MemoryFormValues) {
     if (!create.draft) {
       setFormError(t('memories.no_photo_selected'))
       return
     }
-    if (create.saved || create.isRunning) return
+    if (create.saved || create.isRunning || isSelecting) return
     setFormError('')
-    void create.save(values, { isFirstMemory: count.isSuccess && count.data === 0 })
+    await create.save(values, {
+      resolveIsFirstMemory: () =>
+        countOwnMemories(userId)
+          .then((count) => count === 0)
+          .catch(() => false),
+    })
   }
 
   async function selectFirstFile(files: FileList | null) {
     if (!files || files.length === 0) return
+    if (!create.canReplace) {
+      setDropNotice(t('memories.save_in_progress'))
+      return
+    }
+
+    const token = selectionGate.begin()
+    setIsSelecting(true)
     if (files.length > 1) {
       setDropNotice(t('memories.single_photo_notice'))
     } else {
       setDropNotice('')
     }
+
     const file = files[0]
     if (!isSupportedImage(file)) {
-      setDropNotice(t('memories.unsupported_photo'))
+      if (selectionGate.isCurrent(token)) {
+        setDropNotice(t('memories.unsupported_photo'))
+        setIsSelecting(false)
+      }
       return
     }
+
+    let prepared: File
     try {
-      await assertStaticImage(file)
+      prepared = await prepareStaticImage(file)
     } catch {
-      setDropNotice(t('memories.animated_photo'))
+      if (selectionGate.isCurrent(token)) {
+        setDropNotice(t('memories.image_decode_failed'))
+        setIsSelecting(false)
+      }
       return
     }
-    create.selectFile(file)
+
+    if (!selectionGate.isCurrent(token)) return
+    if (!create.canReplace) {
+      setDropNotice(t('memories.save_in_progress'))
+      setIsSelecting(false)
+      return
+    }
+
+    const applied = create.selectFile(prepared, { prepared: true })
+    if (!applied) setDropNotice(t('memories.save_in_progress'))
+    if (selectionGate.isCurrent(token)) setIsSelecting(false)
+  }
+
+  function clearSelected() {
+    const cleared = create.clearDraft()
+    if (!cleared) setDropNotice(t('memories.save_in_progress'))
   }
 
   function onDrop(event: DragEvent<HTMLButtonElement>) {
@@ -91,7 +129,16 @@ export function MemoryCreateView() {
   }
 
   const draft = create.draft
-  const canSave = Boolean(draft) && !create.isRunning && !create.saved
+  const canSave =
+    Boolean(draft) &&
+    !create.isRunning &&
+    !create.saved &&
+    !isSelecting &&
+    !form.formState.isSubmitting
+  const saveLabel =
+    draft?.outcomeUnknown || draft?.status === 'error'
+      ? t('memories.retry_save')
+      : t('memories.save_memory')
 
   return (
     <div className="flex flex-col gap-6">
@@ -115,6 +162,7 @@ export function MemoryCreateView() {
         >
           <ControlledField
             control={form.control}
+            isDisabled={create.isFieldsLocked}
             isRequired
             label={t('memories.title_label')}
             name="title"
@@ -122,12 +170,14 @@ export function MemoryCreateView() {
           />
           <ControlledField
             control={form.control}
+            isDisabled={create.isFieldsLocked}
             label={t('memories.caption')}
             name="caption"
             placeholder={t('memories.caption_placeholder')}
           />
           <ControlledField
             control={form.control}
+            isDisabled={create.isFieldsLocked}
             label={t('memories.memory_date')}
             name="memoryDate"
             type="date"
@@ -140,7 +190,7 @@ export function MemoryCreateView() {
                   ? 'border-accent bg-accent-soft/60'
                   : 'border-border bg-surface-secondary/50'
               }`}
-              disabled={create.isRunning || create.saved}
+              disabled={create.isRunning || create.saved || !create.canReplace || isSelecting}
               onClick={() => inputRef.current?.click()}
               onDragLeave={() => setDragActive(false)}
               onDragOver={(event) => {
@@ -156,7 +206,11 @@ export function MemoryCreateView() {
               <span className="text-sm font-medium text-foreground">{t('memories.drop_hint')}</span>
               <span className="text-xs text-muted">{t('memories.upload_hint')}</span>
               <span className="mt-1 rounded-full border border-border bg-surface px-3 py-1.5 text-xs font-medium text-foreground">
-                {draft ? t('memories.choose_another') : t('memories.choose_photos')}
+                {isSelecting
+                  ? t('memories.validating_photo')
+                  : draft
+                    ? t('memories.choose_another')
+                    : t('memories.choose_photos')}
               </span>
             </button>
             <input
@@ -189,20 +243,11 @@ export function MemoryCreateView() {
             </Alert>
           ) : null}
 
-          {create.cleanupWarning === 'committed' ? (
+          {draft?.status === 'error' && draft.outcomeUnknown ? (
             <Alert status="warning">
               <Alert.Indicator />
               <Alert.Content>
-                <Alert.Title>{t('memories.draft_committed')}</Alert.Title>
-              </Alert.Content>
-            </Alert>
-          ) : null}
-
-          {create.cleanupWarning === 'pending' ? (
-            <Alert status="warning">
-              <Alert.Indicator />
-              <Alert.Content>
-                <Alert.Title>{t('memories.draft_cleanup_pending')}</Alert.Title>
+                <Alert.Title>{t('memories.save_outcome_unknown')}</Alert.Title>
               </Alert.Content>
             </Alert>
           ) : null}
@@ -210,11 +255,11 @@ export function MemoryCreateView() {
           <div className="flex flex-wrap items-center gap-2">
             <Button isDisabled={!canSave} type="submit">
               {create.isRunning ? <Spinner color="current" size="sm" /> : null}
-              {create.isRunning ? t('memories.saving_memory') : t('memories.save_memory')}
+              {create.isRunning ? t('memories.saving_memory') : saveLabel}
             </Button>
             {draft?.status === 'error' ? (
               <Button
-                isDisabled={create.isRunning}
+                isDisabled={create.isRunning || isSelecting}
                 onPress={() => void form.handleSubmit(submit)()}
                 variant="secondary"
               >
@@ -233,7 +278,7 @@ export function MemoryCreateView() {
             </Alert>
           ) : null}
 
-          {draft?.status === 'error' && !create.isRunning ? (
+          {draft?.status === 'error' ? (
             <Alert status="danger">
               <Alert.Indicator />
               <Alert.Content>
@@ -244,15 +289,7 @@ export function MemoryCreateView() {
           ) : null}
 
           {create.saved ? (
-            <Button
-              fullWidth
-              onPress={() => {
-                create.clearDraft()
-                setFormError('')
-                setDropNotice('')
-              }}
-              variant="secondary"
-            >
+            <Button fullWidth onPress={clearSelected} variant="secondary">
               {t('memories.save_another')}
             </Button>
           ) : null}
@@ -278,11 +315,8 @@ export function MemoryCreateView() {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="min-w-0 truncate text-sm text-foreground">{draft.file.name}</span>
                 <Button
-                  isDisabled={create.isRunning || create.saved}
-                  onPress={() => {
-                    create.clearDraft()
-                    setDropNotice('')
-                  }}
+                  isDisabled={create.isRunning || create.saved || !create.canReplace}
+                  onPress={clearSelected}
                   size="sm"
                   variant="ghost"
                 >
@@ -302,6 +336,7 @@ export function MemoryCreateView() {
           )}
 
           <p className="text-xs text-muted">{t('memories.single_photo_rule')}</p>
+          <p className="text-xs text-muted">{t('memories.storage_retention_note')}</p>
 
           {create.saved ? (
             <Button fullWidth onPress={() => router.push('/memories')} variant="secondary">

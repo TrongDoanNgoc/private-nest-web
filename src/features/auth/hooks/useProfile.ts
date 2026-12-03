@@ -2,6 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { authKeys } from '@/features/auth/api/authKeys'
+import { useCurrentUser } from '@/features/auth/context/CurrentUserContext'
 import {
   fetchPairRelationship,
   fetchPartnerProfile,
@@ -30,10 +31,11 @@ export function useRelationship(userId: string) {
 }
 
 export function usePartnerProfile(partnerId: string | null | undefined) {
+  const { userId } = useCurrentUser()
   return useQuery({
-    queryKey: authKeys.partner(partnerId ?? 'none'),
+    queryKey: authKeys.partner(userId, partnerId ?? 'none'),
     queryFn: () => fetchPartnerProfile(partnerId as string),
-    enabled: isSupabaseConfigured && Boolean(partnerId),
+    enabled: isSupabaseConfigured && Boolean(userId) && Boolean(partnerId),
     staleTime: 60_000,
   })
 }

@@ -7,10 +7,10 @@ import { AuthSessionWatcher } from '@/features/auth/components/AuthSessionWatche
 
 export function Providers({
   children,
-  oauthProvider,
+  oauthCompleted,
 }: {
   children: ReactNode
-  oauthProvider: string | null
+  oauthCompleted: boolean
 }) {
   const [queryClient] = useState(
     () =>
@@ -27,7 +27,7 @@ export function Providers({
 
   return (
     <QueryClientProvider client={queryClient}>
-      <AuthOutcomeTracker provider={oauthProvider} />
+      <AuthOutcomeTracker oauthCompleted={oauthCompleted} />
       <AuthSessionWatcher />
       {children}
     </QueryClientProvider>

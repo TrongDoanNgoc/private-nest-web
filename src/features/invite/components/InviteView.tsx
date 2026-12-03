@@ -9,6 +9,7 @@ import { InviteLinkCard } from '@/components/ui/InviteLinkCard'
 import { StatePanel } from '@/components/ui/StatePanel'
 import { useAuthUser } from '@/features/auth/hooks/useAuthUser'
 import { useRelationship, useUpdateCrushRole } from '@/features/auth/hooks/useProfile'
+import { useProfileBootstrap } from '@/features/auth/hooks/useProfileBootstrap'
 import type { CrushRole } from '@/features/auth/types'
 import { useAcceptInvite, useInvitePreview } from '@/features/invite/hooks/useInvite'
 import { trackEvent } from '@/lib/analytics'
@@ -86,6 +87,7 @@ export function InviteView({ token }: { token: string }) {
   const router = useRouter()
   const previewQuery = useInvitePreview(token)
   const { data: authUser, isLoading: authLoading } = useAuthUser()
+  const { bootstrapError, isBootstrapping, retry: retryProfile } = useProfileBootstrap(authUser)
   const relationship = useRelationship(authUser?.userId ?? '')
   const accept = useAcceptInvite(token)
   const roleMutation = useUpdateCrushRole(authUser?.userId ?? '')
@@ -370,11 +372,22 @@ export function InviteView({ token }: { token: string }) {
           {t('invite.expires_at', { date: formatDate(preview.expiresAt) })}
         </p>
       ) : null}
+      {bootstrapError ? (
+        <Alert status="warning">
+          <Alert.Indicator />
+          <Alert.Content>
+            <Alert.Title>{t('invite.profile_not_ready')}</Alert.Title>
+            <Button className="mt-2" onPress={retryProfile} size="sm" variant="secondary">
+              {t('common.retry')}
+            </Button>
+          </Alert.Content>
+        </Alert>
+      ) : null}
       {roleGate === 'self' ? (
         <CrushRolePicker
           error={confirmError}
           hint={t('invite.role_required_body')}
-          isSaving={roleMutation.isPending}
+          isSaving={roleMutation.isPending || isBootstrapping}
           onSelect={selectRole}
           title={t('invite.role_required_title')}
         />

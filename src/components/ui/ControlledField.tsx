@@ -12,6 +12,7 @@ type ControlledFieldProps<T extends FieldValues> = {
   autoComplete?: string
   description?: string
   isRequired?: boolean
+  isDisabled?: boolean
 }
 
 export function ControlledField<T extends FieldValues>({
@@ -23,6 +24,7 @@ export function ControlledField<T extends FieldValues>({
   autoComplete,
   description,
   isRequired,
+  isDisabled,
 }: ControlledFieldProps<T>) {
   return (
     <Controller
@@ -30,6 +32,7 @@ export function ControlledField<T extends FieldValues>({
       name={name}
       render={({ field, fieldState }) => (
         <TextField
+          isDisabled={isDisabled}
           isInvalid={Boolean(fieldState.error)}
           isRequired={isRequired}
           name={field.name}

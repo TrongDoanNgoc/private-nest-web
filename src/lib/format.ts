@@ -19,7 +19,9 @@ function parseDateOnly(value: string): Date | null {
   const year = Number(match[1])
   const month = Number(match[2])
   const day = Number(match[3])
-  const date = new Date(year, month - 1, day)
+  const date = new Date(0)
+  date.setFullYear(year, month - 1, day)
+  date.setHours(0, 0, 0, 0)
 
   if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) {
     return null
@@ -32,6 +34,7 @@ export function formatDate(value: string | null | undefined): string {
 
   const dateOnly = parseDateOnly(value)
   if (dateOnly) return dateFormatter.format(dateOnly)
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return ''
 
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return ''
@@ -43,6 +46,7 @@ export function formatDateTime(value: string | null | undefined): string {
 
   const dateOnly = parseDateOnly(value)
   if (dateOnly) return dateTimeFormatter.format(dateOnly)
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return ''
 
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return ''

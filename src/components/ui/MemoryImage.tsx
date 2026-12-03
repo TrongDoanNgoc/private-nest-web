@@ -7,10 +7,17 @@ type MemoryImageProps = {
   src: string | null | undefined
   alt: string
   className?: string
+  isRetrying?: boolean
   onRetry?: () => void
 }
 
-export function MemoryImage({ src, alt, className, onRetry }: MemoryImageProps) {
+export function MemoryImage({
+  src,
+  alt,
+  className,
+  isRetrying = false,
+  onRetry,
+}: MemoryImageProps) {
   const [failedSrc, setFailedSrc] = useState<string | null>(null)
   const failed = Boolean(src) && failedSrc === src
 
@@ -24,14 +31,15 @@ export function MemoryImage({ src, alt, className, onRetry }: MemoryImageProps) 
         <span className="px-4">{t('memories.image_locked')}</span>
         {onRetry ? (
           <button
-            className="focus-ring rounded-full border border-border bg-surface px-3 py-1.5 text-xs font-medium text-foreground"
+            className="focus-ring rounded-full border border-border bg-surface px-3 py-1.5 text-xs font-medium text-foreground disabled:opacity-60"
+            disabled={isRetrying}
             onClick={() => {
               setFailedSrc(null)
               onRetry()
             }}
             type="button"
           >
-            {t('memories.image_retry')}
+            {isRetrying ? t('memories.image_retrying') : t('memories.image_retry')}
           </button>
         ) : null}
       </div>

@@ -15,7 +15,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
 
   return (
     <CurrentUserProvider value={{ userId, email }}>
-      <ProfileBootstrap userId={userId} />
+      <ProfileBootstrap />
       <div className="flex min-h-dvh flex-col">
         <AppHeader />
         <main className="flex-1 py-8">

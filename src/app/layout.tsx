@@ -29,12 +29,12 @@ export const viewport: Viewport = {
 }
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
-  const oauthProvider = (await cookies()).get('pn_oauth_provider')?.value ?? null
+  const oauthCompleted = (await cookies()).get('pn_oauth_completed')?.value === '1'
 
   return (
     <html lang="vi">
       <body>
-        <Providers oauthProvider={oauthProvider}>{children}</Providers>
+        <Providers oauthCompleted={oauthCompleted}>{children}</Providers>
       </body>
     </html>
   )

@@ -5,10 +5,11 @@ covers accounts, couple invites, and photo memories on top of the same productio
 Supabase project used by the mobile app.
 
 The main scenario starts on web: A shares a web HTTPS invite, B accepts it on web
-and saves a photo, A sees and edits that memory on mobile, then B reloads web and
-sees the change. The mobile-to-web share flow is out of Sprint 1; no mobile change
-is required. A web-created invite also stays usable in the installed mobile app
-through the existing `homemind://` link.
+and saves a photo, A sees that memory on mobile, then B reloads web and sees the
+change. Editing remains owner-only under the existing mobile/RLS contract; the
+AC-1 owner-edit wording is pending the owner's choice. The mobile-to-web share
+flow is out of Sprint 1; no mobile change is required. A web-created invite also
+stays usable in the installed mobile app through the existing `homemind://` link.
 
 ## Stack
 
@@ -144,16 +145,26 @@ The web app reads the existing mobile schema and does not change it.
   and malformed values fall back to `/home`.
 - `/auth/callback` requires a verified `code` exchange or a supported
   `token_hash` + `type` verification. A bare callback is not treated as success.
-- The callback sets a short httpOnly `pn_oauth_provider` marker only after a
-  verified OAuth completion. The client tracker verifies the session provider with
-  `getUser()` before recording `login_completed`, then clears the marker.
-- The callback sets a short httpOnly `pn_recovery` marker only for recovery. The
-  reset page shows the form only when the marker is present and a session exists.
-- Email template prerequisites: use either the Supabase PKCE
-  `{{ .ConfirmationURL }}` link or an `/auth/callback` link carrying
-  `token_hash={{ .TokenHash }}&type=signup|recovery` and the intended `next`. The
-  Site URL and redirect allowlist must include the web origin and
-  `<web-origin>/auth/callback`. No production Auth configuration was changed.
+- OAuth completion is bound to the initiated transaction. The browser stores the
+  provider in sessionStorage before the redirect; the callback sets a short
+  httpOnly `pn_oauth_completed` marker only after a verified code exchange with an
+  OAuth identity. The client tracker reads the initiated provider, verifies the
+  session identities with `getUser()`, records once, removes the local marker, and
+  clears the cookie. Email login and registration clear the initiated marker. The
+  account's primary provider is not used.
+- Recovery is authorized only by a verified `token_hash` + `type=recovery`. The
+  callback writes a short httpOnly recovery state bound to the verified user id and
+  session id; the reset page re-verifies it against server claims and the clear
+  route consumes it after a successful reset. The `?method=` query is not trusted
+  or used.
+- Email template prerequisites: the Reset Password template must use
+  `<web-origin>/auth/callback?token_hash={{ .TokenHash }}&type=recovery&next=/reset-password`
+  with the `next` value URL-encoded. PKCE `code` recovery is not authorized for
+  the reset form because it cannot be distinguished from a normal login without an
+  untrusted marker. Confirmation may use PKCE `{{ .ConfirmationURL }}` or
+  `token_hash` + `type=signup`. The Site URL and redirect allowlist must include
+  the web origin and `<web-origin>/auth/callback`. No production Auth
+  configuration was changed.
 
 ## Single-photo save behavior
 
@@ -166,27 +177,39 @@ The web app reads the existing mobile schema and does not change it.
   repeat without creating a second object.
 - The row is inserted only after the upload succeeds. A failed insert keeps the
   uploaded path and retries the insert without uploading again.
-- The submitted title, caption, and date are frozen for all retries. A duplicate
-  key path fetches the existing row and succeeds only when that row references the
-  same `photo_uri` and the same submitted fields; otherwise it is a conflict.
+- The draft tracks upload known, row write attempted, outcome unknown, and
+  confirmed persisted. While the row outcome is unknown, replace and discard are
+  blocked, the editable fields are locked, and retry replays the same UUID, path,
+  payload, and first-save baseline. Upload-stage retry stays editable.
+- The title, caption, and date snapshot is taken when the row write begins. A
+  duplicate key path succeeds only when the persisted row references the same
+  `photo_uri` and the same submitted fields; otherwise it is a conflict.
 - Success is shown only after the persisted row's `photo_uri` matches the uploaded
   path. The UI reports uploading, uploaded, saving, saved, and error states.
-- GIF is rejected. Animated PNG (`acTL`) and animated WebP (`ANIM`/`ANMF`) are
-  rejected while static JPEG, PNG, WebP, HEIC, and HEIF remain supported.
-- Discarding or replacing an uploaded draft checks for a committed row first. If
-  a committed row references the photo, the object is preserved. If the check
-  cannot complete, the object is left in place and the UI reports a cleanup
-  warning. No deletion happens on an unknown result.
+- Static-frame normalization: accepted images are decoded with
+  `createImageBitmap`, drawn to a canvas, and exported as a static JPEG before
+  upload. GIF is rejected; animated PNG and WebP become their first static frame.
+  Picker, drop, and upload share the same `isSupportedImage` and
+  `prepareStaticImage` contract.
+- First-save analytics resolves an owner-only count at row-write start. If the
+  count fails, no first-save event is emitted. The baseline is frozen through
+  retries and cleared on a definitive failure. Deduplication is per
+  account/browser; global exactly-once requires a backend event store, which this
+  cut does not add.
+- Storage objects are retained after a draft is discarded or a row is deleted.
+  The web cannot authoritatively prove that no other row references a path without
+  a service-role query, so it does not delete committed assets. The UI states this
+  limitation; mobile also leaves objects. A future cleanup job can remove orphans.
 
 ## Deletion and media cleanup
 
-- Row deletion is owner-scoped in the query (`.eq('user_id', userId)`) as well as
-  by RLS. A missing or unauthorized row does not trigger storage deletion.
-- After the row is deleted, the web removes the memory's owned photo, video, and
-  poster objects. A path referenced by any other memory row is preserved.
-- If the row is deleted but storage cleanup fails, the memory stays on screen with
-  a visible retry action. The list is refreshed, but the detail query is retained
-  so the retry is not lost.
+- Row deletion is owner-scoped in the query (`.eq('user_id', userId)`) and
+  confirmed by the returned row. The detail cache is removed and the list/count
+  queries are invalidated.
+- Storage objects are retained. Under the current backend and RLS the web cannot
+  authoritatively check global media references, so it does not delete committed
+  assets. The visible result is the row deletion; a future cleanup job can remove
+  orphans. No schema change was made.
 
 ## Analytics
 
@@ -199,12 +222,15 @@ Invite tokens, email addresses, memory text, and private image URLs are never pa
 of the payload. Analytics requests use `referrerPolicy: no-referrer` and no
 credentials. `couple_connected` is recorded only on a fresh acceptance; reuse is
 recorded separately. `invite_created` is recorded only when the issuance RPC says
-`created=true`; `invite_reused` covers the other case.
+`created=true`; `invite_reused` covers the other case. OAuth `login_completed` is
+recorded only when the initiated provider matches a verified session identity and
+the callback marker is present; it is a best-effort single client event, not a
+backend exactly-once guarantee.
 
-First-memory analytics uses an owner-only count that must succeed before it is
-trusted. It is deduplicated per account/browser with a local marker. Global
-exactly-once delivery would require a backend event store or unique constraint,
-which this cut does not add.
+First-memory analytics resolves an owner-only count at row-write start. If the
+count fails, no first-save event is emitted. It is deduplicated per account/browser
+with a local marker. Global exactly-once delivery would require a backend event
+store or unique constraint, which this cut does not add.
 
 ## Security and session scoping
 
@@ -212,10 +238,13 @@ which this cut does not add.
   in user's JWT and existing RLS policies.
 - Memory query keys include the verified user id. Sign-out and identity changes
   cancel in-flight queries, clear the query cache, and clear the signed-media
-  cache.
-- The signed-media cache carries an epoch. A response that resolves after an
-  identity change is discarded instead of being shown or cached for the next
-  session. Normal token refreshes do not clear the cache.
+  cache. Partner profile keys include both the viewer id and the partner id;
+  invite previews are public and carry no private profile data.
+- The signed-media cache is keyed by the viewer id read from the session at query
+  start and carries an epoch. A response that resolves after an identity change is
+  discarded instead of being shown or cached for the next session. Same-user token
+  refresh does not clear the cache. The detail image retry invalidates the failed
+  paths and re-signs with the current viewer.
 - Sign-out navigates away only on success. A failed sign-out keeps the state and
   shows a retryable error on the header and account controls.
 - Error copy is mapped through `src/lib/errors.ts`; raw Supabase messages and
@@ -245,6 +274,10 @@ Still unverified or unavailable:
 - Supabase Auth URL Configuration must include the web origin and
   `<web-origin>/auth/callback`. Provider flags are enabled, but a completed OAuth
   round trip is NOT_RUN without dedicated accounts and confirmed redirects.
+- The Reset Password email template must use the verified `token_hash` +
+  `type=recovery` link described above. A PKCE `code` recovery link is not
+  authorized for the reset form by design. This is an external dashboard
+  prerequisite; no production configuration was changed.
 - Apple web sign-in needs a configured Services ID and key. The mobile script
   defaults to the `app.homemind.auth` Services ID; confirm the web project’s own.
 - Because `mailer_autoconfirm` is `true`, the registration email-confirmation
@@ -256,20 +289,22 @@ Still unverified or unavailable:
   `sql/supabase-memories-crush-share.sql` in the mobile repo, not in a migration.
   Confirm it exists on the production project.
 - The owner UPDATE policy on `memories-photos` is required for upload retries.
+- Storage objects are retained after deletion/discard because the web lacks an
+  authoritative global reference check. A future cleanup job can remove orphans.
 - Android emulator verification is NOT_RUN: “Android emulator video needs working
   ffmpeg with the libx264 encoder. Install it on the device host's PATH or set
   SERVE_EMU_FFMPEG there, then retry opening the emulator.”
 
 ## Sprint 1 acceptance status
 
-| AC   | Implementation                                                     | Evidence                                                                |
-| ---- | ------------------------------------------------------------------ | ----------------------------------------------------------------------- |
-| AC-1 | Web HTTPS invite, web accept, one-photo save, mobile read/edit.    | Partial: web landing, invite terminal states, role/link code.           |
-| AC-2 | Shared project, profile bootstrap, partner query, RLS-backed data. | Partial: auth health, providers, invalid-credential mapping.            |
-| AC-3 | Continuation, verified callback, idempotent accept, role recovery. | Partial: invalid invite on desktop/iOS; callback and recovery code.     |
-| AC-4 | Server guard, RLS-only access, 3600 second signed URL TTL.         | Partial: anon reads 0 rows, anon signing 400, logged-out redirect.      |
-| AC-5 | One photo, stable UUID, frozen payload, upload upsert, row check.  | Implementation complete; live upload/retry NOT_RUN without accounts.    |
-| AC-6 | Quality, production build, browser/device checks.                  | Partial: quality/build/precheck and desktop/iOS smoke; Android NOT_RUN. |
+| AC   | Implementation                                                         | Evidence                                                                                        |
+| ---- | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| AC-1 | Web HTTPS invite, web accept, one-photo save, mobile read.             | Partial: web landing, invite terminal states, role/link code. Owner edit only; wording pending. |
+| AC-2 | Shared project, profile bootstrap, partner query, RLS-backed data.     | Partial: auth health, providers, invalid-credential mapping.                                    |
+| AC-3 | Continuation, verified callback, idempotent accept, role recovery.     | Partial: invalid invite on desktop/iOS; recovery state and template code.                       |
+| AC-4 | Server guard, RLS-only access, 3600 second signed URL TTL.             | Partial: anon reads 0 rows, anon signing 400, logged-out redirect.                              |
+| AC-5 | One photo, stable UUID, write state machine, upload upsert, row check. | Implementation complete; live upload/retry NOT_RUN without accounts.                            |
+| AC-6 | Quality, production build, browser/device checks.                      | Partial: quality/build/precheck and desktop/iOS smoke; Android NOT_RUN.                         |
 
 The full primary scenario, successful mobile-account login, invite acceptance,
 OAuth completion, email confirmation, and memory writes remain for verification
@@ -285,13 +320,14 @@ Run in this worktree on 2026-12-03:
 - `bun run build` with the production `.env.local` → exit 0.
 - `PRECHECK_FULL=1 ~/.agent-tools/precheck Private-Nest origin/develop
   ~/.agent-tools/orchestrator/runs/PN-1203-3/cut.md` at HEAD → exit 0.
-- Scratch probes: continuation allowlist/fallback, date-only formatting in two
-  time zones, user-scoped memory keys, static/animated image validation, and
-  analytics allowlist/no-referrer → exit 0.
-
-Desktop Chromium preview and iOS Safari on iPhone 18 Pro – T3 (iOS 27.2) render
-the landing, login, and invalid-invite pages. Android is NOT_RUN for the ffmpeg
-reason above.
+- Scratch probes: continuation allowlist/fallback, role error distinction,
+  recovery-state session binding, selection gate and save-in-flight lock,
+  definitive versus ambiguous write errors, static-frame normalization output,
+  date-only formatting in two time zones including invalid dates and years below
+  100, user-scoped memory keys, and analytics allowlist/no-referrer → exit 0.
+- Browser checks: desktop Chromium and iOS Safari on iPhone 18 Pro – T3
+  (iOS 27.2) render the landing, login, and invalid-invite pages. Android is
+  NOT_RUN for the ffmpeg reason above.
 
 ## Out of scope
 

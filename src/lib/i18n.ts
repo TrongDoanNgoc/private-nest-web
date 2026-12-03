@@ -105,9 +105,10 @@ const vi = {
   'invite.expired_title': 'Lời mời đã hết hạn',
   'invite.expired_body': 'Lời mời chỉ sống 14 ngày. Nhờ người ấy tạo link mới là xong.',
   'invite.used_title': 'Lời mời đã được dùng',
-  'invite.used_body': 'Link này đã ghép đôi cho một tài khoản khác. Bạn xin link mới nhé.',
+  'invite.used_body':
+    'Link này đã được dùng để ghép đôi. Nếu bạn vừa xác nhận, hãy kiểm tra lại bên dưới.',
   'invite.used_retry_hint':
-    'Nếu bạn vừa bấm xác nhận mà mất kết nối, kiểm tra lại để nhận đúng kết quả. Không hiển thị danh tính người khác.',
+    'Nếu bạn vừa bấm xác nhận mà mất kết nối, kiểm tra lại để nhận đúng kết quả.',
   'invite.used_retry': 'Tôi vừa xác nhận, kiểm tra lại',
   'invite.self_title': 'Đây là lời mời của chính bạn',
   'invite.self_body': 'Bạn gửi link này cho người ấy, rồi quay lại đây để xem kết quả.',
@@ -150,6 +151,8 @@ const vi = {
   'invite.role_gate_hint':
     'Link mời cần vai của bạn để người nhận ghép đôi đúng. Chọn Nam hoặc Nữ để tiếp tục.',
   'invite.role_gate_locked': 'Sau khi chọn vai, bạn mới tạo được link mời.',
+  'invite.profile_not_ready':
+    'Hồ sơ tài khoản chưa sẵn sàng. Bấm thử lại trước khi ghép đôi hoặc tạo link.',
   'invite.open_in_app': 'Đã cài app? Mở trong Private Nest',
 
   'home.greeting': 'Chào {name}',
@@ -227,18 +230,20 @@ const vi = {
   'memories.permission_denied_body':
     'Liên kết ảnh đã hết hạn hoặc bạn đã ngắt kết nối. Tải lại trang để kiểm tra quyền mới.',
   'memories.image_locked': 'Không tải được ảnh',
+  'memories.image_retrying': 'Đang tải lại ảnh…',
   'memories.image_retry': 'Thử tải lại ảnh',
-  'memories.animated_photo':
-    'Ảnh động chưa được hỗ trợ. Bạn chọn ảnh tĩnh JPG, PNG, WebP hoặc HEIC nhé.',
-  'memories.draft_committed': 'Kỷ niệm này đã được lưu trước đó. Ảnh được giữ lại.',
-  'memories.draft_cleanup_pending': 'Chưa dọn được ảnh nháp. Ảnh có thể còn trong kho lưu trữ.',
+  'memories.image_decode_failed': 'Không đọc được ảnh này. Bạn chọn JPG, PNG, WebP hoặc HEIC nhé.',
+  'memories.validating_photo': 'Đang kiểm tra ảnh…',
+  'memories.save_in_progress':
+    'Đang lưu hoặc đang xác nhận kết quả. Bạn thử lưu lại trước khi đổi ảnh.',
+  'memories.save_outcome_unknown':
+    'Kết nối chưa rõ kết quả. Bấm thử lưu lại trước khi đổi ảnh; bản ghi có thể đã được tạo.',
+  'memories.storage_retention_note':
+    'Ảnh đã tải lên có thể còn trong kho lưu trữ nếu bản nháp bị bỏ; web chưa có kiểm tra tham chiếu toàn cục để dọn an toàn.',
   'memories.owned_by_you': 'Kỷ niệm của bạn',
   'memories.shared_by_partner': 'Người ấy chia sẻ với bạn',
   'memories.creator_unknown': 'Người tạo',
   'memories.visibility_note': 'Quyền xem do kết nối hiện có quyết định.',
-  'memories.delete_cleanup_pending':
-    'Kỷ niệm đã xoá nhưng ảnh chưa dọn xong. Bạn thử dọn lại để hoàn tất.',
-  'memories.delete_cleanup_retry': 'Thử dọn ảnh lại',
   'memories.upload_one_failed': 'Ảnh chưa lưu được. Bạn thử lại nhé.',
   'memories.retry_save': 'Thử lưu lại',
   'memories.created_by': 'Người tạo',
