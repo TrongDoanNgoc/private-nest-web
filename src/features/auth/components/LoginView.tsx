@@ -15,6 +15,7 @@ import { type LoginFormValues, loginSchema } from '@/features/auth/schema'
 import { isSupabaseConfigured } from '@/lib/env'
 import { t } from '@/lib/i18n'
 import { safeNextPath } from '@/lib/navigation'
+import { serializeAuthNext } from '@/lib/searchParams'
 
 export function LoginView({
   next,
@@ -45,7 +46,7 @@ export function LoginView({
           {t('auth.no_account')}{' '}
           <Link
             className="font-medium text-accent-soft-foreground underline underline-offset-2"
-            href={`/register?next=${encodeURIComponent(safeNextPath(next))}`}
+            href={serializeAuthNext('/register', { next })}
           >
             {t('common.register')}
           </Link>
@@ -102,7 +103,7 @@ export function LoginView({
         <div className="flex justify-end">
           <Link
             className="text-sm text-accent-soft-foreground underline underline-offset-2"
-            href={`/forgot-password?next=${encodeURIComponent(safeNextPath(next))}`}
+            href={serializeAuthNext('/forgot-password', { next })}
           >
             {t('auth.forgot_password')}
           </Link>
