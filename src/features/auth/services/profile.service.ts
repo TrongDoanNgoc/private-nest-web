@@ -1,0 +1,106 @@
+import { resolveUserAvatarUrl } from '@/features/auth/services/userAvatar.service'
+import type { PairRelationship, PartnerProfile, UserProfile } from '@/features/auth/types'
+import { getSupabaseBrowserClient } from '@/lib/supabase/client'
+
+type ProfileRow = {
+  id: string
+  email: string | null
+  full_name: string | null
+  avatar_url: string | null
+}
+
+type RelationshipRow = {
+  id: string
+  user_a_id: string
+  user_b_id: string
+  status: string
+}
+
+function mapProfile(row: ProfileRow): UserProfile {
+  return {
+    id: row.id,
+    email: row.email,
+    fullName: row.full_name?.trim() || null,
+    avatarUrl: resolveUserAvatarUrl(row.avatar_url),
+  }
+}
+
+export async function fetchProfile(userId: string): Promise<UserProfile | null> {
+  const supabase = getSupabaseBrowserClient()
+  const { data, error } = await supabase
+    .from('user_profiles')
+    .select('id,email,full_name,avatar_url')
+    .eq('id', userId)
+    .maybeSingle()
+
+  if (error) throw error
+  return data ? mapProfile(data as ProfileRow) : null
+}
+
+export async function ensureProfile(input: {
+  userId: string
+  email: string | null
+  fullName?: string | null
+}): Promise<void> {
+  const supabase = getSupabaseBrowserClient()
+  const payload: Record<string, string> = { id: input.userId }
+  const email = input.email?.trim()
+  if (email) payload.email = email
+  const name = input.fullName?.trim()
+  if (name) payload.full_name = name
+
+  const { error } = await supabase.from('user_profiles').upsert(payload)
+  if (error) throw error
+}
+
+export async function updateDisplayName(userId: string, fullName: string): Promise<void> {
+  const supabase = getSupabaseBrowserClient()
+  const { error } = await supabase
+    .from('user_profiles')
+    .upsert({ id: userId, full_name: fullName.trim() })
+
+  if (error) throw error
+}
+
+export async function fetchPairRelationship(userId: string): Promise<PairRelationship | null> {
+  const supabase = getSupabaseBrowserClient()
+  const { data, error } = await supabase
+    .from('crush_relationships')
+    .select('id,user_a_id,user_b_id,status')
+    .eq('kind', 'pair')
+    .or(`user_a_id.eq.${userId},user_b_id.eq.${userId}`)
+    .limit(1)
+    .maybeSingle()
+
+  if (error) throw error
+  if (!data) return null
+
+  const row = data as RelationshipRow
+  const partnerId = row.user_a_id === userId ? row.user_b_id : row.user_a_id
+  return {
+    id: row.id,
+    userId,
+    partnerId,
+    status: row.status,
+  }
+}
+
+export async function fetchPartnerProfile(partnerId: string): Promise<PartnerProfile | null> {
+  const supabase = getSupabaseBrowserClient()
+  const { data, error } = await supabase
+    .from('user_profiles')
+    .select('id,full_name,email,avatar_url')
+    .eq('id', partnerId)
+    .maybeSingle()
+
+  if (error) throw error
+  if (!data) return null
+
+  const row = data as ProfileRow
+  return {
+    id: row.id,
+    fullName: row.full_name?.trim() || null,
+    email: row.email,
+    avatarUrl: resolveUserAvatarUrl(row.avatar_url),
+  }
+}
