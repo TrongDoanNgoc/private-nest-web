@@ -30,6 +30,10 @@ export async function prepareStaticImage(file: File): Promise<File> {
   }
 
   try {
+    if (bitmap.width <= 0 || bitmap.height <= 0) {
+      throw new Error('image_decode_failed')
+    }
+
     const canvas = document.createElement('canvas')
     canvas.width = bitmap.width
     canvas.height = bitmap.height
@@ -41,6 +45,12 @@ export async function prepareStaticImage(file: File): Promise<File> {
       canvas.toBlob(resolve, 'image/jpeg', 0.92)
     })
     if (!blob) throw new Error('image_normalize_failed')
+    if (blob.type !== 'image/jpeg' || blob.size <= 0) {
+      throw new Error('image_normalize_failed')
+    }
+    if (blob.size > MAX_PHOTO_BYTES) {
+      throw new Error('image_too_large_after_conversion')
+    }
 
     const baseName = file.name.replace(/\.[^.]+$/, '') || 'photo'
     return new File([blob], `${baseName}.jpg`, {

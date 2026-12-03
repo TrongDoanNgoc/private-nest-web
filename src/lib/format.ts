@@ -12,28 +12,35 @@ const dateTimeFormatter = new Intl.DateTimeFormat('vi-VN', {
   minute: '2-digit',
 })
 
-function parseDateOnly(value: string): Date | null {
+type CalendarDate = {
+  year: number
+  month: number
+  day: number
+}
+
+function parseDateOnly(value: string): CalendarDate | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)
   if (!match) return null
 
   const year = Number(match[1])
   const month = Number(match[2])
   const day = Number(match[3])
-  const date = new Date(0)
-  date.setFullYear(year, month - 1, day)
-  date.setHours(0, 0, 0, 0)
+  if (year < 1 || year > 9999 || month < 1 || month > 12 || day < 1) return null
 
-  if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) {
-    return null
-  }
-  return date
+  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate()
+  if (day > daysInMonth) return null
+  return { year, month, day }
+}
+
+function formatCalendarDate(date: CalendarDate): string {
+  return `${String(date.day).padStart(2, '0')}/${String(date.month).padStart(2, '0')}/${String(date.year).padStart(4, '0')}`
 }
 
 export function formatDate(value: string | null | undefined): string {
   if (!value) return ''
 
   const dateOnly = parseDateOnly(value)
-  if (dateOnly) return dateFormatter.format(dateOnly)
+  if (dateOnly) return formatCalendarDate(dateOnly)
   if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return ''
 
   const date = new Date(value)
@@ -45,7 +52,7 @@ export function formatDateTime(value: string | null | undefined): string {
   if (!value) return ''
 
   const dateOnly = parseDateOnly(value)
-  if (dateOnly) return dateTimeFormatter.format(dateOnly)
+  if (dateOnly) return formatCalendarDate(dateOnly)
   if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return ''
 
   const date = new Date(value)

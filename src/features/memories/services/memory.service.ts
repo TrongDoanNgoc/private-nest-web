@@ -1,7 +1,9 @@
 import {
   hydrateMemoryMedia,
   MEMORY_SELECT,
+  type MemoryQueryContext,
   mapMemoryRow,
+  throwIfAborted,
 } from '@/features/memories/services/memory.mapper'
 import type { Memory, MemoryInput, MemoryRow, MemoryUpdate } from '@/features/memories/types'
 import { getSupabaseBrowserClient } from '@/lib/supabase/client'
@@ -13,7 +15,8 @@ function emptyToNull(value: string | null | undefined): string | null {
   return trimmed ? trimmed : null
 }
 
-async function fetchHydrated(limit?: number): Promise<Memory[]> {
+async function fetchHydrated(limit?: number, context: MemoryQueryContext = {}): Promise<Memory[]> {
+  throwIfAborted(context.signal)
   const supabase = getSupabaseBrowserClient()
   let query = supabase
     .from(TABLE)
@@ -25,15 +28,23 @@ async function fetchHydrated(limit?: number): Promise<Memory[]> {
 
   const { data, error } = await query
   if (error) throw error
+  throwIfAborted(context.signal)
 
-  return hydrateMemoryMedia(((data ?? []) as MemoryRow[]).map(mapMemoryRow))
+  return hydrateMemoryMedia(((data ?? []) as MemoryRow[]).map(mapMemoryRow), context)
 }
 
-export async function listAccessibleMemories(limit?: number): Promise<Memory[]> {
-  return fetchHydrated(limit)
+export async function listAccessibleMemories(
+  limit?: number,
+  context: MemoryQueryContext = {},
+): Promise<Memory[]> {
+  return fetchHydrated(limit, context)
 }
 
-export async function getAccessibleMemory(memoryId: string): Promise<Memory | null> {
+export async function getAccessibleMemory(
+  memoryId: string,
+  context: MemoryQueryContext = {},
+): Promise<Memory | null> {
+  throwIfAborted(context.signal)
   const supabase = getSupabaseBrowserClient()
   const { data, error } = await supabase
     .from(TABLE)
@@ -42,21 +53,28 @@ export async function getAccessibleMemory(memoryId: string): Promise<Memory | nu
     .maybeSingle()
 
   if (error) throw error
+  throwIfAborted(context.signal)
   if (!data) return null
 
-  const [memory] = await hydrateMemoryMedia([mapMemoryRow(data as MemoryRow)])
+  const [memory] = await hydrateMemoryMedia([mapMemoryRow(data as MemoryRow)], context)
   return memory ?? null
 }
 
-export async function countAccessibleMemories(): Promise<number> {
+export async function countAccessibleMemories(context: MemoryQueryContext = {}): Promise<number> {
+  throwIfAborted(context.signal)
   const supabase = getSupabaseBrowserClient()
   const { count, error } = await supabase.from(TABLE).select('id', { count: 'exact', head: true })
 
   if (error) throw error
+  throwIfAborted(context.signal)
   return count ?? 0
 }
 
-export async function countOwnMemories(userId: string): Promise<number> {
+export async function countOwnMemories(
+  userId: string,
+  context: MemoryQueryContext = {},
+): Promise<number> {
+  throwIfAborted(context.signal)
   const supabase = getSupabaseBrowserClient()
   const { count, error } = await supabase
     .from(TABLE)
@@ -64,10 +82,16 @@ export async function countOwnMemories(userId: string): Promise<number> {
     .eq('user_id', userId)
 
   if (error) throw error
+  throwIfAborted(context.signal)
   return count ?? 0
 }
 
-export async function createMemory(userId: string, input: MemoryInput): Promise<Memory> {
+export async function createMemory(
+  userId: string,
+  input: MemoryInput,
+  context: MemoryQueryContext = {},
+): Promise<Memory> {
+  throwIfAborted(context.signal)
   const supabase = getSupabaseBrowserClient()
   const { data, error } = await supabase
     .from(TABLE)
@@ -88,7 +112,7 @@ export async function createMemory(userId: string, input: MemoryInput): Promise<
 
   if (error) {
     if (error.code === '23505') {
-      const existing = await getAccessibleMemory(input.id)
+      const existing = await getAccessibleMemory(input.id, context)
       if (existing && existing.photoPath === input.photoPath) {
         const samePayload =
           existing.title === input.title.trim() &&
@@ -101,12 +125,17 @@ export async function createMemory(userId: string, input: MemoryInput): Promise<
     throw error
   }
 
-  const [memory] = await hydrateMemoryMedia([mapMemoryRow(data as MemoryRow)])
+  const [memory] = await hydrateMemoryMedia([mapMemoryRow(data as MemoryRow)], context)
   if (!memory) throw new Error('memory_insert_missing_row')
   return memory
 }
 
-export async function updateMemory(memoryId: string, input: MemoryUpdate): Promise<Memory> {
+export async function updateMemory(
+  memoryId: string,
+  input: MemoryUpdate,
+  context: MemoryQueryContext = {},
+): Promise<Memory> {
+  throwIfAborted(context.signal)
   const supabase = getSupabaseBrowserClient()
   const { data, error } = await supabase
     .from(TABLE)
@@ -120,8 +149,9 @@ export async function updateMemory(memoryId: string, input: MemoryUpdate): Promi
     .single()
 
   if (error) throw error
+  throwIfAborted(context.signal)
 
-  const [memory] = await hydrateMemoryMedia([mapMemoryRow(data as MemoryRow)])
+  const [memory] = await hydrateMemoryMedia([mapMemoryRow(data as MemoryRow)], context)
   if (!memory) throw new Error('memory_update_missing_row')
   return memory
 }

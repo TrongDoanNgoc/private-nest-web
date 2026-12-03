@@ -6,7 +6,7 @@ import { useRouter } from 'next/navigation'
 import { useEffect, useRef } from 'react'
 import { authKeys } from '@/features/auth/api/authKeys'
 import { isSupabaseConfigured } from '@/lib/env'
-import { clearSignedMediaUrlCache } from '@/lib/media'
+import { setVerifiedMediaViewer } from '@/lib/media'
 import { getSupabaseBrowserClient } from '@/lib/supabase/client'
 
 function sessionUserId(session: Session | null): string | null {
@@ -25,11 +25,21 @@ export function AuthSessionWatcher() {
       (event: AuthChangeEvent, session: Session | null) => {
         const nextId = sessionUserId(session)
         const previousId = identityRef.current
+        const identityChanged = previousId !== nextId
+
+        setVerifiedMediaViewer(nextId)
+
+        if (event === 'SIGNED_OUT') {
+          identityRef.current = null
+          void queryClient.cancelQueries()
+          queryClient.clear()
+          router.refresh()
+          return
+        }
 
         if (event === 'INITIAL_SESSION' || event === 'TOKEN_REFRESHED') {
-          if (previousId && nextId && previousId !== nextId) {
+          if (previousId && nextId && identityChanged) {
             void queryClient.cancelQueries()
-            clearSignedMediaUrlCache()
             queryClient.clear()
             router.refresh()
           }
@@ -37,23 +47,12 @@ export function AuthSessionWatcher() {
           return
         }
 
-        if (event === 'SIGNED_OUT') {
-          identityRef.current = null
-          void queryClient.cancelQueries()
-          clearSignedMediaUrlCache()
-          queryClient.clear()
-          router.refresh()
-          return
-        }
-
         if (event === 'SIGNED_IN' || event === 'USER_UPDATED') {
-          if (previousId && nextId && previousId !== nextId) {
+          if (identityChanged) {
             void queryClient.cancelQueries()
-            clearSignedMediaUrlCache()
             queryClient.clear()
-            router.refresh()
+            if (nextId) router.refresh()
           } else if (!previousId && nextId) {
-            clearSignedMediaUrlCache()
             void queryClient.invalidateQueries({ queryKey: authKeys.all })
           }
           identityRef.current = nextId

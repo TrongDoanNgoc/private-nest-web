@@ -41,6 +41,11 @@ export function createOperationLock(): OperationLock {
   }
 }
 
+export function resolveFirstMemoryFlag(count: number | null | undefined): boolean | null {
+  if (typeof count !== 'number' || !Number.isFinite(count) || count < 0) return null
+  return count === 0
+}
+
 export function isDefinitiveWriteError(error: unknown): boolean {
   const raw = error as { code?: unknown; message?: unknown } | null
   if (typeof raw?.code === 'string' && raw.code.length > 0) return true

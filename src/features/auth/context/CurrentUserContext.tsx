@@ -1,6 +1,7 @@
 'use client'
 
-import { createContext, type ReactNode, useContext } from 'react'
+import { createContext, type ReactNode, useContext, useEffect } from 'react'
+import { setVerifiedMediaViewer } from '@/lib/media'
 
 export type CurrentUser = {
   userId: string
@@ -16,6 +17,10 @@ export function CurrentUserProvider({
   value: CurrentUser
   children: ReactNode
 }) {
+  useEffect(() => {
+    setVerifiedMediaViewer(value.userId)
+  }, [value.userId])
+
   return <CurrentUserContext.Provider value={value}>{children}</CurrentUserContext.Provider>
 }
 

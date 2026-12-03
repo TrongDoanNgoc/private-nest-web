@@ -3,7 +3,7 @@
 import { Alert, Button, Spinner } from '@heroui/react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { type ReactNode, useEffect, useState } from 'react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { CrushRolePicker } from '@/components/ui/CrushRolePicker'
 import { InviteLinkCard } from '@/components/ui/InviteLinkCard'
 import { StatePanel } from '@/components/ui/StatePanel'
@@ -17,6 +17,7 @@ import { inviteContinuation } from '@/lib/continuation'
 import { toAppError } from '@/lib/errors'
 import { formatDate } from '@/lib/format'
 import { t } from '@/lib/i18n'
+import { isSameVerifiedViewer } from '@/lib/viewer'
 
 type FailureReason =
   | 'invalid'
@@ -85,12 +86,20 @@ function InviteShell({
 
 export function InviteView({ token }: { token: string }) {
   const router = useRouter()
-  const previewQuery = useInvitePreview(token)
   const { data: authUser, isLoading: authLoading } = useAuthUser()
+  const viewerId = authUser?.userId ?? null
+  const viewerRef = useRef(viewerId)
+  viewerRef.current = viewerId
+  const previewQuery = useInvitePreview(token, viewerId)
   const { bootstrapError, isBootstrapping, retry: retryProfile } = useProfileBootstrap(authUser)
-  const relationship = useRelationship(authUser?.userId ?? '')
+  const relationship = useRelationship(viewerId ?? '')
   const accept = useAcceptInvite(token)
-  const roleMutation = useUpdateCrushRole(authUser?.userId ?? '')
+  const roleMutation = useUpdateCrushRole(viewerId ?? '')
+  const resetAcceptRef = useRef(accept.reset)
+  resetAcceptRef.current = accept.reset
+  const resetRoleRef = useRef(roleMutation.reset)
+  resetRoleRef.current = roleMutation.reset
+  const resetViewerRef = useRef(viewerId)
   const [confirmError, setConfirmError] = useState('')
   const [roleGate, setRoleGate] = useState<RoleGate>('none')
 
@@ -98,6 +107,14 @@ export function InviteView({ token }: { token: string }) {
   const loginHref = `/login?next=${encodeURIComponent(continuation)}`
   const registerHref = `/register?next=${encodeURIComponent(continuation)}`
   const appLink = `homemind://crush/join?token=${encodeURIComponent(token)}`
+
+  useEffect(() => {
+    resetViewerRef.current = viewerId
+    setConfirmError('')
+    setRoleGate('none')
+    resetAcceptRef.current()
+    resetRoleRef.current()
+  }, [viewerId])
 
   useEffect(() => {
     const key = `pn_invite_opened:${token}`
@@ -124,13 +141,17 @@ export function InviteView({ token }: { token: string }) {
   }, [previewQuery.isError, previewQuery.error])
 
   function runAccept() {
+    const startedFor = viewerRef.current
+    if (!startedFor) return
     setConfirmError('')
     trackEvent('invite_accept_started', { invite_type: 'couple' })
-    accept.mutate(undefined, {
+    accept.mutate(startedFor, {
       onSuccess: () => {
+        if (!isSameVerifiedViewer(startedFor, viewerRef.current)) return
         setRoleGate('none')
       },
       onError: (error) => {
+        if (!isSameVerifiedViewer(startedFor, viewerRef.current)) return
         const code = toAppError(error).code
         setConfirmError(toAppError(error).message)
         trackEvent('invite_failed', {
@@ -150,13 +171,17 @@ export function InviteView({ token }: { token: string }) {
   }
 
   function selectRole(role: CrushRole) {
+    const startedFor = viewerRef.current
+    if (!startedFor) return
     setConfirmError('')
     roleMutation.mutate(role, {
       onSuccess: () => {
+        if (!isSameVerifiedViewer(startedFor, viewerRef.current)) return
         setRoleGate('none')
         runAccept()
       },
       onError: (error) => {
+        if (!isSameVerifiedViewer(startedFor, viewerRef.current)) return
         setConfirmError(toAppError(error).message)
       },
     })

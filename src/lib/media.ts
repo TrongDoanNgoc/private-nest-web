@@ -11,6 +11,8 @@ type CacheEntry = {
 const cache = new Map<string, CacheEntry>()
 const REFRESH_BEFORE_MS = 5 * 60 * 1000
 let mediaEpoch = 0
+let mediaViewerId: string | null = null
+let viewerKnown = false
 
 export function isDirectMediaUri(value: string): boolean {
   if (/^https?:\/\//i.test(value)) return true
@@ -21,6 +23,34 @@ export function isDirectMediaUri(value: string): boolean {
   return false
 }
 
+export function getMediaEpoch(): number {
+  return mediaEpoch
+}
+
+export function isMediaEpochCurrent(epoch: number): boolean {
+  return epoch === mediaEpoch
+}
+
+export function getVerifiedMediaViewer(): string | null {
+  return mediaViewerId
+}
+
+export function isVerifiedMediaViewerKnown(): boolean {
+  return viewerKnown
+}
+
+export function setVerifiedMediaViewer(viewerId: string | null): void {
+  const next = viewerId ?? null
+  if (viewerKnown && mediaViewerId === next) return
+  const changed = viewerKnown && mediaViewerId !== next
+  mediaViewerId = next
+  viewerKnown = true
+  if (changed) {
+    mediaEpoch += 1
+    cache.clear()
+  }
+}
+
 export function clearSignedMediaUrlCache(): void {
   mediaEpoch += 1
   cache.clear()
@@ -28,6 +58,7 @@ export function clearSignedMediaUrlCache(): void {
 
 export function invalidateSignedMediaPaths(paths: string[]): void {
   if (paths.length === 0) return
+  mediaEpoch += 1
   for (const key of cache.keys()) {
     if (paths.some((path) => key.endsWith(`:${MEMORIES_BUCKET}:${path}`))) {
       cache.delete(key)
@@ -50,17 +81,31 @@ function readFresh(viewerId: string | null, bucket: string, path: string): strin
   return entry.url
 }
 
+export type ResolveSignedMediaOptions = {
+  viewerId?: string | null
+  epoch?: number
+}
+
 export async function resolveSignedMediaUrls(
   bucket: string,
   values: Array<string | null | undefined>,
+  options: ResolveSignedMediaOptions = {},
 ): Promise<Array<string | null>> {
   if (values.length === 0) return []
 
   const supabase = getSupabaseBrowserClient()
-  const { data: sessionData } = await supabase.auth.getSession()
-  const viewerId = sessionData.session?.user?.id ?? null
-  const epoch = mediaEpoch
+  let viewerId: string | null
 
+  if (options.viewerId !== undefined) {
+    viewerId = options.viewerId ?? null
+  } else {
+    const { data, error } = await supabase.auth.getUser()
+    if (error) throw error
+    viewerId = data.user?.id ?? null
+    setVerifiedMediaViewer(viewerId)
+  }
+
+  const epoch = options.epoch ?? mediaEpoch
   const results: Array<string | null> = new Array(values.length).fill(null)
   const pendingPaths: string[] = []
   const pendingIndexes: number[] = []
@@ -91,7 +136,7 @@ export async function resolveSignedMediaUrls(
     .from(bucket)
     .createSignedUrls(pendingPaths, SIGNED_MEDIA_URL_TTL_SEC)
 
-  if (epoch !== mediaEpoch) return new Array(values.length).fill(null)
+  if (!isMediaEpochCurrent(epoch)) return new Array(values.length).fill(null)
   if (error) throw error
 
   const byPath = new Map<string, string>()

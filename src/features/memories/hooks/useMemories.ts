@@ -18,7 +18,7 @@ export function useMemories() {
   const { userId } = useCurrentUser()
   return useQuery({
     queryKey: memoryKeys.list(userId),
-    queryFn: () => listAccessibleMemories(),
+    queryFn: ({ signal }) => listAccessibleMemories(undefined, { viewerId: userId, signal }),
     enabled: isSupabaseConfigured && Boolean(userId),
     staleTime: 15_000,
   })
@@ -28,7 +28,7 @@ export function useRecentMemories(limit: number) {
   const { userId } = useCurrentUser()
   return useQuery({
     queryKey: memoryKeys.recent(userId, limit),
-    queryFn: () => listAccessibleMemories(limit),
+    queryFn: ({ signal }) => listAccessibleMemories(limit, { viewerId: userId, signal }),
     enabled: isSupabaseConfigured && Boolean(userId),
     staleTime: 15_000,
   })
@@ -38,7 +38,7 @@ export function useMemory(memoryId: string) {
   const { userId } = useCurrentUser()
   return useQuery({
     queryKey: memoryKeys.detail(userId, memoryId),
-    queryFn: () => getAccessibleMemory(memoryId),
+    queryFn: ({ signal }) => getAccessibleMemory(memoryId, { viewerId: userId, signal }),
     enabled: isSupabaseConfigured && Boolean(userId) && Boolean(memoryId),
     staleTime: 15_000,
   })
@@ -48,7 +48,7 @@ export function useMemoryCount() {
   const { userId } = useCurrentUser()
   return useQuery({
     queryKey: memoryKeys.count(userId),
-    queryFn: () => countAccessibleMemories(),
+    queryFn: ({ signal }) => countAccessibleMemories({ signal }),
     enabled: isSupabaseConfigured && Boolean(userId),
     staleTime: 15_000,
   })
@@ -60,7 +60,7 @@ export function useUpdateMemory() {
 
   return useMutation({
     mutationFn: async (input: { memoryId: string; values: MemoryUpdate }) =>
-      updateMemory(input.memoryId, input.values),
+      updateMemory(input.memoryId, input.values, { viewerId: userId }),
     onSuccess: async (memory) => {
       trackEvent('memory_updated', { surface: 'memories' })
       queryClient.setQueryData(memoryKeys.detail(userId, memory.id), memory)

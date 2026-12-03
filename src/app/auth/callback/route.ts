@@ -2,7 +2,7 @@ import type { EmailOtpType } from '@supabase/supabase-js'
 import { type NextRequest, NextResponse } from 'next/server'
 import { resolveContinuation } from '@/lib/continuation'
 import { isSupabaseConfigured } from '@/lib/env'
-import { serializeRecoveryState } from '@/lib/recovery'
+import { hasVerifiedRecoveryFactor, serializeRecoveryState } from '@/lib/recovery'
 import { createSupabaseServerClient } from '@/lib/supabase/server'
 
 const OAUTH_PROVIDERS = new Set(['google', 'apple', 'facebook'])
@@ -82,7 +82,7 @@ export async function GET(request: NextRequest) {
   if (otpType === 'recovery') {
     const { data: claimsData, error: claimsError } = await supabase.auth.getClaims()
     const claims = claimsData?.claims
-    if (!claimsError && claims?.sub && claims.session_id) {
+    if (!claimsError && claims?.sub && claims.session_id && hasVerifiedRecoveryFactor(claims)) {
       const state = serializeRecoveryState({
         userId: claims.sub,
         sessionId: claims.session_id,

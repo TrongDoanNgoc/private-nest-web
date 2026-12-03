@@ -6,6 +6,7 @@ export type AppErrorCode =
   | 'rate_limited'
   | 'same_password'
   | 'invalid_or_expired_token'
+  | 'recovery_required'
   | 'invite_already_used'
   | 'cannot_request_self'
   | 'already_in_relationship'
@@ -33,6 +34,8 @@ const MESSAGES: Record<AppErrorCode, string> = {
   rate_limited: 'Bạn thao tác hơi nhanh. Chờ một lát rồi thử lại.',
   same_password: 'Mật khẩu mới cần khác mật khẩu hiện tại.',
   invalid_or_expired_token: 'Lời mời không còn hiệu lực hoặc đã hết hạn.',
+  recovery_required:
+    'Phiên đặt lại mật khẩu đã hết hạn hoặc không đúng. Mở lại liên kết trong email rồi thử lại nhé.',
   invite_already_used: 'Lời mời này đã được dùng cho một tài khoản khác.',
   cannot_request_self: 'Đây là lời mời của chính bạn. Hãy gửi cho người ấy.',
   already_in_relationship: 'Tài khoản này đã có người ghép đôi.',
@@ -60,6 +63,7 @@ const EXACT_CODES: Record<string, AppErrorCode> = {
   over_request_rate_limit: 'rate_limited',
   same_password: 'same_password',
   invalid_or_expired_token: 'invalid_or_expired_token',
+  recovery_required: 'recovery_required',
   invite_already_used: 'invite_already_used',
   cannot_request_self: 'cannot_request_self',
   already_in_relationship: 'already_in_relationship',

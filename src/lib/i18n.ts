@@ -233,6 +233,14 @@ const vi = {
   'memories.image_retrying': 'Đang tải lại ảnh…',
   'memories.image_retry': 'Thử tải lại ảnh',
   'memories.image_decode_failed': 'Không đọc được ảnh này. Bạn chọn JPG, PNG, WebP hoặc HEIC nhé.',
+  'memories.heic_decode_failed':
+    'Trình duyệt này không đọc được HEIC/HEIF. Bạn chọn JPG, PNG hoặc WebP nhé.',
+  'memories.image_too_large_after_conversion':
+    'Ảnh sau khi chuyển đổi vượt quá 20 MB. Bạn chọn ảnh nhỏ hơn nhé.',
+  'memories.pending_intent':
+    'Có một lần lưu trước chưa hoàn tất. Mình giữ nguyên mã kỷ niệm để thử lại, tránh tạo trùng.',
+  'memories.resumed_photo': 'Ảnh đã tải lên trước đó',
+  'memories.uploaded_photo': 'Ảnh đã tải lên',
   'memories.validating_photo': 'Đang kiểm tra ảnh…',
   'memories.save_in_progress':
     'Đang lưu hoặc đang xác nhận kết quả. Bạn thử lưu lại trước khi đổi ảnh.',

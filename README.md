@@ -5,11 +5,13 @@ covers accounts, couple invites, and photo memories on top of the same productio
 Supabase project used by the mobile app.
 
 The main scenario starts on web: A shares a web HTTPS invite, B accepts it on web
-and saves a photo, A sees that memory on mobile, then B reloads web and sees the
-change. Editing remains owner-only under the existing mobile/RLS contract; the
-AC-1 owner-edit wording is pending the owner's choice. The mobile-to-web share
-flow is out of Sprint 1; no mobile change is required. A web-created invite also
-stays usable in the installed mobile app through the existing `homemind://` link.
+and saves a photo, A sees that memory on mobile, then B uses the same account on
+mobile to edit the memory B created on web and A or B reloads web to see the
+update. Editing remains owner-only under the existing mobile/RLS contract, so
+both partners view shared memories and each creates their own; only the record
+owner edits or deletes. The mobile-to-web share flow is out of Sprint 1; no
+mobile change is required. A web-created invite also stays usable in the
+installed mobile app through the existing `homemind://` link.
 
 ## Stack
 
@@ -154,8 +156,12 @@ The web app reads the existing mobile schema and does not change it.
   account's primary provider is not used.
 - Recovery is authorized only by a verified `token_hash` + `type=recovery`. The
   callback writes a short httpOnly recovery state bound to the verified user id and
-  session id; the reset page re-verifies it against server claims and the clear
-  route consumes it after a successful reset. The `?method=` query is not trusted
+  session id. The reset page re-verifies that state against server claims, and
+  `POST /auth/recovery/reset` re-checks it before writing the password: the
+  Supabase-signed claims must match the bound user/session and record an OTP or
+  recovery factor (`amr`), so a normal password or OAuth session cannot perform the
+  reset by editing client state. The httpOnly, SameSite=Lax, Secure-on-HTTPS cookie
+  is cleared on success and by the clear route. The `?method=` query is not trusted
   or used.
 - Email template prerequisites: the Reset Password template must use
   `<web-origin>/auth/callback?token_hash={{ .TokenHash }}&type=recovery&next=/reset-password`
@@ -171,7 +177,13 @@ The web app reads the existing mobile schema and does not change it.
 - One static photo per save. The file input accepts one file; a desktop drop that
   contains several files uses the first one and shows a notice.
 - A client-generated memory UUID is created when the photo is selected and stays
-  the same through every upload and row-save retry.
+  the same through every upload and row-save retry, page navigation, and reload.
+  The owner-bound intent (UUID, uploaded path, frozen payload, first-save baseline)
+  is kept in a per-user sessionStorage record. Before any new write after an
+  uncertain attempt, the app reads the row by that UUID; only an authoritative
+  same-ID read may resolve the draft. A later definitive error cannot resolve an
+  earlier uncertain insert, and a conflicting same-ID row allows replacement only
+  after that read.
 - The Storage path is `${userId}/${memoryId}.${ext}`. Retrying an upload uses the
   same path with `upsert: true`, so an ambiguous successful upload is safe to
   repeat without creating a second object.
@@ -191,9 +203,10 @@ The web app reads the existing mobile schema and does not change it.
   upload. GIF is rejected; animated PNG and WebP become their first static frame.
   Picker, drop, and upload share the same `isSupportedImage` and
   `prepareStaticImage` contract.
-- First-save analytics resolves an owner-only count at row-write start. If the
-  count fails, no first-save event is emitted. The baseline is frozen through
-  retries and cleared on a definitive failure. Deduplication is per
+- First-save analytics resolves an owner-only count at row-write start. An unknown
+  count stays unknown, and no first-save event is emitted. The baseline is kept
+  through indeterminate and definitive retries of the same UUID, so a retry does
+  not turn an existing account into a first save. Deduplication is per
   account/browser; global exactly-once requires a backend event store, which this
   cut does not add.
 - Storage objects are retained after a draft is discarded or a row is deleted.
@@ -297,14 +310,14 @@ Still unverified or unavailable:
 
 ## Sprint 1 acceptance status
 
-| AC   | Implementation                                                         | Evidence                                                                                        |
-| ---- | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| AC-1 | Web HTTPS invite, web accept, one-photo save, mobile read.             | Partial: web landing, invite terminal states, role/link code. Owner edit only; wording pending. |
-| AC-2 | Shared project, profile bootstrap, partner query, RLS-backed data.     | Partial: auth health, providers, invalid-credential mapping.                                    |
-| AC-3 | Continuation, verified callback, idempotent accept, role recovery.     | Partial: invalid invite on desktop/iOS; recovery state and template code.                       |
-| AC-4 | Server guard, RLS-only access, 3600 second signed URL TTL.             | Partial: anon reads 0 rows, anon signing 400, logged-out redirect.                              |
-| AC-5 | One photo, stable UUID, write state machine, upload upsert, row check. | Implementation complete; live upload/retry NOT_RUN without accounts.                            |
-| AC-6 | Quality, production build, browser/device checks.                      | Partial: quality/build/precheck and desktop/iOS smoke; Android NOT_RUN.                         |
+| AC   | Implementation                                                                               | Evidence                                                                                                                          |
+| ---- | -------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| AC-1 | Web HTTPS invite, web accept, one-photo save, mobile read, owner edit on mobile, web reload. | Partial: web landing, invite terminal states, role/link code, owner-only edit path. Dedicated-account mobile edit/reload NOT_RUN. |
+| AC-2 | Shared project, profile bootstrap, partner query, RLS-backed data.                           | Partial: auth health, providers, invalid-credential mapping.                                                                      |
+| AC-3 | Continuation, verified callback, idempotent accept, role recovery.                           | Partial: invalid invite on desktop/iOS; server-enforced recovery and template code.                                               |
+| AC-4 | Server guard, RLS-only access, 3600 second signed URL TTL.                                   | Partial: anon reads 0 rows, anon signing 400, logged-out redirect.                                                                |
+| AC-5 | One photo, stable UUID, write state machine, upload upsert, row check.                       | Implementation complete; live upload/retry NOT_RUN without accounts.                                                              |
+| AC-6 | Quality, production build, browser/device checks.                                            | Partial: quality/build/precheck and desktop/iOS smoke; Android NOT_RUN.                                                           |
 
 The full primary scenario, successful mobile-account login, invite acceptance,
 OAuth completion, email confirmation, and memory writes remain for verification
@@ -321,13 +334,42 @@ Run in this worktree on 2026-12-03:
 - `PRECHECK_FULL=1 ~/.agent-tools/precheck Private-Nest origin/develop
   ~/.agent-tools/orchestrator/runs/PN-1203-3/cut.md` at HEAD → exit 0.
 - Scratch probes: continuation allowlist/fallback, role error distinction,
-  recovery-state session binding, selection gate and save-in-flight lock,
-  definitive versus ambiguous write errors, static-frame normalization output,
-  date-only formatting in two time zones including invalid dates and years below
-  100, user-scoped memory keys, and analytics allowlist/no-referrer → exit 0.
+  recovery-state session and recovery-factor binding, owner-bound draft
+  interleavings (ambiguous insert then navigation/retry, later definitive error,
+  positive save, upload-failure retry with edited fields), viewer-scoped invite
+  keys and stale-completion guards, media viewer-generation invalidation,
+  unknown first-save counts, static-frame normalization output with decoded
+  size/MIME rejection, date-only formatting in two time zones including invalid
+  dates and years below 100, user-scoped memory keys, and analytics
+  allowlist/no-referrer → exit 0.
 - Browser checks: desktop Chromium and iOS Safari on iPhone 18 Pro – T3
   (iOS 27.2) render the landing, login, and invalid-invite pages. Android is
   NOT_RUN for the ffmpeg reason above.
+
+## Deferred follow-ups (v1.6 risk policy)
+
+These are recorded instead of extending this fix. None can bypass the verified
+session, write the wrong owner's row, duplicate a memory, or report a false save.
+
+- **OAuth analytics attribution precision.** A rare multi-provider account can
+  attribute a successful OAuth login to another provider already linked to the
+  account. The tracker only emits a provider name after a verified callback and
+  `getUser()`; it cannot block or alter auth success, and it carries no token,
+  email, memory content, or private URL.
+- **Uncommon photo-format message polish.** HEIC/HEIF decode failures and
+  post-conversion oversize outputs are rejected safely with a useful message;
+  only wording for other rare browser/format combinations may stay generic. The
+  selection and upload boundaries already enforce type, decoded size, and MIME.
+- **Visual retry polish.** The image retry already invalidates viewer-scoped
+  signing, bypasses in-flight cache writes, and stays disabled while the fresh
+  signing settles. Remaining work is presentation only.
+- **Rare date display.** Strict `YYYY-MM-DD` values are now formatted from
+  validated fields without a local `Date`; timestamps keep their existing local
+  rendering. A rare local-clock transition can still change a timestamp's
+  displayed minute, not the stored value or a calendar date.
+- **Legacy display-name backfill.** Bootstrap now fills an empty profile name from
+  verified metadata and never replaces a name the user already chose. Remaining
+  work is historical cleanup for names that were never stored.
 
 ## Out of scope
 

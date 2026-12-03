@@ -4,7 +4,7 @@ import { Alert, Button, Spinner } from '@heroui/react'
 import { zodResolver } from '@hookform/resolvers/zod'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { type DragEvent, useRef, useState } from 'react'
+import { type DragEvent, useEffect, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { ControlledField } from '@/components/ui/ControlledField'
 import { PageHeader } from '@/components/ui/PageHeader'
@@ -21,7 +21,7 @@ import {
   isSupportedImage,
   prepareStaticImage,
 } from '@/features/memories/services/memoryPhoto.service'
-import { createSelectionGate } from '@/features/memories/utils/writeGuards'
+import { createSelectionGate, resolveFirstMemoryFlag } from '@/features/memories/utils/writeGuards'
 import { todayIsoDate } from '@/lib/format'
 import { t } from '@/lib/i18n'
 
@@ -32,6 +32,19 @@ const STATUS_LABEL: Record<PhotoSaveStatus, string> = {
   saving: t('memories.status_saving'),
   saved: t('memories.status_saved'),
   error: t('memories.status_error'),
+}
+
+function isHeicLike(file: File): boolean {
+  return file.type === 'image/heic' || file.type === 'image/heif'
+}
+
+function selectionError(file: File, error: unknown): string {
+  const message = error instanceof Error ? error.message : ''
+  if (message === 'image_too_large_after_conversion') {
+    return t('memories.image_too_large_after_conversion')
+  }
+  if (isHeicLike(file)) return t('memories.heic_decode_failed')
+  return t('memories.image_decode_failed')
 }
 
 export function MemoryCreateView() {
@@ -54,18 +67,29 @@ export function MemoryCreateView() {
     defaultValues: { ...emptyMemoryForm, memoryDate: todayIsoDate() },
   })
 
+  useEffect(() => {
+    if (!create.pendingDraft) return
+    form.reset({
+      title: create.pendingDraft.title,
+      caption: create.pendingDraft.caption,
+      memoryDate: create.pendingDraft.memoryDate,
+    })
+  }, [create.pendingDraft, form])
+
   async function submit(values: MemoryFormValues) {
     if (!create.draft) {
       setFormError(t('memories.no_photo_selected'))
       return
     }
-    if (create.saved || create.isRunning || isSelecting) return
+    if (create.saved || create.isRunning || create.isReconciling || isSelecting) return
     setFormError('')
     await create.save(values, {
       resolveIsFirstMemory: () =>
         countOwnMemories(userId)
-          .then((count) => count === 0)
-          .catch(() => false),
+          .then((count) => resolveFirstMemoryFlag(count))
+          .catch(() => {
+            return null
+          }),
     })
   }
 
@@ -96,9 +120,9 @@ export function MemoryCreateView() {
     let prepared: File
     try {
       prepared = await prepareStaticImage(file)
-    } catch {
+    } catch (error) {
       if (selectionGate.isCurrent(token)) {
-        setDropNotice(t('memories.image_decode_failed'))
+        setDropNotice(selectionError(file, error))
         setIsSelecting(false)
       }
       return
@@ -117,8 +141,9 @@ export function MemoryCreateView() {
   }
 
   function clearSelected() {
-    const cleared = create.clearDraft()
-    if (!cleared) setDropNotice(t('memories.save_in_progress'))
+    void create.clearDraft().then((cleared) => {
+      if (!cleared) setDropNotice(t('memories.save_in_progress'))
+    })
   }
 
   function onDrop(event: DragEvent<HTMLButtonElement>) {
@@ -129,9 +154,12 @@ export function MemoryCreateView() {
   }
 
   const draft = create.draft
+  const hasPayload = Boolean(draft?.file) || Boolean(draft?.path)
   const canSave =
     Boolean(draft) &&
+    hasPayload &&
     !create.isRunning &&
+    !create.isReconciling &&
     !create.saved &&
     !isSelecting &&
     !form.formState.isSubmitting
@@ -225,6 +253,15 @@ export function MemoryCreateView() {
             />
           </div>
 
+          {create.pendingDraft && draft?.status !== 'saved' ? (
+            <Alert status="accent">
+              <Alert.Indicator />
+              <Alert.Content>
+                <Alert.Description>{t('memories.pending_intent')}</Alert.Description>
+              </Alert.Content>
+            </Alert>
+          ) : null}
+
           {dropNotice ? (
             <Alert status="warning">
               <Alert.Indicator />
@@ -307,13 +344,21 @@ export function MemoryCreateView() {
 
           {draft ? (
             <div className="flex flex-col gap-3">
-              <img
-                alt={draft.file.name}
-                className="aspect-4/3 w-full rounded-2xl object-cover"
-                src={draft.previewUrl}
-              />
+              {draft.previewUrl ? (
+                <img
+                  alt={draft.file?.name ?? t('memories.uploaded_photo')}
+                  className="aspect-4/3 w-full rounded-2xl object-cover"
+                  src={draft.previewUrl}
+                />
+              ) : (
+                <div className="flex aspect-4/3 w-full items-center justify-center rounded-2xl bg-surface-secondary px-4 text-center text-sm text-muted">
+                  {t('memories.resumed_photo')}
+                </div>
+              )}
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="min-w-0 truncate text-sm text-foreground">{draft.file.name}</span>
+                <span className="min-w-0 truncate text-sm text-foreground">
+                  {draft.file?.name ?? t('memories.uploaded_photo')}
+                </span>
                 <Button
                   isDisabled={create.isRunning || create.saved || !create.canReplace}
                   onPress={clearSelected}

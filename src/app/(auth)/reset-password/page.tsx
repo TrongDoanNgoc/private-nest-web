@@ -2,7 +2,7 @@ import type { Metadata } from 'next'
 import { cookies } from 'next/headers'
 import { ResetPasswordView } from '@/features/auth/components/ResetPasswordView'
 import { safeNextPath } from '@/lib/navigation'
-import { isRecoveryStateValid, parseRecoveryState } from '@/lib/recovery'
+import { isRecoveryWriteAuthorized, parseRecoveryState } from '@/lib/recovery'
 import { firstParam } from '@/lib/searchParams'
 import { getVerifiedClaims } from '@/lib/supabase/server'
 
@@ -17,7 +17,7 @@ export default async function ResetPasswordPage({
   const cookieStore = await cookies()
   const claims = await getVerifiedClaims()
   const state = parseRecoveryState(cookieStore.get('pn_recovery')?.value)
-  const recovery = isRecoveryStateValid(state, claims, Date.now())
+  const recovery = isRecoveryWriteAuthorized(state, claims, Date.now())
 
   return <ResetPasswordView next={safeNextPath(firstParam(params.next))} recovery={recovery} />
 }

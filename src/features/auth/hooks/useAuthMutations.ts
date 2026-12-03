@@ -7,7 +7,7 @@ import { ensureProfile, updateDisplayName } from '@/features/auth/services/profi
 import { trackEvent } from '@/lib/analytics'
 import { buildAuthCallbackUrl, isSupabaseConfigured } from '@/lib/env'
 import { toAppError } from '@/lib/errors'
-import { clearSignedMediaUrlCache } from '@/lib/media'
+import { setVerifiedMediaViewer } from '@/lib/media'
 import { safeNextPath } from '@/lib/navigation'
 import { getSupabaseBrowserClient } from '@/lib/supabase/client'
 
@@ -123,9 +123,20 @@ export function useResetPassword() {
 
   return useMutation({
     mutationFn: async (input: ResetInput) => {
-      const supabase = getSupabaseBrowserClient()
-      const { error } = await supabase.auth.updateUser({ password: input.password })
-      if (error) throw error
+      const response = await fetch('/auth/recovery/reset', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ password: input.password }),
+      })
+      if (!response.ok) {
+        const payload = (await response.json().catch(() => {
+          return null
+        })) as { error?: unknown } | null
+        const code =
+          typeof payload?.error === 'string' && payload.error ? payload.error : 'reset_failed'
+        throw Object.assign(new Error(code), { code })
+      }
       return true
     },
     onSuccess: (_data, variables) => {
@@ -203,7 +214,7 @@ export function useSignOut() {
       return true
     },
     onSuccess: () => {
-      clearSignedMediaUrlCache()
+      setVerifiedMediaViewer(null)
       queryClient.clear()
       router.replace('/')
       router.refresh()

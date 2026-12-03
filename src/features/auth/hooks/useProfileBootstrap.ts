@@ -7,64 +7,69 @@ import type { AuthUser } from '@/features/auth/hooks/useAuthUser'
 import { useProfile } from '@/features/auth/hooks/useProfile'
 import { ensureProfile } from '@/features/auth/services/profile.service'
 
-async function ensureUserProfile(user: AuthUser): Promise<boolean> {
-  try {
-    await ensureProfile({ userId: user.userId, email: user.email, fullName: user.fullName })
-    return true
-  } catch {
-    return false
-  }
-}
-
 export function useProfileBootstrap(user: AuthUser | null | undefined) {
-  const profile = useProfile(user?.userId ?? '')
+  const userId = user?.userId ?? null
+  const email = user?.email ?? null
+  const fullName = user?.fullName ?? null
+  const profile = useProfile(userId ?? '')
   const queryClient = useQueryClient()
-  const ensured = useRef(false)
+  const ensuredFor = useRef<string | null>(null)
+  const activeUserId = useRef<string | null>(userId)
   const [bootstrapError, setBootstrapError] = useState(false)
   const [isBootstrapping, setIsBootstrapping] = useState(false)
 
   useEffect(() => {
-    if (!user || profile.isLoading || ensured.current) return
+    activeUserId.current = userId
+    setBootstrapError(false)
+    setIsBootstrapping(false)
+  }, [userId])
+
+  useEffect(() => {
+    if (!userId || profile.isLoading) return
     if (profile.data) {
-      ensured.current = true
+      ensuredFor.current = userId
       setBootstrapError(false)
       return
     }
+    if (ensuredFor.current === userId) return
 
-    ensured.current = true
+    ensuredFor.current = userId
     setIsBootstrapping(true)
-    void ensureUserProfile(user)
-      .then((ok) => {
-        if (!ok) {
-          ensured.current = false
-          setBootstrapError(true)
-          return
-        }
+    void ensureProfile({ userId, email, fullName })
+      .then(() => {
+        if (activeUserId.current !== userId) return
         setBootstrapError(false)
-        void queryClient.invalidateQueries({ queryKey: authKeys.profile(user.userId) })
+        void queryClient.invalidateQueries({ queryKey: authKeys.profile(userId) })
+      })
+      .catch(() => {
+        if (activeUserId.current !== userId) return
+        ensuredFor.current = null
+        setBootstrapError(true)
       })
       .finally(() => {
-        setIsBootstrapping(false)
+        if (activeUserId.current === userId) setIsBootstrapping(false)
       })
-  }, [user, profile.data, profile.isLoading, queryClient])
+  }, [userId, email, fullName, profile.data, profile.isLoading, queryClient])
 
   function retry() {
-    if (!user) return
-    ensured.current = false
+    if (!userId) return
+    const target = userId
+    ensuredFor.current = null
     setBootstrapError(false)
     setIsBootstrapping(true)
-    void ensureUserProfile(user)
-      .then((ok) => {
-        if (!ok) {
-          ensured.current = false
-          setBootstrapError(true)
-          return
-        }
+    void ensureProfile({ userId, email, fullName })
+      .then(() => {
+        if (activeUserId.current !== target) return
         setBootstrapError(false)
-        void queryClient.invalidateQueries({ queryKey: authKeys.profile(user.userId) })
+        void queryClient.invalidateQueries({ queryKey: authKeys.profile(target) })
+      })
+      .catch(() => {
+        if (activeUserId.current !== target) return
+        ensuredFor.current = null
+        setBootstrapError(true)
       })
       .finally(() => {
-        setIsBootstrapping(false)
+        if (activeUserId.current === target) setIsBootstrapping(false)
       })
   }
 

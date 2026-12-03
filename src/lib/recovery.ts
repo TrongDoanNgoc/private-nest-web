@@ -7,6 +7,7 @@ export type RecoveryState = {
 type VerifiedClaims = {
   sub?: string
   session_id?: string
+  amr?: unknown
 }
 
 const SAFE_ID = /^[A-Za-z0-9_-]+$/
@@ -37,4 +38,22 @@ export function isRecoveryStateValid(
   if (!state || !claims?.sub || !claims.session_id) return false
   if (state.exp <= now) return false
   return state.userId === claims.sub && state.sessionId === claims.session_id
+}
+
+export function hasVerifiedRecoveryFactor(claims: VerifiedClaims | null): boolean {
+  if (!claims || !Array.isArray(claims.amr)) return false
+  return claims.amr.some((entry) => {
+    if (typeof entry === 'string') return entry === 'otp' || entry === 'recovery'
+    if (!entry || typeof entry !== 'object') return false
+    const method = (entry as { method?: unknown }).method
+    return method === 'otp' || method === 'recovery'
+  })
+}
+
+export function isRecoveryWriteAuthorized(
+  state: RecoveryState | null,
+  claims: VerifiedClaims | null,
+  now = Date.now(),
+): boolean {
+  return isRecoveryStateValid(state, claims, now) && hasVerifiedRecoveryFactor(claims)
 }

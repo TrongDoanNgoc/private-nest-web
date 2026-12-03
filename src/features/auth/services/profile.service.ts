@@ -58,13 +58,31 @@ export async function ensureProfile(input: {
   fullName?: string | null
 }): Promise<void> {
   const supabase = getSupabaseBrowserClient()
-  const payload: Record<string, string> = { id: input.userId }
-  const email = input.email?.trim()
-  if (email) payload.email = email
-  const name = input.fullName?.trim()
-  if (name) payload.full_name = name
+  const email = input.email?.trim() || null
+  const name = input.fullName?.trim() || null
 
-  const { error } = await supabase.from('user_profiles').upsert(payload)
+  const { data: existing, error: readError } = await supabase
+    .from('user_profiles')
+    .select('id,email,full_name')
+    .eq('id', input.userId)
+    .maybeSingle()
+  if (readError) throw readError
+
+  if (!existing) {
+    const payload: Record<string, string> = { id: input.userId }
+    if (email) payload.email = email
+    if (name) payload.full_name = name
+    const { error } = await supabase.from('user_profiles').insert(payload)
+    if (error && error.code !== '23505') throw error
+    return
+  }
+
+  const updates: Record<string, string> = {}
+  if (!existing.email && email) updates.email = email
+  if (!existing.full_name?.trim() && name) updates.full_name = name
+  if (Object.keys(updates).length === 0) return
+
+  const { error } = await supabase.from('user_profiles').update(updates).eq('id', input.userId)
   if (error) throw error
 }
 
