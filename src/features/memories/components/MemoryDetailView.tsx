@@ -70,12 +70,21 @@ export function MemoryDetailView({
   const isOwn = memory?.userId === userId
   const displayImageUrl = memory?.videoUrl ? null : (memory?.imageUrl ?? memory?.posterUrl ?? null)
   const canOpenFullImage = Boolean(displayImageUrl) && !mediaFailed
+  const viewerScopeKey = `${userId}:${memoryId}`
+  const previousScopeKeyRef = useRef(viewerScopeKey)
 
   useEffect(() => {
-    if (!canOpenFullImage && fullImageOpen) {
+    if (previousScopeKeyRef.current === viewerScopeKey) return
+    previousScopeKeyRef.current = viewerScopeKey
+    setFullImageOpen(false)
+    setMediaFailed(false)
+  }, [viewerScopeKey])
+
+  useEffect(() => {
+    if (memory?.videoUrl && fullImageOpen) {
       setFullImageOpen(false)
     }
-  }, [canOpenFullImage, fullImageOpen])
+  }, [memory?.videoUrl, fullImageOpen])
 
   if (memoryQuery.isLoading) return <StatePanel status="loading" />
 
@@ -304,7 +313,7 @@ export function MemoryDetailView({
       </div>
 
       <Modal.Backdrop
-        isOpen={fullImageOpen && canOpenFullImage}
+        isOpen={fullImageOpen}
         onOpenChange={handleFullImageOpenChange}
         variant="blur"
       >
@@ -312,7 +321,7 @@ export function MemoryDetailView({
           <Modal.Dialog className="flex h-dvh max-h-dvh w-full max-w-none flex-col gap-3 rounded-none bg-overlay/95 p-3 sm:p-6">
             <Modal.Header className="flex shrink-0 flex-row items-center justify-between gap-3 p-0">
               <Modal.Heading className="min-w-0 truncate text-base font-semibold text-foreground">
-                {t('memories.full_image_title', { title: memory.title })}
+                {t('memories.full_image_title', { title: currentMemory.title })}
               </Modal.Heading>
               <Button
                 className="min-h-11 min-w-11 shrink-0"
@@ -323,15 +332,30 @@ export function MemoryDetailView({
                 <span>{t('memories.close_full_image')}</span>
               </Button>
             </Modal.Header>
-            <Modal.Body className="flex min-h-0 flex-1 items-center justify-center overflow-hidden p-0">
-              {displayImageUrl ? (
-                <img
-                  alt={memory.title}
-                  className="block h-auto max-h-full w-auto max-w-full rounded-xl object-contain"
-                  decoding="async"
-                  loading="eager"
-                  src={displayImageUrl}
-                />
+            <Modal.Body className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 overflow-hidden p-0">
+              <MemoryImage
+                alt={currentMemory.title}
+                className="block h-auto max-h-full w-auto max-w-full rounded-xl object-contain"
+                isRetrying={memoryQuery.isFetching}
+                onRetry={retryMedia}
+                placeholderClassName="w-full max-w-md rounded-2xl border border-border"
+                placeholderLabel={
+                  currentMemory.photoPath
+                    ? t('memories.image_locked')
+                    : t('memories.no_image_placeholder')
+                }
+                src={displayImageUrl}
+              />
+              {currentMemory.photoPath && !currentMemory.imageUrl ? (
+                <Alert className="w-full max-w-md shrink-0" role="alert" status="warning">
+                  <Alert.Indicator>
+                    <Icon name="CircleAlert" size="sm" />
+                  </Alert.Indicator>
+                  <Alert.Content>
+                    <Alert.Title>{t('memories.permission_denied_title')}</Alert.Title>
+                    <Alert.Description>{t('memories.permission_denied_body')}</Alert.Description>
+                  </Alert.Content>
+                </Alert>
               ) : null}
             </Modal.Body>
           </Modal.Dialog>
