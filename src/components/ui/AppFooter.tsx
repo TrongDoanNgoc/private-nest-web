@@ -48,11 +48,11 @@ export function AppFooter() {
             href="/"
           >
             <Image
-              alt={SITE_CONFIG.name}
+              alt=""
               className="size-8 shrink-0 rounded-xl object-contain"
               height={32}
               loading="eager"
-              src={SITE_CONFIG.logo}
+              src={SITE_CONFIG.icon}
               width={32}
             />
             <span>{SITE_CONFIG.name}</span>

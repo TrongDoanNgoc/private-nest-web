@@ -41,7 +41,7 @@ export function getOrganizationJsonLd(origin = getSiteOrigin()) {
     '@type': 'Organization',
     name: SITE_CONFIG.name,
     url: base,
-    logo: `${base}${SITE_CONFIG.logo}`,
+    logo: `${base}${SITE_CONFIG.icon}`,
     sameAs: [
       SITE_CONFIG.appStoreUrl,
       SITE_CONFIG.playStoreUrl,

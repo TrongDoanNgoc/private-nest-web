@@ -12,7 +12,7 @@ function toDataUrl(data: Buffer, mime: string) {
 
 async function loadOgAssets() {
   const [logo, screenshot, extraBold, medium] = await Promise.all([
-    readFile(path.join(process.cwd(), 'public', 'landing', 'logo.png')),
+    readFile(path.join(process.cwd(), 'public', 'landing', 'private-nest-icon.png')),
     readFile(path.join(process.cwd(), 'public', 'landing', 'og', 'crush.jpg')),
     readFile(path.join(process.cwd(), 'public', 'landing', 'fonts', 'BeVietnamPro-ExtraBold.ttf')),
     readFile(path.join(process.cwd(), 'public', 'landing', 'fonts', 'BeVietnamPro-Medium.ttf')),

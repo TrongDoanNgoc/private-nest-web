@@ -13,12 +13,12 @@ const nextConfig: NextConfig = {
     '/opengraph-image': [
       './public/landing/fonts/**',
       './public/landing/og/**',
-      './public/landing/logo.png',
+      './public/landing/private-nest-icon.png',
     ],
     '/twitter-image': [
       './public/landing/fonts/**',
       './public/landing/og/**',
-      './public/landing/logo.png',
+      './public/landing/private-nest-icon.png',
     ],
   },
   async redirects() {

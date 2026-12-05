@@ -1,7 +1,7 @@
+import Image from 'next/image'
 import Link from 'next/link'
 import type { ReactNode } from 'react'
 import { AppFooter } from '@/components/ui/AppFooter'
-import { Icon } from '@/components/ui/Icon'
 import { t } from '@/lib/i18n'
 
 type PublicShellProps = {
@@ -25,12 +25,13 @@ export function PublicShell({
             className="focus-ring flex min-w-0 shrink-0 items-center gap-2 rounded-2xl py-1"
             href="/"
           >
-            <span
-              aria-hidden="true"
-              className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-accent text-accent-foreground shadow-sm sm:size-9 sm:rounded-2xl"
-            >
-              <Icon name="Heart" size="sm" />
-            </span>
+            <Image
+              alt=""
+              className="size-8 shrink-0 rounded-xl object-contain sm:size-9 sm:rounded-2xl"
+              height={36}
+              src="/landing/private-nest-icon.png"
+              width={36}
+            />
             <span className="flex min-w-0 flex-col leading-none">
               <span className="whitespace-nowrap text-sm font-semibold tracking-tight text-foreground">
                 {t('common.app_name')}

@@ -2,8 +2,7 @@ import type { MessageKey } from '@/lib/i18n'
 
 export const SITE_CONFIG = {
   name: 'Private Nest',
-  logo: '/landing/logo.webp',
-  icon: '/landing/icon.png',
+  icon: '/landing/private-nest-icon.png',
   appStoreId: '6779894095',
   playPackage: 'app.homemind',
   appStoreUrl: 'https://apps.apple.com/app/id6779894095',

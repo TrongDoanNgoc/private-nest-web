@@ -1,6 +1,7 @@
 'use client'
 
 import { Alert, Avatar, Button, Spinner } from '@heroui/react'
+import Image from 'next/image'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { useEffect, useId, useRef, useState } from 'react'
@@ -71,12 +72,13 @@ export function AppHeader() {
           className="focus-ring flex min-w-0 shrink-0 items-center gap-2 rounded-2xl py-1"
           href="/home"
         >
-          <span
-            aria-hidden="true"
-            className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-accent text-accent-foreground shadow-sm sm:size-9 sm:rounded-2xl"
-          >
-            <Icon name="Heart" size="sm" />
-          </span>
+          <Image
+            alt=""
+            className="size-8 shrink-0 rounded-xl object-contain sm:size-9 sm:rounded-2xl"
+            height={36}
+            src="/landing/private-nest-icon.png"
+            width={36}
+          />
           <span className="flex min-w-0 flex-col leading-none">
             <span className="whitespace-nowrap text-sm font-semibold tracking-tight text-foreground">
               {t('common.app_name')}
