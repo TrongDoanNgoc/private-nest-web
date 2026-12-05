@@ -1,9 +1,10 @@
 'use client'
 
-import { Avatar, Button } from '@heroui/react'
+import { Alert, Avatar, Button, Spinner } from '@heroui/react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
+import { Icon, type IconName } from '@/components/ui/Icon'
 import { useCurrentUser } from '@/features/auth/context/CurrentUserContext'
 import { useSignOut } from '@/features/auth/hooks/useAuthMutations'
 import { useProfile } from '@/features/auth/hooks/useProfile'
@@ -11,10 +12,16 @@ import { toAppError } from '@/lib/errors'
 import { initials } from '@/lib/format'
 import { t } from '@/lib/i18n'
 
-const NAV_ITEMS = [
-  { href: '/home', labelKey: 'nav.home' as const },
-  { href: '/memories', labelKey: 'nav.memories' as const },
-  { href: '/account', labelKey: 'nav.account' as const },
+type NavItem = {
+  href: string
+  labelKey: 'nav.home' | 'nav.memories' | 'nav.account'
+  icon: IconName
+}
+
+const NAV_ITEMS: NavItem[] = [
+  { href: '/home', labelKey: 'nav.home', icon: 'Home' },
+  { href: '/memories', labelKey: 'nav.memories', icon: 'Image' },
+  { href: '/account', labelKey: 'nav.account', icon: 'User' },
 ]
 
 function isActive(pathname: string, href: string): boolean {
@@ -26,52 +33,85 @@ export function AppHeader() {
   const { userId, email } = useCurrentUser()
   const { data: profile } = useProfile(userId)
   const signOut = useSignOut()
-  const [menuOpen, setMenuOpen] = useState(false)
+  const [openPath, setOpenPath] = useState<string | null>(null)
+  const mobileMenuId = useId()
+  const menuToggleRef = useRef<HTMLButtonElement>(null)
 
+  const menuOpen = openPath === pathname
   const displayName = profile?.fullName ?? email ?? t('common.you')
+  const currentItem = NAV_ITEMS.find((item) => isActive(pathname, item.href))
+
+  useEffect(() => {
+    if (!menuOpen) return
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      setOpenPath(null)
+      menuToggleRef.current?.focus()
+    }
+    document.addEventListener('keydown', handleKeyDown)
+    return () => document.removeEventListener('keydown', handleKeyDown)
+  }, [menuOpen])
 
   return (
-    <header className="sticky top-0 z-40 border-b border-border/70 bg-background/80 backdrop-blur-xl">
-      <div className="app-shell flex h-16 items-center justify-between gap-4">
-        <Link className="flex items-center gap-2.5" href="/home">
+    <header className="sticky top-0 z-40 border-b border-border/70 bg-background/85 backdrop-blur-xl">
+      <div className="app-shell flex h-16 items-center justify-between gap-2 sm:gap-4">
+        <Link
+          className="focus-ring flex min-w-0 shrink-0 items-center gap-2 rounded-2xl py-1"
+          href="/home"
+        >
           <span
             aria-hidden="true"
-            className="flex size-9 items-center justify-center rounded-2xl bg-accent text-base text-accent-foreground shadow-sm"
+            className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-accent text-accent-foreground shadow-sm sm:size-9 sm:rounded-2xl"
           >
-            ♡
+            <Icon name="Heart" size="sm" />
           </span>
-          <span className="flex flex-col leading-none">
-            <span className="text-sm font-semibold tracking-tight text-foreground">
+          <span className="flex min-w-0 flex-col leading-none">
+            <span className="whitespace-nowrap text-sm font-semibold tracking-tight text-foreground">
               {t('common.app_name')}
             </span>
-            <span className="mt-1 text-[11px] text-muted">{t('common.tagline')}</span>
+            <span className="mt-1 hidden text-[11px] text-muted sm:inline">
+              {t('common.tagline')}
+            </span>
           </span>
         </Link>
 
-        <nav aria-label="Chính" className="hidden items-center gap-1 md:flex">
-          {NAV_ITEMS.map((item) => (
-            <Link
-              aria-current={isActive(pathname, item.href) ? 'page' : undefined}
-              className={`focus-ring rounded-full px-4 py-2 text-sm font-medium transition-colors ${
-                isActive(pathname, item.href)
-                  ? 'bg-accent-soft text-accent-soft-foreground'
-                  : 'text-muted hover:bg-surface-secondary hover:text-foreground'
-              }`}
-              href={item.href}
-              key={item.href}
-            >
-              {t(item.labelKey)}
-            </Link>
-          ))}
+        <nav aria-label={t('nav.primary_label')} className="hidden items-center gap-1 md:flex">
+          {NAV_ITEMS.map((item) => {
+            const active = isActive(pathname, item.href)
+            return (
+              <Link
+                aria-current={active ? 'page' : undefined}
+                className={`focus-ring inline-flex items-center gap-2 whitespace-nowrap rounded-full px-4 py-2 text-sm font-medium transition-colors ${
+                  active
+                    ? 'bg-accent-soft text-accent-soft-foreground'
+                    : 'text-muted hover:bg-surface-secondary hover:text-foreground'
+                }`}
+                href={item.href}
+                key={item.href}
+              >
+                <Icon name={item.icon} size="sm" />
+                <span>{t(item.labelKey)}</span>
+              </Link>
+            )
+          })}
         </nav>
 
-        <div className="flex items-center gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          {currentItem ? (
+            <span className="inline-flex min-w-0 items-center gap-1.5 rounded-full bg-accent-soft px-2.5 py-1 text-xs font-medium text-accent-soft-foreground md:hidden">
+              <Icon name={currentItem.icon} size="sm" />
+              <span className="sr-only">{t('nav.current_section')}: </span>
+              <span className="truncate">{t(currentItem.labelKey)}</span>
+            </span>
+          ) : null}
+
           <Link
             aria-label={t('nav.account')}
-            className="focus-ring hidden items-center gap-2 rounded-full border border-border bg-surface px-2 py-1.5 sm:flex"
+            className="focus-ring hidden min-w-0 items-center gap-2 rounded-full border border-border bg-surface px-2 py-1.5 transition-colors hover:bg-surface-secondary sm:flex"
             href="/account"
           >
-            <Avatar className="size-7">
+            <Avatar className="size-7 shrink-0">
               {profile?.avatarUrl ? (
                 <Avatar.Image alt={displayName} src={profile.avatarUrl} />
               ) : null}
@@ -85,64 +125,102 @@ export function AppHeader() {
           </Link>
 
           <Button
+            aria-busy={signOut.isPending || undefined}
             className="hidden md:inline-flex"
             isDisabled={signOut.isPending}
+            isPending={signOut.isPending}
             onPress={() => signOut.mutate()}
             size="sm"
             variant="ghost"
           >
-            {t('common.logout')}
+            {signOut.isPending ? (
+              <Spinner color="current" size="sm" />
+            ) : (
+              <Icon name="LogOut" size="sm" />
+            )}
+            <span>{t('common.logout')}</span>
           </Button>
 
           <Button
+            aria-controls={mobileMenuId}
+            aria-expanded={menuOpen}
             aria-label={menuOpen ? t('nav.close_menu') : t('nav.open_menu')}
-            className="md:hidden"
-            onPress={() => setMenuOpen((value) => !value)}
+            className="shrink-0 md:hidden"
+            isIconOnly
+            onPress={() => setOpenPath((value) => (value === pathname ? null : pathname))}
+            ref={menuToggleRef}
             size="sm"
             variant="tertiary"
           >
-            {menuOpen ? '×' : '☰'}
+            <Icon name={menuOpen ? 'X' : 'Menu'} size="md" />
           </Button>
         </div>
       </div>
 
       {signOut.isError ? (
-        <div
-          className="border-t border-danger/20 bg-danger/5 px-4 py-2 text-center text-xs text-danger"
-          role="alert"
-        >
-          {toAppError(signOut.error).message}
+        <div className="border-t border-border/70 bg-surface py-2">
+          <div className="app-shell">
+            <Alert role="alert" status="danger">
+              <Alert.Indicator>
+                <Icon name="CircleAlert" size="sm" />
+              </Alert.Indicator>
+              <Alert.Content>
+                <Alert.Description>{toAppError(signOut.error).message}</Alert.Description>
+              </Alert.Content>
+            </Alert>
+          </div>
         </div>
       ) : null}
 
-      {menuOpen ? (
-        <div className="border-t border-border/70 bg-surface md:hidden">
-          <nav aria-label="Chính" className="app-shell flex flex-col gap-1 py-3">
-            {NAV_ITEMS.map((item) => (
-              <Link
-                className={`rounded-xl px-3 py-2.5 text-sm font-medium ${
-                  isActive(pathname, item.href)
-                    ? 'bg-accent-soft text-accent-soft-foreground'
-                    : 'text-muted'
-                }`}
-                href={item.href}
-                key={item.href}
-                onClick={() => setMenuOpen(false)}
-              >
-                {t(item.labelKey)}
-              </Link>
-            ))}
+      <div
+        className="border-t border-border/70 bg-surface md:hidden"
+        hidden={!menuOpen}
+        id={mobileMenuId}
+      >
+        {menuOpen ? (
+          <nav aria-label={t('nav.mobile_label')} className="app-shell flex flex-col gap-1 py-3">
+            {NAV_ITEMS.map((item) => {
+              const active = isActive(pathname, item.href)
+              return (
+                <Link
+                  aria-current={active ? 'page' : undefined}
+                  className={`focus-ring flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors ${
+                    active
+                      ? 'bg-accent-soft text-accent-soft-foreground'
+                      : 'text-muted hover:bg-surface-secondary hover:text-foreground'
+                  }`}
+                  href={item.href}
+                  key={item.href}
+                  onClick={() => setOpenPath(null)}
+                >
+                  <Icon name={item.icon} size="md" />
+                  <span>{t(item.labelKey)}</span>
+                </Link>
+              )
+            })}
             <Button
+              aria-busy={signOut.isPending || undefined}
+              className="mt-1 justify-start"
+              fullWidth
               isDisabled={signOut.isPending}
-              onPress={() => signOut.mutate()}
+              isPending={signOut.isPending}
+              onPress={() => {
+                setOpenPath(null)
+                signOut.mutate()
+              }}
               size="sm"
               variant="ghost"
             >
-              {t('common.logout')}
+              {signOut.isPending ? (
+                <Spinner color="current" size="sm" />
+              ) : (
+                <Icon name="LogOut" size="md" />
+              )}
+              <span>{t('common.logout')}</span>
             </Button>
           </nav>
-        </div>
-      ) : null}
+        ) : null}
+      </div>
     </header>
   )
 }

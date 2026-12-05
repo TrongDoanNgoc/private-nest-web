@@ -1,11 +1,12 @@
 'use client'
 
-import { Alert, Avatar, Button, Spinner } from '@heroui/react'
+import { Alert, Avatar, Button, buttonVariants, Spinner } from '@heroui/react'
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useRouter } from 'next/navigation'
-import { useEffect } from 'react'
+import Link from 'next/link'
+import { useEffect, useRef } from 'react'
 import { useForm } from 'react-hook-form'
 import { ControlledField } from '@/components/ui/ControlledField'
+import { Icon } from '@/components/ui/Icon'
 import { InviteLinkCard } from '@/components/ui/InviteLinkCard'
 import { PageHeader } from '@/components/ui/PageHeader'
 import { StatePanel } from '@/components/ui/StatePanel'
@@ -27,13 +28,14 @@ import { initials } from '@/lib/format'
 import { t } from '@/lib/i18n'
 
 export function AccountView() {
-  const router = useRouter()
   const { userId, email } = useCurrentUser()
   const profile = useProfile(userId)
   const relationship = useRelationship(userId)
   const updateName = useUpdateDisplayName()
   const changePassword = useChangePassword()
   const signOut = useSignOut()
+  const profileSubmittingRef = useRef(false)
+  const passwordSubmittingRef = useRef(false)
 
   const profileForm = useForm<ProfileFormValues>({
     resolver: zodResolver(profileSchema),
@@ -66,13 +68,15 @@ export function AccountView() {
   const hasPartner = Boolean(relationship.data)
 
   return (
-    <div className="flex flex-col gap-6">
-      <PageHeader description={t('account.subtitle')} title={t('account.title')} />
+    <div className="flex min-w-0 flex-col gap-6">
+      <div className="min-w-0 [&>div>div]:min-w-0 [&_h1]:[overflow-wrap:anywhere]">
+        <PageHeader description={t('account.subtitle')} title={t('account.title')} />
+      </div>
 
-      <div className="grid gap-4 lg:grid-cols-2">
-        <section className="card-soft flex flex-col gap-4 p-5 sm:p-6">
-          <div className="flex items-center gap-3">
-            <Avatar className="size-14">
+      <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2">
+        <section className="card-soft flex min-w-0 flex-col gap-4 p-4 sm:p-6">
+          <div className="flex min-w-0 items-center gap-3">
+            <Avatar className="size-12 shrink-0 sm:size-14">
               {profile.data?.avatarUrl ? (
                 <Avatar.Image alt={displayName} src={profile.data.avatarUrl} />
               ) : null}
@@ -80,25 +84,41 @@ export function AccountView() {
                 {initials(profile.data?.fullName, accountEmail || 'PN')}
               </Avatar.Fallback>
             </Avatar>
-            <div className="flex min-w-0 flex-col">
-              <h2 className="text-lg font-semibold text-foreground">
-                {t('account.profile_section')}
-              </h2>
-              <span className="truncate text-xs text-muted">{accountEmail}</span>
+            <div className="flex min-w-0 flex-col gap-0.5">
+              <div className="flex items-center gap-1.5">
+                <Icon className="text-accent-soft-foreground" name="User" size="sm" />
+                <h2 className="text-lg font-semibold text-foreground">
+                  {t('account.profile_section')}
+                </h2>
+              </div>
+              <span className="truncate text-xs text-muted">{accountEmail || displayName}</span>
             </div>
           </div>
 
-          <div className="flex flex-col gap-1">
-            <span className="text-xs font-medium text-muted">{t('account.email_label')}</span>
-            <span className="truncate rounded-xl border border-border bg-surface-secondary/60 px-3 py-2 text-sm text-foreground">
+          <div className="flex min-w-0 flex-col gap-1">
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted">
+              <Icon name="Mail" size="sm" />
+              <span>{t('account.email_label')}</span>
+            </span>
+            <span className="min-w-0 rounded-xl border border-border bg-surface-secondary/60 px-3 py-2 text-sm text-foreground [overflow-wrap:anywhere]">
               {accountEmail || '—'}
             </span>
           </div>
 
           <form
-            className="flex flex-col gap-4"
+            aria-busy={updateName.isPending || undefined}
+            className="flex min-w-0 flex-col gap-4"
             onSubmit={profileForm.handleSubmit((values) => {
-              updateName.mutate({ userId, fullName: values.fullName })
+              if (profileSubmittingRef.current || updateName.isPending) return
+              profileSubmittingRef.current = true
+              updateName.mutate(
+                { userId, fullName: values.fullName },
+                {
+                  onSettled: () => {
+                    profileSubmittingRef.current = false
+                  },
+                },
+              )
             })}
           >
             <ControlledField
@@ -108,8 +128,10 @@ export function AccountView() {
               name="fullName"
             />
             {updateName.isError ? (
-              <Alert status="danger">
-                <Alert.Indicator />
+              <Alert role="alert" status="danger">
+                <Alert.Indicator>
+                  <Icon name="CircleAlert" size="sm" />
+                </Alert.Indicator>
                 <Alert.Content>
                   <Alert.Title>{t('common.error_title')}</Alert.Title>
                   <Alert.Description>{toAppError(updateName.error).message}</Alert.Description>
@@ -117,30 +139,64 @@ export function AccountView() {
               </Alert>
             ) : null}
             {updateName.isSuccess ? (
-              <Alert status="success">
-                <Alert.Indicator />
+              <Alert role="status" status="success">
+                <Alert.Indicator>
+                  <Icon name="CircleCheck" size="sm" />
+                </Alert.Indicator>
                 <Alert.Content>
                   <Alert.Title>{t('account.profile_saved')}</Alert.Title>
                 </Alert.Content>
               </Alert>
             ) : null}
-            <Button isDisabled={updateName.isPending} type="submit">
-              {updateName.isPending ? <Spinner color="current" size="sm" /> : null}
-              {updateName.isPending ? t('common.saving') : t('account.save_profile')}
+            <Button
+              aria-busy={updateName.isPending || undefined}
+              className="w-full sm:w-fit"
+              isDisabled={updateName.isPending}
+              isPending={updateName.isPending}
+              type="submit"
+              variant="primary"
+            >
+              {updateName.isPending ? (
+                <Spinner color="current" size="sm" />
+              ) : (
+                <Icon name="Check" size="md" />
+              )}
+              <span>{updateName.isPending ? t('common.saving') : t('account.save_profile')}</span>
             </Button>
           </form>
         </section>
 
-        <section className="card-soft flex flex-col gap-4 p-5 sm:p-6">
-          <h2 className="text-lg font-semibold text-foreground">{t('account.security_section')}</h2>
+        <section className="card-soft flex min-w-0 flex-col gap-4 p-4 sm:p-6">
+          <div className="flex min-w-0 items-center gap-3">
+            <span
+              aria-hidden="true"
+              className="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-accent-soft text-accent-soft-foreground"
+            >
+              <Icon name="Lock" size="md" />
+            </span>
+            <h2 className="text-lg font-semibold text-foreground">
+              {t('account.security_section')}
+            </h2>
+          </div>
+
           <form
-            className="flex flex-col gap-4"
+            aria-busy={changePassword.isPending || undefined}
+            className="flex min-w-0 flex-col gap-4"
             onSubmit={passwordForm.handleSubmit((values) => {
-              changePassword.mutate({
-                email: accountEmail,
-                currentPassword: values.currentPassword,
-                newPassword: values.newPassword,
-              })
+              if (passwordSubmittingRef.current || changePassword.isPending) return
+              passwordSubmittingRef.current = true
+              changePassword.mutate(
+                {
+                  email: accountEmail,
+                  currentPassword: values.currentPassword,
+                  newPassword: values.newPassword,
+                },
+                {
+                  onSettled: () => {
+                    passwordSubmittingRef.current = false
+                  },
+                },
+              )
             })}
           >
             <ControlledField
@@ -168,8 +224,10 @@ export function AccountView() {
               type="password"
             />
             {changePassword.isError ? (
-              <Alert status="danger">
-                <Alert.Indicator />
+              <Alert role="alert" status="danger">
+                <Alert.Indicator>
+                  <Icon name="CircleAlert" size="sm" />
+                </Alert.Indicator>
                 <Alert.Content>
                   <Alert.Title>{t('common.error_title')}</Alert.Title>
                   <Alert.Description>{toAppError(changePassword.error).message}</Alert.Description>
@@ -177,44 +235,82 @@ export function AccountView() {
               </Alert>
             ) : null}
             {changePassword.isSuccess ? (
-              <Alert status="success">
-                <Alert.Indicator />
+              <Alert role="status" status="success">
+                <Alert.Indicator>
+                  <Icon name="CircleCheck" size="sm" />
+                </Alert.Indicator>
                 <Alert.Content>
                   <Alert.Title>{t('account.password_updated')}</Alert.Title>
                 </Alert.Content>
               </Alert>
             ) : null}
-            <Button isDisabled={changePassword.isPending} type="submit" variant="secondary">
-              {changePassword.isPending ? <Spinner color="current" size="sm" /> : null}
-              {t('account.update_password')}
+            <Button
+              aria-busy={changePassword.isPending || undefined}
+              className="w-full sm:w-fit"
+              isDisabled={changePassword.isPending}
+              isPending={changePassword.isPending}
+              type="submit"
+              variant="secondary"
+            >
+              {changePassword.isPending ? (
+                <Spinner color="current" size="sm" />
+              ) : (
+                <Icon name="KeyRound" size="md" />
+              )}
+              <span>{t('account.update_password')}</span>
             </Button>
           </form>
         </section>
       </div>
 
-      <section className="flex flex-col gap-4">
-        <div className="flex flex-col gap-1">
-          <h2 className="text-lg font-semibold text-foreground">{t('account.invite_section')}</h2>
-          <p className="text-sm text-muted">{t('account.invite_body')}</p>
+      <section className="flex min-w-0 flex-col gap-4">
+        <div className="flex min-w-0 items-start gap-3">
+          <span
+            aria-hidden="true"
+            className="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-accent-soft text-accent-soft-foreground"
+          >
+            <Icon name="Link" size="md" />
+          </span>
+          <div className="flex min-w-0 flex-col gap-1">
+            <h2 className="text-lg font-semibold text-foreground">{t('account.invite_section')}</h2>
+            <p className="text-sm text-muted">{t('account.invite_body')}</p>
+          </div>
         </div>
         {hasPartner ? (
-          <div className="card-soft flex flex-wrap items-center justify-between gap-3 p-5">
-            <p className="text-sm text-foreground">{t('home.connected')}</p>
-            <Button onPress={() => router.push('/home')} size="sm" variant="secondary">
-              {t('nav.home')}
-            </Button>
+          <div className="card-soft flex min-w-0 flex-wrap items-center justify-between gap-3 p-4 sm:p-5">
+            <span className="inline-flex items-center gap-2 text-sm font-medium text-foreground">
+              <Icon className="text-success-soft-foreground" name="CircleCheck" size="sm" />
+              <span>{t('home.connected')}</span>
+            </span>
+            <Link className={buttonVariants({ size: 'sm', variant: 'secondary' })} href="/home">
+              <Icon name="Home" size="sm" />
+              <span>{t('nav.home')}</span>
+            </Link>
           </div>
         ) : (
           <InviteLinkCard showTitle={false} />
         )}
       </section>
 
-      <div className="grid gap-4 lg:grid-cols-2">
-        <section className="card-soft flex flex-col gap-3 p-5 sm:p-6">
-          <h2 className="text-lg font-semibold text-foreground">{t('account.session_section')}</h2>
+      <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2">
+        <section className="card-soft flex min-w-0 flex-col gap-3 p-4 sm:p-6">
+          <div className="flex min-w-0 items-center gap-3">
+            <span
+              aria-hidden="true"
+              className="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-surface-secondary text-foreground"
+            >
+              <Icon name="LogOut" size="md" />
+            </span>
+            <h2 className="text-lg font-semibold text-foreground">
+              {t('account.session_section')}
+            </h2>
+          </div>
+          <p className="text-sm text-muted">{t('account.session_body')}</p>
           {signOut.isError ? (
-            <Alert status="danger">
-              <Alert.Indicator />
+            <Alert role="alert" status="danger">
+              <Alert.Indicator>
+                <Icon name="CircleAlert" size="sm" />
+              </Alert.Indicator>
               <Alert.Content>
                 <Alert.Title>{t('common.error_title')}</Alert.Title>
                 <Alert.Description>{toAppError(signOut.error).message}</Alert.Description>
@@ -222,18 +318,32 @@ export function AccountView() {
             </Alert>
           ) : null}
           <Button
+            aria-busy={signOut.isPending || undefined}
             className="w-fit"
             isDisabled={signOut.isPending}
+            isPending={signOut.isPending}
             onPress={() => signOut.mutate()}
             variant="danger-soft"
           >
-            {signOut.isPending ? <Spinner color="current" size="sm" /> : null}
-            {t('account.sign_out')}
+            {signOut.isPending ? (
+              <Spinner color="current" size="sm" />
+            ) : (
+              <Icon name="LogOut" size="md" />
+            )}
+            <span>{t('account.sign_out')}</span>
           </Button>
         </section>
 
-        <section className="card-soft flex flex-col gap-3 p-5 sm:p-6">
-          <h2 className="text-lg font-semibold text-foreground">{t('account.about_section')}</h2>
+        <section className="card-soft flex min-w-0 flex-col gap-3 p-4 sm:p-6">
+          <div className="flex min-w-0 items-center gap-3">
+            <span
+              aria-hidden="true"
+              className="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-accent-soft text-accent-soft-foreground"
+            >
+              <Icon name="ShieldCheck" size="md" />
+            </span>
+            <h2 className="text-lg font-semibold text-foreground">{t('account.about_section')}</h2>
+          </div>
           <p className="text-sm text-muted">{t('account.about_body')}</p>
           <p className="text-xs text-muted">{t('account.analytics_note')}</p>
         </section>
