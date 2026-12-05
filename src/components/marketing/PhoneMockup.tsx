@@ -82,7 +82,6 @@ function PhoneFrame({
           alt={alt}
           className="object-cover object-top"
           fill
-          loading={priority ? undefined : 'eager'}
           priority={priority}
           sizes={PHONE_IMAGE_SIZES}
           src={src}
