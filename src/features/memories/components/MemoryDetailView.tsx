@@ -2,7 +2,7 @@
 
 import { Alert, Avatar, Button, Modal, Spinner } from '@heroui/react'
 import { zodResolver } from '@hookform/resolvers/zod'
-import { animate, useReducedMotion } from 'motion/react'
+import { animate } from 'motion/react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import {
@@ -46,42 +46,131 @@ function subscribeReducedMotion(onStoreChange: () => void) {
   return () => mediaQuery.removeEventListener('change', onStoreChange)
 }
 
-function getReducedMotionSnapshot(): boolean | null {
+function getReducedMotionSnapshot(): boolean {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
-    return null
+    return false
   }
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches
 }
 
-function getReducedMotionServerSnapshot(): boolean | null {
-  return null
+function getReducedMotionServerSnapshot(): boolean {
+  return false
+}
+
+function resetImageStyles(image: HTMLImageElement) {
+  image.style.opacity = ''
+  image.style.transform = ''
 }
 
 function ViewerImageBody({
   children,
   className,
+  isOpen,
   openCount,
   shouldReduceMotion,
 }: {
   children: ReactNode
   className: string
+  isOpen: boolean
   openCount: number
   shouldReduceMotion: boolean
 }) {
   const bodyRef = useRef<HTMLDivElement>(null)
+  const pendingCleanupRef = useRef<(() => void) | null>(null)
   const shouldReduceMotionRef = useRef(shouldReduceMotion)
   shouldReduceMotionRef.current = shouldReduceMotion
 
   useLayoutEffect(() => {
-    if (shouldReduceMotionRef.current || openCount === 0) return
+    if (!shouldReduceMotion) return
+    pendingCleanupRef.current?.()
+    pendingCleanupRef.current = null
+  }, [shouldReduceMotion])
+
+  useLayoutEffect(() => {
+    pendingCleanupRef.current?.()
+    pendingCleanupRef.current = null
+
+    if (!isOpen || openCount === 0 || shouldReduceMotionRef.current) {
+      return
+    }
+
     const image = bodyRef.current?.querySelector<HTMLImageElement>(':scope > img')
     if (!image) return
 
-    const controls = animate(image, { opacity: [0, 1], scale: [0.97, 1] }, VIEWER_IMAGE_TRANSITION)
-    return () => {
-      controls.stop()
+    const targetImage = image
+    let active = true
+    let controls: ReturnType<typeof animate> | null = null
+
+    function detachListeners() {
+      targetImage.removeEventListener('load', handleLoad)
+      targetImage.removeEventListener('error', handleError)
     }
-  }, [openCount])
+
+    function settleImmediately() {
+      active = false
+      detachListeners()
+      if (controls) {
+        controls.complete()
+        controls.stop()
+        controls = null
+      }
+      resetImageStyles(targetImage)
+    }
+
+    function playEntrance() {
+      if (!active || !targetImage.isConnected) return
+      if (shouldReduceMotionRef.current) {
+        settleImmediately()
+        return
+      }
+      const runningControls = animate(
+        targetImage,
+        { opacity: [0, 1], scale: [0.97, 1] },
+        VIEWER_IMAGE_TRANSITION,
+      )
+      controls = runningControls
+      void runningControls.then(() => {
+        if (controls !== runningControls) return
+        controls = null
+        if (pendingCleanupRef.current === settleImmediately) {
+          pendingCleanupRef.current = null
+        }
+      })
+    }
+
+    function handleLoad() {
+      detachListeners()
+      if (!active || !targetImage.isConnected || targetImage.naturalWidth === 0) {
+        settleImmediately()
+        return
+      }
+      playEntrance()
+    }
+
+    function handleError() {
+      settleImmediately()
+    }
+
+    pendingCleanupRef.current = settleImmediately
+
+    if (targetImage.complete) {
+      if (targetImage.naturalWidth > 0) {
+        playEntrance()
+      } else {
+        settleImmediately()
+      }
+    } else {
+      targetImage.addEventListener('load', handleLoad)
+      targetImage.addEventListener('error', handleError)
+    }
+
+    return () => {
+      settleImmediately()
+      if (pendingCleanupRef.current === settleImmediately) {
+        pendingCleanupRef.current = null
+      }
+    }
+  }, [isOpen, openCount])
 
   return (
     <Modal.Body className={className} ref={bodyRef}>
@@ -127,13 +216,11 @@ export function MemoryDetailView({
   const [fullImageOpenCount, setFullImageOpenCount] = useState(0)
   const [mediaFailed, setMediaFailed] = useState(false)
   const fullImageTriggerRef = useRef<HTMLButtonElement>(null)
-  const motionReducedPreference = useReducedMotion()
-  const liveReducedMotion = useSyncExternalStore(
+  const shouldReduceMotion = useSyncExternalStore(
     subscribeReducedMotion,
     getReducedMotionSnapshot,
     getReducedMotionServerSnapshot,
   )
-  const shouldReduceMotion = liveReducedMotion ?? Boolean(motionReducedPreference)
   const form = useForm<MemoryFormValues>({
     resolver: zodResolver(memoryFormSchema),
     defaultValues: emptyMemoryForm,
@@ -411,6 +498,7 @@ export function MemoryDetailView({
             </Modal.Header>
             <ViewerImageBody
               className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 overflow-hidden p-0"
+              isOpen={fullImageOpen}
               openCount={fullImageOpenCount}
               shouldReduceMotion={shouldReduceMotion}
             >
