@@ -145,7 +145,8 @@ Source: `src/app/page.tsx`, `src/components/ui/PageHeader.tsx`,
 
 ## Iconography
 
-UI glyphs come from one shared outline icon family in `src/components/ui/Icon.tsx`.
+UI glyphs use Gravity UI Icons (`@gravity-ui/icons`) through the shared
+`src/components/ui/Icon.tsx` wrapper.
 
 - Geometry: `viewBox="0 0 24 24"`, `fill="none"`, `stroke="currentColor"`,
   `strokeWidth={1.75}`, round stroke caps and joins.

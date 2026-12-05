@@ -12,6 +12,7 @@
     "quality": "bun run lint && bun run typecheck"
   },
   "dependencies": {
+    "@gravity-ui/icons": "2.24.1",
     "@heroui/react": "3.2.8",
     "@heroui/styles": "3.2.8",
     "@hookform/resolvers": "7.0.10",
