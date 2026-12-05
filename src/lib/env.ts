@@ -17,7 +17,14 @@ export const missingSupabaseEnv = [
 ].filter((name): name is string => Boolean(name))
 
 export function getSiteOrigin(): string {
-  if (rawAppUrl) return rawAppUrl.replace(/\/+$/, '')
+  const configured = (process.env.NEXT_PUBLIC_APP_URL ?? rawAppUrl).trim()
+  if (configured) {
+    try {
+      return new URL(configured).origin
+    } catch {
+      return configured.replace(/\/+$/, '')
+    }
+  }
   if (typeof window !== 'undefined') return window.location.origin
   return 'http://localhost:3000'
 }

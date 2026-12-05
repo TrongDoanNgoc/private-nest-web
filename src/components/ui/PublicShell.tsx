@@ -6,11 +6,17 @@ import { t } from '@/lib/i18n'
 
 type PublicShellProps = {
   children: ReactNode
+  headerNav?: ReactNode
   headerActions?: ReactNode
   mainClassName?: string
 }
 
-export function PublicShell({ children, headerActions, mainClassName }: PublicShellProps) {
+export function PublicShell({
+  children,
+  headerNav,
+  headerActions,
+  mainClassName,
+}: PublicShellProps) {
   return (
     <div className="flex min-h-dvh flex-col">
       <header className="sticky top-0 z-30 border-b border-border/70 bg-background/85 backdrop-blur-xl">
@@ -34,6 +40,8 @@ export function PublicShell({ children, headerActions, mainClassName }: PublicSh
               </span>
             </span>
           </Link>
+
+          {headerNav ?? null}
 
           {headerActions ? (
             <nav

@@ -38,6 +38,7 @@ deployment or local shell with these names. Do not commit the values.
 NEXT_PUBLIC_SUPABASE_URL=
 NEXT_PUBLIC_SUPABASE_ANON_KEY=
 NEXT_PUBLIC_APP_URL=
+NEXT_PUBLIC_APP_STORE_PROVIDER_TOKEN=
 NEXT_PUBLIC_ANALYTICS_ENDPOINT=
 ```
 
@@ -46,9 +47,14 @@ NEXT_PUBLIC_ANALYTICS_ENDPOINT=
   has no placeholder project, no service-role key, and no production bypass. If
   either value is missing, it renders a configuration error, disables auth
   actions, and never creates a fake Supabase client.
-- `NEXT_PUBLIC_APP_URL` is optional. It fixes the canonical origin used in auth
-  callback links, invite links, and continuation checks. Without it the browser
-  origin is used.
+- `NEXT_PUBLIC_APP_URL` sets the single canonical origin used across SEO
+  canonicals, Open Graph / Twitter share URLs, `robots.txt`, `sitemap.xml`,
+  JSON-LD, `apple-itunes-app`, auth callback links, invite links, and
+  continuation checks. The planned public production origin is
+  `https://private-nest.vercel.app`. Without it, the browser origin is used on
+  the client and `http://localhost:3000` on the server.
+- `NEXT_PUBLIC_APP_STORE_PROVIDER_TOKEN` is optional. When set, App Store
+  download links append `pt=<token>` alongside `ct` and `mt=8`.
 - `NEXT_PUBLIC_ANALYTICS_ENDPOINT` is optional. When set, events are posted with
   `keepalive`, `referrerPolicy: no-referrer`, and no credentials.
 
@@ -76,22 +82,142 @@ The CI workflow pins `oven-sh/setup-bun` to the verified v2 commit
 
 ## Routes
 
-| Route                                 | Access    | Purpose                                                  |
-| ------------------------------------- | --------- | -------------------------------------------------------- |
-| `/`                                   | Public    | Landing page with sign-in and registration entry points. |
-| `/login`, `/register`                 | Public    | Email/password and OAuth entry. `next` is preserved.     |
-| `/forgot-password`, `/reset-password` | Public    | Password recovery through Supabase email links.          |
-| `/auth/callback`                      | Public    | Verifies PKCE code or email token hash, then returns.    |
-| `/auth/recovery/clear`                | Public    | Clears the short recovery marker after a reset.          |
-| `/invite/[token]`                     | Public    | Preview, confirmation, role recovery, terminal states.   |
-| `/home`                               | Signed in | Partner, invite, counters, and recent memories.          |
-| `/memories`                           | Signed in | List with all, mine, and partner filters.                |
-| `/memories/new`                       | Signed in | One static photo per save, single-file drop and retry.   |
-| `/memories/[id]`                      | Signed in | Detail, video/poster rendering, edit, and delete.        |
-| `/account`                            | Signed in | Display name, password, invite, sign out, preview notes. |
+| Route                                                                        | Access    | Purpose                                                                      |
+| ---------------------------------------------------------------------------- | --------- | ---------------------------------------------------------------------------- |
+| `/`                                                                          | Public    | Vietnamese landing page, app download links/QR, FAQ, and session-aware CTAs. |
+| `/privacy`, `/terms`, `/support`                                             | Public    | Legal and support pages with per-page canonicals and store/FAQ/email links.  |
+| `/opengraph-image`, `/twitter-image`                                         | Public    | 1200×630 PNG Private Nest share cards rendered via `next/og`.                |
+| `/manifest.webmanifest`, `/robots.txt`, `/sitemap.xml`                       | Public    | PWA manifest, crawler rules, and sitemap of the four public canonicals.      |
+| `/{vi,en}`, `/{vi,en}/{privacy,terms,support,opengraph-image,twitter-image}` | Public    | Single-hop 308 permanent redirects to unprefixed paths preserving queries.   |
+| `/login`, `/register`                                                        | Public    | Email/password and OAuth entry. `next` is preserved.                         |
+| `/forgot-password`, `/reset-password`                                        | Public    | Password recovery through Supabase email links.                              |
+| `/auth/callback`                                                             | Public    | Verifies PKCE code or email token hash, then returns.                        |
+| `/auth/oauth/ack`                                                            | Public    | Clears the short OAuth completion cookie after client tracking.              |
+| `/auth/recovery/clear`, `/auth/recovery/reset`                               | Public    | Recovery cookie clear and server-verified password update endpoints.         |
+| `/invite/[token]`                                                            | Public    | Preview, confirmation, role recovery, terminal states.                       |
+| `/home`                                                                      | Signed in | Partner, invite, counters, and recent memories.                              |
+| `/memories`                                                                  | Signed in | List with all, mine, and partner filters.                                    |
+| `/memories/new`                                                              | Signed in | One static photo per save, single-file drop and retry.                       |
+| `/memories/[id]`                                                             | Signed in | Detail, video/poster rendering, edit, and delete.                            |
+| `/account`                                                                   | Signed in | Display name, password, invite, sign out, preview notes.                     |
 
 Signed-in routes are guarded on the server with `supabase.auth.getClaims()`.
 The Proxy refreshes the session cookie before rendering.
+
+## Domain cutover and rollback runbook (post-merge)
+
+Execute this runbook only after merging to the release branch and confirming the
+target `private-nest-web` deployment is healthy. Do not touch Vercel, DNS, or
+Supabase production settings during code review.
+
+### 1. Pre-cutover audit and snapshot (record before any change)
+
+1. **Verify Vercel state on both projects (`private-nest-landing` and `private-nest-web`):**
+   - Inspect every live domain and alias attached to each Vercel project, the
+     Vercel project ID/name, team/account owner, and the exact Production
+     deployment URL and Git commit SHA currently serving traffic.
+   - Confirm Vercel account/team permissions to retain or transfer the
+     `private-nest.vercel.app` alias **before** deciding between keeping the
+     `.vercel.app` alias vs migrating to a custom domain with DNS records.
+2. **Capture a read-only rollback snapshot** (store securely outside Git):
+   - Current production deployment URL + commit SHA for both projects.
+   - Current Vercel domain/alias bindings on both projects.
+   - Current DNS records (A, AAAA, CNAME, TXT) and TTLs if using a custom domain.
+   - Current Vercel Production environment variables (`NEXT_PUBLIC_APP_URL`,
+     `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`,
+     `NEXT_PUBLIC_APP_STORE_PROVIDER_TOKEN`, `NEXT_PUBLIC_ANALYTICS_ENDPOINT`).
+   - Current Supabase Auth settings: **Site URL**, full **Redirect URLs**
+     allowlist, and the **Reset Password** email template body.
+3. **Check user-facing cutover impacts:**
+   - Auth cookies are host-scoped; moving web users to a new origin can require
+     signing in again.
+   - Review already-issued invite URLs (`<old-origin>/invite/<token>`) and
+     in-flight recovery emails to decide whether the old origin must remain in
+     the Supabase redirect allowlist during the transition window.
+
+### 2. Staged cutover sequence
+
+1. **Stabilize target deployment first:** deploy the merged `private-nest-web`
+   commit and verify the preview/project deployment serves `/`, `/privacy`,
+   `/terms`, `/support`, `/login`, and `/home` (redirecting guests to `/login`)
+   without 5xx errors.
+2. **Set final `NEXT_PUBLIC_APP_URL` and redeploy:** update Production
+   `NEXT_PUBLIC_APP_URL` to the final public origin (for example
+   `https://private-nest.vercel.app` or the chosen custom domain), then trigger
+   a **fresh Production build and deploy** so every compiled `NEXT_PUBLIC_*`
+   reference (canonicals, OG/Twitter, `robots.txt`, `sitemap.xml`, JSON-LD,
+   callback URLs, and invite links) matches the final origin. Never switch
+   traffic before this redeploy finishes green.
+3. **Update Supabase Auth configuration:**
+   - Set **Site URL** to `<final-origin>`.
+   - Add `<final-origin>` and `<final-origin>/auth/callback` to **Redirect URLs**.
+   - **Keep the previous origin callback URL(s)** in **Redirect URLs** during
+     transition if legacy invite/recovery links or fallback traffic still need
+     them.
+   - Confirm the **Reset Password** email template uses:
+     `<final-origin>/auth/callback?token_hash={{ .TokenHash }}&type=recovery&next=%2Freset-password`.
+   - Confirm invite links created on `<final-origin>` resolve to
+     `<final-origin>/invite/<48-hex>` and existing old-origin invite links are
+     accounted for.
+4. **Switch traffic:** reassign the verified Vercel `.vercel.app` alias or
+   update custom-domain DNS records to point to the stabilized
+   `private-nest-web` deployment, then confirm TLS certificate issuance and
+   HTTPS reachability.
+
+### 3. Post-cutover smoke checklist
+
+Run all six checks against `<final-origin>` immediately after traffic switches:
+
+- **Guest:** open `/` at 320 px and 1440 px; confirm all sections, WebP
+  screenshots, logo, App Store (`6779894095`) and Google Play (`app.homemind`)
+  links/QRs render without errors; confirm header and CTA link to `/login` and
+  `/register`; confirm `/home` redirects to `/login?next=/home`.
+- **Sign-in:** sign in with a test account; reload `/` and confirm header and
+  CTA lead to `/home`; verify `/home`, `/memories`, and `/account` load.
+- **Recovery:** trigger a recovery email and confirm the `token_hash` callback
+  lands on `/reset-password`; confirm a bare `/auth/callback` (missing
+  `code`/`token_hash`) redirects to `/login?auth_error=1`.
+- **Invite:** open `/invite/<valid-token>` and `/invite/<invalid-token>` and
+  verify preview state, confirmation gate, and mobile `homemind://` handoff.
+- **Legal & legacy locale URLs:** confirm `/privacy`, `/terms`, and `/support`
+  return `200` with complete sections, updated date, `/#faq`, and
+  `mailto:trong.doanngoc2023@gmail.com`; confirm `/{vi,en}` and
+  `/{vi,en}/{privacy,terms,support,opengraph-image,twitter-image}` with a test
+  query and `Accept-Language: en` return a single `308` to the unprefixed path
+  preserving the query and rendering Vietnamese (`lang="vi"`).
+- **SEO:** inspect HTML canonicals on `/`, `/privacy`, `/terms`, `/support`;
+  confirm `/opengraph-image` and `/twitter-image` return `200` with `1200×630`
+  PNG; confirm `/manifest.webmanifest` returns Private Nest, `start_url: "/"`,
+  and a `200` icon; confirm `/robots.txt` references `<final-origin>/sitemap.xml`;
+  confirm `/sitemap.xml` lists only the four public canonicals; confirm
+  parseable JSON-LD (`Organization`, `WebSite`, `SoftwareApplication`,
+  `FAQPage`) matches `<final-origin>` and the visible FAQ items.
+
+### 4. Stop conditions
+
+Halt cutover immediately and execute rollback if **any** of the following occur:
+
+- Vercel alias transfer is rejected (ownership/permission error) or custom
+  domain TLS certificate fails/mismatches.
+- Any post-cutover smoke check fails (5xx errors, auth callback redirecting to
+  the wrong origin or failing with `auth_error=1` on a valid flow, broken
+  recovery/invite continuity, or mismatched canonical/OG/redirect origin).
+
+### 5. Rollback order (using only the saved pre-cutover snapshot)
+
+Restore components strictly in this order to the exact values captured in Step 1:
+
+1. **Deploy:** re-promote the saved previous production deployment URL/commit on
+   Vercel.
+2. **Domain / alias:** re-attach the saved Vercel domain/alias back to the
+   original Vercel project (`private-nest-landing` or previous target).
+3. **DNS** (if modified): restore the saved A/AAAA/CNAME/TXT records and confirm
+   resolution.
+4. **Environment:** restore the saved `NEXT_PUBLIC_APP_URL` in Vercel Production
+   env and redeploy if the target deployment stays live on another host.
+5. **Supabase Auth:** restore the saved **Site URL**, **Redirect URLs**
+   allowlist, and **Reset Password** email template, then re-verify guest,
+   sign-in, and callback behavior on the restored origin.
 
 ## Reused mobile contracts
 

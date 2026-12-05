@@ -40,30 +40,192 @@ const vi = {
   'nav.current_section': 'Mục hiện tại',
 
   'landing.eyebrow': 'Không gian riêng cho hai người',
-  'landing.title': 'Giữ những điều nhỏ bé, riêng hai người.',
-  'landing.subtitle':
-    'Đăng nhập bằng tài khoản Private Nest, nhận lời mời ghép đôi và lưu kỷ niệm ảnh ngay trên trình duyệt. Dữ liệu dùng chung với ứng dụng trên điện thoại.',
   'landing.cta_login': 'Đăng nhập',
   'landing.cta_register': 'Tạo tài khoản mới',
   'landing.nav_register': 'Đăng ký',
-  'landing.preview_pair': 'Minh & An',
-  'landing.preview_date': '14 tháng 10',
-  'landing.preview_badge': 'Riêng hai người',
-  'landing.preview_title': 'Chiều mưa bên hiên quán nhỏ',
-  'landing.preview_caption':
-    'Hai ly cà phê ấm bên khung cửa lấm tấm mưa chiều, lưu lại để sau này mở ra vẫn thấy bình yên.',
-  'landing.preview_image_alt':
-    'Ảnh minh hoạ kỷ niệm buổi chiều có hai tách cà phê nóng trên bàn gỗ cạnh bình hoa oải hương bên cửa sổ.',
-  'landing.feature_invite_title': 'Một lời mời, hai chiếc điện thoại',
-  'landing.feature_invite_body':
-    'Tạo link mời trên web hoặc mở link từ điện thoại. Lời mời được giữ qua đăng nhập, xác nhận email và OAuth.',
-  'landing.feature_memories_title': 'Kỷ niệm ảnh chung',
-  'landing.feature_memories_body':
-    'Mỗi lần lưu một ảnh, kéo thả trên desktop và thử lại nếu mạng đứt. Không tạo bản ghi trùng.',
-  'landing.feature_shared_title': 'Chung dữ liệu, đúng quyền',
-  'landing.feature_shared_body':
-    'Supabase Auth, Postgres và Storage dùng chung với mobile. Quyền xem do chính sách hiện có quyết định.',
-  'landing.footer': 'Private Nest · Không gian riêng cho hai người',
+
+  'meta.tagline': 'Không gian riêng cho hai bạn',
+  'meta.seo_description':
+    'Private Nest là app cho hai bạn: không gian Crush, kỷ niệm, tủ đồ và gợi ý trang phục theo thời tiết. Có trên App Store và CH Play.',
+  'meta.og_title': 'Không gian riêng cho hai bạn.',
+  'meta.og_subtitle': 'Giữ kỷ niệm, mood và lịch hẹn — chỉ hai người thấy.',
+  'meta.og_alt': 'Private Nest: không gian riêng cho hai bạn',
+  'meta.og_store': 'App Store',
+  'meta.og_play': 'CH Play',
+
+  'marketing.nav_features': 'Tính năng',
+  'marketing.nav_benefits': 'Lợi ích',
+  'marketing.nav_faq': 'Câu hỏi',
+  'marketing.nav_sections_label': 'Mục trên trang',
+
+  'marketing.hero_badge': 'Private Nest đã có trên App Store và CH Play',
+  'marketing.hero_title': 'Không gian riêng',
+  'marketing.hero_title_highlight': 'cho hai bạn.',
+  'marketing.hero_description':
+    'Giữ kỷ niệm, mood và lịch hẹn. Phối đồ từ tủ của bạn cho ngày thường hay buổi hẹn.',
+  'marketing.hero_web_note':
+    'Hoặc đăng nhập trực tiếp trên web để nhận lời mời ghép đôi và lưu kỷ niệm ảnh cùng ứng dụng.',
+  'marketing.store_download_label': 'Tải trên',
+  'marketing.store_name': 'App Store',
+  'marketing.play_download_label': 'Tải trên',
+  'marketing.play_name': 'CH Play',
+  'marketing.qr_label_ios': 'Quét để tải trên App Store',
+  'marketing.qr_label_android': 'Quét để tải trên CH Play',
+
+  'marketing.shot_home':
+    'Trang chủ: thẻ đếm ngày giữa hai người, cấp Đồng, và lối tắt Thêm kỷ niệm, Hẹn hò, Chu kỳ, Quỹ chung, Két bí mật, Đón em.',
+  'marketing.shot_crush':
+    'Màn Crush: bộ đếm ngày, giờ, phút, giây và lịch tháng với các ngày đã check-in.',
+  'marketing.shot_memories': 'Lưới ảnh Kỷ niệm: đường phố, bữa ăn, đồ uống và ảnh hai người.',
+  'marketing.shot_dates':
+    'Màn Hẹn hò: bộ lọc Tất cả, Ngoài trời, Ở nhà, Ăn uống và danh sách ý tưởng như Picnic công viên.',
+  'marketing.shot_fund':
+    'Màn Quỹ chung: số đã góp, thanh mục tiêu, phần của từng người và nút Góp quỹ.',
+
+  'marketing.experience_subtitle': 'Trải nghiệm',
+  'marketing.experience_title': 'Một nơi cho hai bạn',
+  'marketing.experience_crush_title': 'Không gian Crush',
+  'marketing.experience_crush_body':
+    'Kết nối với người ấy — đếm ngày bên nhau, tâm trạng và lịch chỉ hai người thấy.',
+  'marketing.experience_memories_title': 'Kỷ niệm',
+  'marketing.experience_memories_body': 'Giữ ảnh và câu chuyện — ở nhà, khi đi chơi hay bên nhau.',
+  'marketing.experience_home_title': 'Mỗi ngày',
+  'marketing.experience_home_body': 'Tâm trạng, streak và lối tắt tới hẹn hò, quỹ chung, chu kỳ.',
+
+  'marketing.highlight_subtitle': 'Nổi bật',
+  'marketing.highlight_title': 'Dành cho ngày thường và những ngày bên nhau',
+  'marketing.highlight_crush_title': 'Đếm ngày bên nhau',
+  'marketing.highlight_crush_body':
+    'Timeline, check-in và lịch — chỉ hai người vào không gian Crush.',
+  'marketing.highlight_memories_title': 'Những khoảnh khắc ở một chỗ',
+  'marketing.highlight_memories_body': 'Ảnh từ nhà, chuyến đi hay bữa ăn — mở app là thấy.',
+  'marketing.highlight_dates_title': 'Gợi ý buổi hẹn',
+  'marketing.highlight_dates_body':
+    'Chọn không khí và thời tiết. App gợi ý ý tưởng hoặc một địa điểm.',
+
+  'marketing.couple_subtitle': 'Cho hai người',
+  'marketing.couple_title': 'Những việc nhỏ hai bạn làm cùng nhau',
+  'marketing.couple_fund_title': 'Quỹ chung',
+  'marketing.couple_fund_body': 'Hai người góp vào một quỹ, qua mã VietQR.',
+  'marketing.couple_cycle_title': 'Chu kỳ',
+  'marketing.couple_cycle_body': 'Theo dõi chu kỳ.',
+  'marketing.couple_vault_title': 'Két bí mật',
+  'marketing.couple_vault_body': 'Lưu size và số đo của nhau. Không lưu ảnh.',
+  'marketing.couple_pickup_title': 'Đón em',
+  'marketing.couple_pickup_body':
+    'Chia sẻ giờ đến chỉ khi đang đón. Không theo dõi vị trí liên tục.',
+
+  'marketing.outcomes_subtitle': 'Lợi ích',
+  'marketing.outcomes_title': 'Hai bạn làm được gì với Private Nest',
+  'marketing.outcomes_item_1': 'Giữ kỷ niệm và mood trong một không gian riêng.',
+  'marketing.outcomes_item_2': 'Mời người ấy để dùng chung kỷ niệm và lịch hẹn.',
+  'marketing.outcomes_item_3': 'Phối đồ từ tủ của bạn, theo thời tiết.',
+  'marketing.outcomes_item_4': 'Lên danh sách đồ cho chuyến đi.',
+
+  'marketing.features_subtitle': 'Tính năng',
+  'marketing.features_title': 'Làm cho ngày thường nhẹ hơn',
+  'marketing.features_crush_title': 'Không gian Crush',
+  'marketing.features_crush_body': 'Timeline, ghi chú và tín hiệu nhẹ — chỉ hai người thấy.',
+  'marketing.features_memories_title': 'Kỷ niệm',
+  'marketing.features_memories_body': 'Lưu ảnh và câu chuyện, rồi xem lại khi cần.',
+  'marketing.features_weather_title': 'Theo thời tiết',
+  'marketing.features_weather_body': 'Gợi ý trang phục và đồ mang theo đổi theo dự báo.',
+  'marketing.features_offline_title': 'Dùng offline',
+  'marketing.features_offline_body': 'Dữ liệu đã lưu vẫn mở được khi không có mạng.',
+  'marketing.features_ai_title': 'Chọn mô hình AI',
+  'marketing.features_ai_body': 'Apple Intelligence, Gemini, Claude, ChatGPT hoặc Grok.',
+  'marketing.features_privacy_title': 'Riêng tư',
+  'marketing.features_privacy_body':
+    'App xin phép trước khi gửi dữ liệu cho AI. Đăng nhập bằng Apple, Google, Facebook hoặc email. Crush có thể khoá bằng sinh trắc học.',
+
+  'marketing.faq_subtitle': 'Câu hỏi',
+  'marketing.faq_title': 'Câu hỏi thường gặp',
+  'marketing.faq_1_q': 'Private Nest là gì?',
+  'marketing.faq_1_a':
+    'App cho hai bạn: không gian Crush, kỷ niệm, tủ đồ và gợi ý trang phục theo thời tiết. Có trên App Store và CH Play.',
+  'marketing.faq_2_q': 'Crush dùng thế nào?',
+  'marketing.faq_2_a':
+    'Mời người ấy. Khi đã ghép đôi, hai bạn thấy kỷ niệm riêng, mood và lịch hẹn. Chỉ hai người vào không gian đó.',
+  'marketing.faq_3_q': 'Gợi ý trang phục lấy quần áo từ đâu?',
+  'marketing.faq_3_a':
+    'Từ tủ đồ bạn đã lưu. App khớp thời tiết và dịp bạn chọn, như đi làm, đi chơi hay hẹn hò.',
+  'marketing.faq_4_q': 'Dữ liệu có được giữ riêng không?',
+  'marketing.faq_4_a':
+    'Trước khi gửi dữ liệu cho AI, app xin phép. Bạn đăng nhập bằng Apple, Google, Facebook hoặc email. Crush có thể yêu cầu Face ID, Touch ID hoặc vân tay.',
+  'marketing.faq_5_q': 'App có trên Android không? Dùng được khi offline không?',
+  'marketing.faq_5_a':
+    'Có trên App Store và CH Play. Dữ liệu đã lưu vẫn xem được khi máy không có mạng.',
+
+  'marketing.cta_title': 'Mời người ấy vào Private Nest',
+  'marketing.cta_description': 'Tải miễn phí trên App Store và CH Play.',
+  'marketing.cta_app_store': 'Tải trên App Store',
+  'marketing.cta_play_store': 'Tải trên CH Play',
+
+  'marketing.footer_rights': 'Mọi quyền được bảo lưu.',
+  'marketing.footer_privacy': 'Chính sách quyền riêng tư',
+  'marketing.footer_terms': 'Điều khoản dịch vụ',
+  'marketing.footer_support': 'Hỗ trợ',
+  'marketing.footer_legal_nav': 'Liên kết pháp lý và hỗ trợ',
+  'marketing.footer_social_nav': 'Mạng xã hội',
+
+  'legal.back': 'Về Private Nest',
+
+  'privacy.title': 'Chính sách quyền riêng tư',
+  'privacy.description': 'Cách Private Nest thu thập, dùng và bảo vệ dữ liệu trên website và app.',
+  'privacy.intro':
+    'Private Nest tôn trọng quyền riêng tư. Chính sách này mô tả cách website và app xử lý thông tin khi bạn dùng Private Nest.',
+  'privacy.collect_label': 'Thông tin app thu thập',
+  'privacy.collect_body':
+    'Khi bạn dùng app, Private Nest có thể lưu thông tin tài khoản (email hoặc nhà cung cấp đăng nhập), nội dung bạn tự thêm — kỷ niệm, tủ đồ, không gian Crush — và dữ liệu sử dụng để cải thiện dịch vụ.',
+  'privacy.location_label': 'Vị trí',
+  'privacy.location_body': 'Nếu bạn cho phép, app dùng vị trí để gợi ý trang phục theo thời tiết.',
+  'privacy.ai_label': 'Tính năng AI',
+  'privacy.ai_body':
+    'Gợi ý trang phục và phân tích ảnh chỉ gửi dữ liệu sau khi bạn đồng ý. Trong cài đặt, bạn chọn Apple Intelligence, Gemini, Claude, ChatGPT hoặc Grok.',
+  'privacy.media_label': 'Ảnh, camera và micro',
+  'privacy.media_body':
+    'App xin các quyền này khi bạn chụp hoặc chọn ảnh quần áo, kỷ niệm, hoặc quay clip ngắn.',
+  'privacy.biometric_label': 'Sinh trắc học',
+  'privacy.biometric_body':
+    'Face ID, Touch ID hoặc vân tay dùng để mở khoá Crush. Việc xác thực do thiết bị xử lý.',
+  'privacy.storage_label': 'Lưu trữ',
+  'privacy.storage_body': 'Một phần dữ liệu đã lưu vẫn mở được khi máy không có mạng.',
+  'privacy.contact_before': 'Câu hỏi về quyền riêng tư, xem',
+  'privacy.contact_support': 'trang hỗ trợ',
+  'privacy.contact_middle': 'hoặc gửi',
+  'privacy.updated': 'Cập nhật lần cuối: 25 tháng 10, 2026',
+
+  'terms.title': 'Điều khoản dịch vụ',
+  'terms.description': 'Điều khoản khi dùng website và app Private Nest.',
+  'terms.intro':
+    'Khi dùng Private Nest, bạn đồng ý với các điều khoản này. Hãy đọc trước khi dùng website hoặc app.',
+  'terms.use_label': 'Cách dùng dịch vụ',
+  'terms.use_body':
+    'Private Nest là app cho hai bạn: không gian Crush, kỷ niệm, tủ đồ và gợi ý trang phục. Bạn chịu trách nhiệm về nội dung mình thêm vào.',
+  'terms.store_label': 'Giao dịch trên cửa hàng',
+  'terms.store_body':
+    'App tải miễn phí trên App Store và CH Play. Nếu cửa hàng có gói trả phí, giá do Apple hoặc Google hiển thị. Bạn quản lý hoặc huỷ gói trong tài khoản cửa hàng.',
+  'terms.acceptable_label': 'Việc không được làm',
+  'terms.acceptable_body':
+    'Không dùng dịch vụ sai mục đích, không tìm cách truy cập trái phép, và không dùng app cho việc trái pháp luật.',
+  'terms.contact_before': 'Câu hỏi về điều khoản, xem',
+  'terms.contact_support': 'trang hỗ trợ',
+  'terms.updated': 'Cập nhật lần cuối: 25 tháng 10, 2026',
+
+  'support.title': 'Hỗ trợ',
+  'support.description': 'Liên hệ hỗ trợ Private Nest, tải app và xem câu hỏi thường gặp.',
+  'support.intro':
+    'Cần hỗ trợ với Private Nest? Liên hệ khi cần giúp về app, tài khoản hoặc tính năng.',
+  'support.download_label': 'Tải app',
+  'support.download_before': 'Private Nest có trên',
+  'support.download_and': 'và',
+  'support.faq_label': 'Câu hỏi thường gặp',
+  'support.faq_before': 'Xem',
+  'support.faq_link': 'phần câu hỏi',
+  'support.faq_after': 'trên trang chủ, về Crush, kỷ niệm, tủ đồ và dùng offline.',
+  'support.contact_label': 'Liên hệ',
+  'support.contact_before': 'Với lỗi kỹ thuật hoặc tài khoản, gửi email tới',
+  'support.updated': 'Cập nhật lần cuối: 25 tháng 10, 2026',
 
   'auth.login_title': 'Chào bạn quay lại',
   'auth.login_subtitle': 'Đăng nhập để xem người ấy và những kỷ niệm đã lưu.',
