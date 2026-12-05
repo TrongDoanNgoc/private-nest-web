@@ -1,11 +1,13 @@
 'use client'
 
-import { Alert, Button, Spinner } from '@heroui/react'
+import { Alert, Button, buttonVariants, Spinner } from '@heroui/react'
 import Link from 'next/link'
-import { useRouter } from 'next/navigation'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
+import { ConfigBanner } from '@/components/ui/ConfigBanner'
 import { CrushRolePicker } from '@/components/ui/CrushRolePicker'
+import { Icon, type IconName } from '@/components/ui/Icon'
 import { InviteLinkCard } from '@/components/ui/InviteLinkCard'
+import { PublicShell } from '@/components/ui/PublicShell'
 import { StatePanel } from '@/components/ui/StatePanel'
 import { useAuthUser } from '@/features/auth/hooks/useAuthUser'
 import { useRelationship, useUpdateCrushRole } from '@/features/auth/hooks/useProfile'
@@ -33,6 +35,16 @@ type FailureReason =
   | 'unknown'
 
 type RoleGate = 'none' | 'self' | 'partner'
+
+type ShellTone = 'accent' | 'success' | 'warning' | 'danger' | 'neutral'
+
+const TONE_CLASSES: Record<ShellTone, string> = {
+  accent: 'bg-accent-soft text-accent-soft-foreground',
+  success: 'bg-success/15 text-success-soft-foreground',
+  warning: 'bg-warning/15 text-warning-soft-foreground',
+  danger: 'bg-danger/10 text-danger-soft-foreground',
+  neutral: 'bg-surface-secondary text-foreground',
+}
 
 function failureReason(error: unknown): FailureReason {
   switch (toAppError(error).code) {
@@ -62,23 +74,42 @@ function failureReason(error: unknown): FailureReason {
 function InviteShell({
   title,
   description,
+  icon = 'Heart',
+  tone = 'accent',
+  statusLabel,
   children,
 }: {
   title: string
   description: string
+  icon?: IconName
+  tone?: ShellTone
+  statusLabel?: string
   children?: ReactNode
 }) {
+  const toneClass = TONE_CLASSES[tone]
+
   return (
-    <div className="card-soft flex w-full max-w-lg flex-col gap-4 p-6 sm:p-8">
-      <div className="flex flex-col gap-2">
-        <span
-          aria-hidden="true"
-          className="flex size-11 items-center justify-center rounded-2xl bg-accent-soft text-lg text-accent-soft-foreground"
-        >
-          ♡
-        </span>
-        <h1 className="text-2xl font-semibold tracking-tight text-foreground">{title}</h1>
-        <p className="text-sm text-muted">{description}</p>
+    <div className="card-soft flex w-full min-w-0 flex-col gap-4 p-5 sm:p-8">
+      <div className="flex min-w-0 flex-col gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <span
+            aria-hidden="true"
+            className={`flex size-11 shrink-0 items-center justify-center rounded-2xl ${toneClass}`}
+          >
+            <Icon name={icon} size="md" />
+          </span>
+          {statusLabel ? (
+            <span
+              className={`inline-flex items-center rounded-full px-3 py-1 text-xs font-semibold ${toneClass}`}
+            >
+              {statusLabel}
+            </span>
+          ) : null}
+        </div>
+        <h1 className="text-2xl font-semibold tracking-tight text-foreground [overflow-wrap:anywhere]">
+          {title}
+        </h1>
+        <p className="text-sm text-muted [overflow-wrap:anywhere]">{description}</p>
       </div>
       {children}
     </div>
@@ -86,7 +117,6 @@ function InviteShell({
 }
 
 export function InviteView({ token }: { token: string }) {
-  const router = useRouter()
   const { data: authUser, isLoading: authLoading } = useAuthUser()
   const viewerId = authUser?.userId ?? null
   const viewerRef = useRef(viewerId)
@@ -101,16 +131,24 @@ export function InviteView({ token }: { token: string }) {
   const resetRoleRef = useRef(roleMutation.reset)
   resetRoleRef.current = roleMutation.reset
   const resetViewerRef = useRef(viewerId)
+  const acceptInFlightRef = useRef<string | null>(null)
+  const roleInFlightRef = useRef<string | null>(null)
   const [confirmError, setConfirmError] = useState('')
   const [roleGate, setRoleGate] = useState<RoleGate>('none')
 
-  const continuation = inviteContinuation(token) ?? '/home'
-  const loginHref = serializeAuthNext('/login', { next: continuation })
-  const registerHref = serializeAuthNext('/register', { next: continuation })
+  const validContinuation = inviteContinuation(token)
+  const loginHref = validContinuation
+    ? serializeAuthNext('/login', { next: validContinuation })
+    : '/login'
+  const registerHref = validContinuation
+    ? serializeAuthNext('/register', { next: validContinuation })
+    : '/register'
   const appLink = `homemind://crush/join?token=${encodeURIComponent(token)}`
 
   useEffect(() => {
     resetViewerRef.current = viewerId
+    acceptInFlightRef.current = null
+    roleInFlightRef.current = null
     setConfirmError('')
     setRoleGate('none')
     resetAcceptRef.current()
@@ -143,7 +181,8 @@ export function InviteView({ token }: { token: string }) {
 
   function runAccept() {
     const startedFor = viewerRef.current
-    if (!startedFor) return
+    if (!startedFor || acceptInFlightRef.current === startedFor || accept.isPending) return
+    acceptInFlightRef.current = startedFor
     setConfirmError('')
     trackEvent('invite_accept_started', { invite_type: 'couple' })
     accept.mutate(startedFor, {
@@ -153,19 +192,24 @@ export function InviteView({ token }: { token: string }) {
       },
       onError: (error) => {
         if (!isSameVerifiedViewer(startedFor, viewerRef.current)) return
-        const code = toAppError(error).code
-        setConfirmError(toAppError(error).message)
+        const appError = toAppError(error)
+        setConfirmError(appError.message)
         trackEvent('invite_failed', {
           invite_type: 'couple',
           stage: 'accept',
           reason: failureReason(error),
         })
-        if (code === 'role_required') {
+        if (appError.code === 'role_required') {
           setRoleGate('self')
           return
         }
-        if (code === 'partner_role_required') {
+        if (appError.code === 'partner_role_required') {
           setRoleGate('partner')
+        }
+      },
+      onSettled: () => {
+        if (acceptInFlightRef.current === startedFor) {
+          acceptInFlightRef.current = null
         }
       },
     })
@@ -173,7 +217,8 @@ export function InviteView({ token }: { token: string }) {
 
   function selectRole(role: CrushRole) {
     const startedFor = viewerRef.current
-    if (!startedFor) return
+    if (!startedFor || roleInFlightRef.current === startedFor || roleMutation.isPending) return
+    roleInFlightRef.current = startedFor
     setConfirmError('')
     roleMutation.mutate(role, {
       onSuccess: () => {
@@ -185,206 +230,430 @@ export function InviteView({ token }: { token: string }) {
         if (!isSameVerifiedViewer(startedFor, viewerRef.current)) return
         setConfirmError(toAppError(error).message)
       },
+      onSettled: () => {
+        if (roleInFlightRef.current === startedFor) {
+          roleInFlightRef.current = null
+        }
+      },
     })
   }
 
-  if (previewQuery.isLoading) {
-    return (
-      <div className="w-full max-w-lg">
-        <StatePanel description={t('invite.preview_loading')} status="loading" />
-      </div>
-    )
-  }
+  const headerActions = authLoading ? null : authUser ? (
+    <Link
+      className="focus-ring inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-field-border bg-surface px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-surface-secondary sm:px-4 sm:py-2 sm:text-sm"
+      href="/home"
+    >
+      <Icon name="Home" size="sm" />
+      <span>{t('nav.home')}</span>
+    </Link>
+  ) : (
+    <Link
+      className="focus-ring inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-field-border bg-surface px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-surface-secondary sm:px-4 sm:py-2 sm:text-sm"
+      href={loginHref}
+    >
+      <Icon name="LogIn" size="sm" />
+      <span>{t('common.login')}</span>
+    </Link>
+  )
 
-  if (previewQuery.isError) {
-    return (
-      <div className="w-full max-w-lg">
+  function renderBody(): ReactNode {
+    if (previewQuery.isLoading) {
+      return <StatePanel description={t('invite.preview_loading')} status="loading" />
+    }
+
+    if (previewQuery.isError) {
+      return (
         <StatePanel
           description={toAppError(previewQuery.error).message}
-          onRetry={() => previewQuery.refetch()}
+          onRetry={() => void previewQuery.refetch()}
           status="error"
+          title={t('invite.preview_error_title')}
         />
-      </div>
-    )
-  }
+      )
+    }
 
-  const preview = previewQuery.data
-  if (!preview) {
-    return (
-      <div className="w-full max-w-lg">
-        <StatePanel description={t('invite.invalid_body')} status="error" />
-      </div>
-    )
-  }
-
-  if (accept.data) {
-    return (
-      <InviteShell description={t('invite.accepted_body')} title={t('invite.accepted_title')}>
-        <Alert status="success">
-          <Alert.Indicator />
-          <Alert.Content>
-            <Alert.Title>{t('invite.accepted_title')}</Alert.Title>
-            <Alert.Description>{t('invite.accepted_body')}</Alert.Description>
-          </Alert.Content>
-        </Alert>
-        <div className="flex flex-wrap gap-2">
-          <Button onPress={() => router.push('/memories')} variant="primary">
-            {t('invite.go_memories')}
-          </Button>
-          <Button onPress={() => router.push('/home')} variant="secondary">
-            {t('invite.go_home')}
-          </Button>
-        </div>
-      </InviteShell>
-    )
-  }
-
-  if (preview.status === 'invalid' || preview.status === 'expired' || preview.status === 'used') {
-    const copy = {
-      invalid: { title: t('invite.invalid_title'), body: t('invite.invalid_body') },
-      expired: { title: t('invite.expired_title'), body: t('invite.expired_body') },
-      used: { title: t('invite.used_title'), body: t('invite.used_body') },
-    }[preview.status]
-
-    return (
-      <div className="flex w-full max-w-lg flex-col gap-4">
-        <InviteShell description={copy.body} title={copy.title}>
+    const preview = previewQuery.data
+    if (accept.data) {
+      return (
+        <InviteShell
+          description={t('invite.accepted_body')}
+          icon="CircleCheck"
+          statusLabel={t('invite.status_accepted')}
+          title={t('invite.accepted_title')}
+          tone="success"
+        >
+          <Alert role="status" status="success">
+            <Alert.Indicator>
+              <Icon name="CircleCheck" size="sm" />
+            </Alert.Indicator>
+            <Alert.Content>
+              <Alert.Title>{t('invite.accepted_title')}</Alert.Title>
+              <Alert.Description>{t('invite.accepted_body')}</Alert.Description>
+            </Alert.Content>
+          </Alert>
           <div className="flex flex-wrap gap-2">
-            <Button onPress={() => router.push('/home')} variant="primary">
-              {t('invite.go_home')}
-            </Button>
-            {authUser ? (
-              <Button onPress={() => router.push('/account')} variant="secondary">
-                {t('invite.create_own')}
-              </Button>
+            <Link className={buttonVariants({ variant: 'primary' })} href="/memories">
+              <Icon name="Image" size="md" />
+              <span>{t('invite.go_memories')}</span>
+            </Link>
+            <Link className={buttonVariants({ variant: 'secondary' })} href="/home">
+              <Icon name="Home" size="md" />
+              <span>{t('invite.go_home')}</span>
+            </Link>
+          </div>
+        </InviteShell>
+      )
+    }
+
+    const terminalStatus = !preview
+      ? 'invalid'
+      : preview.status === 'invalid' || preview.status === 'expired' || preview.status === 'used'
+        ? preview.status
+        : null
+
+    if (terminalStatus) {
+      const meta = {
+        invalid: {
+          title: t('invite.invalid_title'),
+          body: t('invite.invalid_body'),
+          statusLabel: t('invite.status_invalid'),
+          icon: 'CircleAlert' as const,
+          tone: 'danger' as const,
+        },
+        expired: {
+          title: t('invite.expired_title'),
+          body: t('invite.expired_body'),
+          statusLabel: t('invite.status_expired'),
+          icon: 'Calendar' as const,
+          tone: 'warning' as const,
+        },
+        used: {
+          title: t('invite.used_title'),
+          body: t('invite.used_body'),
+          statusLabel: t('invite.status_used'),
+          icon: 'CircleCheck' as const,
+          tone: 'neutral' as const,
+        },
+      }[terminalStatus]
+
+      return (
+        <InviteShell
+          description={meta.body}
+          icon={meta.icon}
+          statusLabel={meta.statusLabel}
+          title={meta.title}
+          tone={meta.tone}
+        >
+          <div className="flex flex-wrap gap-2">
+            <Link className={buttonVariants({ variant: 'primary' })} href="/home">
+              <Icon name="Home" size="md" />
+              <span>{t('invite.go_home')}</span>
+            </Link>
+            {authLoading ? null : authUser ? (
+              <Link className={buttonVariants({ variant: 'secondary' })} href="/account">
+                <Icon name="Plus" size="md" />
+                <span>{t('invite.create_own')}</span>
+              </Link>
             ) : (
-              <Button onPress={() => router.push(loginHref)} variant="secondary">
-                {t('common.login')}
-              </Button>
+              <Link className={buttonVariants({ variant: 'secondary' })} href={loginHref}>
+                <Icon name="LogIn" size="md" />
+                <span>{t('common.login')}</span>
+              </Link>
             )}
           </div>
-          {preview.status === 'used' && authUser ? (
-            <div className="flex flex-col gap-2 rounded-2xl bg-surface-secondary/60 p-3">
+          {terminalStatus === 'used' && !authLoading && authUser ? (
+            <div className="flex min-w-0 flex-col gap-2.5 rounded-2xl border border-border bg-surface-secondary/60 p-3.5">
               <p className="text-xs text-muted">{t('invite.used_retry_hint')}</p>
               <Button
+                aria-busy={accept.isPending || undefined}
+                className="h-auto min-h-9 max-w-full whitespace-normal py-2 text-left"
                 isDisabled={accept.isPending}
+                isPending={accept.isPending}
                 onPress={runAccept}
                 size="sm"
                 variant="secondary"
               >
-                {accept.isPending ? <Spinner color="current" size="sm" /> : null}
-                {t('invite.used_retry')}
+                {accept.isPending ? (
+                  <Spinner color="current" size="sm" />
+                ) : (
+                  <Icon name="RefreshCw" size="sm" />
+                )}
+                <span>{accept.isPending ? t('invite.accepting') : t('invite.used_retry')}</span>
               </Button>
-              {confirmError ? <p className="text-xs text-danger">{confirmError}</p> : null}
+              {confirmError ? (
+                <Alert role="alert" status="danger">
+                  <Alert.Indicator>
+                    <Icon name="CircleAlert" size="sm" />
+                  </Alert.Indicator>
+                  <Alert.Content>
+                    <Alert.Description>{confirmError}</Alert.Description>
+                  </Alert.Content>
+                </Alert>
+              ) : null}
             </div>
           ) : null}
         </InviteShell>
-      </div>
-    )
-  }
+      )
+    }
 
-  if (preview.status === 'self_invite') {
-    return (
-      <div className="flex w-full max-w-lg flex-col gap-4">
-        <InviteShell description={t('invite.self_body')} title={t('invite.self_title')}>
-          <Button onPress={() => router.push('/home')} variant="primary">
-            {t('invite.go_home')}
-          </Button>
-        </InviteShell>
-        {authUser ? <InviteLinkCard /> : null}
-      </div>
-    )
-  }
+    if (!preview) return null
 
-  if (authLoading) {
-    return (
-      <div className="w-full max-w-lg">
-        <StatePanel status="loading" />
-      </div>
-    )
-  }
+    if (preview.status === 'self_invite') {
+      return (
+        <div className="flex min-w-0 flex-col gap-4">
+          <InviteShell
+            description={t('invite.self_body')}
+            icon="Link"
+            statusLabel={t('invite.status_self')}
+            title={t('invite.self_title')}
+            tone="accent"
+          >
+            <Link className={buttonVariants({ variant: 'primary' })} href="/home">
+              <Icon name="Home" size="md" />
+              <span>{t('invite.go_home')}</span>
+            </Link>
+          </InviteShell>
+          {!authLoading && authUser ? <InviteLinkCard /> : null}
+        </div>
+      )
+    }
 
-  if (!authUser) {
-    return (
-      <div className="flex w-full max-w-lg flex-col gap-4">
-        <InviteShell description={t('invite.valid_subtitle')} title={t('invite.valid_title')}>
+    if (authLoading) {
+      return <StatePanel description={t('invite.preview_loading')} status="loading" />
+    }
+
+    if (!authUser) {
+      return (
+        <InviteShell
+          description={t('invite.valid_subtitle')}
+          icon="Heart"
+          statusLabel={t('invite.status_valid')}
+          title={t('invite.valid_title')}
+          tone="accent"
+        >
           {preview.expiresAt ? (
-            <p className="text-xs text-muted">
-              {t('invite.expires_at', { date: formatDate(preview.expiresAt) })}
+            <p className="inline-flex items-center gap-1.5 text-xs text-muted">
+              <Icon name="Calendar" size="sm" />
+              <span>{t('invite.expires_at', { date: formatDate(preview.expiresAt) })}</span>
             </p>
           ) : null}
           <Alert status="accent">
-            <Alert.Indicator />
+            <Alert.Indicator>
+              <Icon name="Link" size="sm" />
+            </Alert.Indicator>
             <Alert.Content>
               <Alert.Title>{t('auth.invite_pending')}</Alert.Title>
               <Alert.Description>{t('auth.invite_pending_body')}</Alert.Description>
             </Alert.Content>
           </Alert>
           <div className="flex flex-col gap-2 sm:flex-row">
-            <Button fullWidth onPress={() => router.push(loginHref)}>
-              {t('invite.login_to_accept')}
-            </Button>
-            <Button fullWidth onPress={() => router.push(registerHref)} variant="secondary">
-              {t('invite.register_to_accept')}
-            </Button>
+            <Link
+              className={`${buttonVariants({ fullWidth: true, variant: 'primary' })} h-auto min-h-10 whitespace-normal py-2 text-center`}
+              href={loginHref}
+            >
+              <Icon name="LogIn" size="md" />
+              <span>{t('invite.login_to_accept')}</span>
+            </Link>
+            <Link
+              className={`${buttonVariants({ fullWidth: true, variant: 'secondary' })} h-auto min-h-10 whitespace-normal py-2 text-center`}
+              href={registerHref}
+            >
+              <Icon name="UserPlus" size="md" />
+              <span>{t('invite.register_to_accept')}</span>
+            </Link>
           </div>
           <p className="text-xs text-muted">{t('invite.keep_note')}</p>
           <a
-            className="text-xs font-medium text-accent-soft-foreground underline underline-offset-2"
+            className="focus-ring inline-flex w-fit items-center gap-1.5 rounded-sm text-xs font-medium text-link underline underline-offset-2 hover:text-accent-soft-foreground"
             href={appLink}
           >
-            {t('invite.open_in_app')}
+            <Icon name="ExternalLink" size="sm" />
+            <span>{t('invite.open_in_app')}</span>
           </a>
         </InviteShell>
-      </div>
-    )
-  }
+      )
+    }
 
-  if (relationship.isLoading) {
-    return (
-      <div className="w-full max-w-lg">
-        <StatePanel status="loading" />
-      </div>
-    )
-  }
+    if (relationship.isLoading) {
+      return <StatePanel status="loading" />
+    }
 
-  if (relationship.data) {
-    return (
-      <InviteShell description={t('invite.partnered_body')} title={t('invite.partnered_title')}>
-        <Button onPress={() => router.push('/home')} variant="primary">
-          {t('invite.go_home')}
-        </Button>
-      </InviteShell>
-    )
-  }
+    if (relationship.isError) {
+      return (
+        <StatePanel
+          description={toAppError(relationship.error).message}
+          onRetry={() => void relationship.refetch()}
+          status="error"
+        />
+      )
+    }
 
-  if (!preview.inviterRoleReady || roleGate === 'partner') {
-    return (
-      <InviteShell description={t('invite.valid_subtitle')} title={t('invite.valid_title')}>
-        <Alert status="warning">
-          <Alert.Indicator />
-          <Alert.Content>
-            <Alert.Title>{t('invite.partner_role_required_title')}</Alert.Title>
-            <Alert.Description>{t('invite.partner_role_required_body')}</Alert.Description>
-          </Alert.Content>
-        </Alert>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            isDisabled={previewQuery.isFetching}
-            onPress={() => {
-              setRoleGate('none')
-              void previewQuery.refetch()
-            }}
-            variant="secondary"
-          >
-            {previewQuery.isFetching ? <Spinner color="current" size="sm" /> : null}
-            {t('invite.role_retry')}
-          </Button>
+    if (relationship.data) {
+      return (
+        <InviteShell
+          description={t('invite.partnered_body')}
+          icon="ShieldCheck"
+          statusLabel={t('invite.status_partnered')}
+          title={t('invite.partnered_title')}
+          tone="accent"
+        >
+          <div className="flex flex-wrap gap-2">
+            <Link className={buttonVariants({ variant: 'primary' })} href="/home">
+              <Icon name="Home" size="md" />
+              <span>{t('invite.go_home')}</span>
+            </Link>
+            <Link className={buttonVariants({ variant: 'secondary' })} href="/memories">
+              <Icon name="Image" size="md" />
+              <span>{t('invite.go_memories')}</span>
+            </Link>
+          </div>
+        </InviteShell>
+      )
+    }
+
+    if (!preview.inviterRoleReady || roleGate === 'partner') {
+      return (
+        <InviteShell
+          description={t('invite.valid_subtitle')}
+          icon="CircleAlert"
+          statusLabel={t('invite.status_role_waiting')}
+          title={t('invite.valid_title')}
+          tone="warning"
+        >
+          <Alert role="alert" status="warning">
+            <Alert.Indicator>
+              <Icon name="CircleAlert" size="sm" />
+            </Alert.Indicator>
+            <Alert.Content>
+              <Alert.Title>{t('invite.partner_role_required_title')}</Alert.Title>
+              <Alert.Description>{t('invite.partner_role_required_body')}</Alert.Description>
+            </Alert.Content>
+          </Alert>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              aria-busy={previewQuery.isFetching || undefined}
+              isDisabled={previewQuery.isFetching}
+              isPending={previewQuery.isFetching}
+              onPress={() => {
+                setRoleGate('none')
+                void previewQuery.refetch()
+              }}
+              variant="primary"
+            >
+              {previewQuery.isFetching ? (
+                <Spinner color="current" size="sm" />
+              ) : (
+                <Icon name="RefreshCw" size="md" />
+              )}
+              <span>{t('invite.role_retry')}</span>
+            </Button>
+            <Link className={buttonVariants({ variant: 'secondary' })} href="/home">
+              <Icon name="Home" size="md" />
+              <span>{t('invite.go_home')}</span>
+            </Link>
+          </div>
           <a
-            className="text-xs font-medium text-accent-soft-foreground underline underline-offset-2"
+            className="focus-ring inline-flex w-fit items-center gap-1.5 rounded-sm text-xs font-medium text-link underline underline-offset-2 hover:text-accent-soft-foreground"
             href={appLink}
           >
-            {t('invite.open_in_app')}
+            <Icon name="ExternalLink" size="sm" />
+            <span>{t('invite.open_in_app')}</span>
+          </a>
+        </InviteShell>
+      )
+    }
+
+    return (
+      <InviteShell
+        description={t('invite.valid_subtitle')}
+        icon="Heart"
+        statusLabel={
+          roleGate === 'self' ? t('invite.status_role_waiting') : t('invite.status_valid')
+        }
+        title={t('invite.valid_title')}
+        tone="accent"
+      >
+        {preview.expiresAt ? (
+          <p className="inline-flex items-center gap-1.5 text-xs text-muted">
+            <Icon name="Calendar" size="sm" />
+            <span>{t('invite.expires_at', { date: formatDate(preview.expiresAt) })}</span>
+          </p>
+        ) : null}
+        {bootstrapError ? (
+          <Alert role="alert" status="warning">
+            <Alert.Indicator>
+              <Icon name="CircleAlert" size="sm" />
+            </Alert.Indicator>
+            <Alert.Content>
+              <Alert.Title>{t('invite.profile_not_ready')}</Alert.Title>
+              <Button className="mt-2" onPress={retryProfile} size="sm" variant="secondary">
+                <Icon name="RefreshCw" size="sm" />
+                <span>{t('common.retry')}</span>
+              </Button>
+            </Alert.Content>
+          </Alert>
+        ) : null}
+        {roleGate === 'self' ? (
+          <CrushRolePicker
+            error={confirmError}
+            hint={t('invite.role_required_body')}
+            isSaving={roleMutation.isPending || isBootstrapping}
+            onSelect={selectRole}
+            title={t('invite.role_required_title')}
+          />
+        ) : (
+          <>
+            <Alert status="accent">
+              <Alert.Indicator>
+                <Icon name="ShieldCheck" size="sm" />
+              </Alert.Indicator>
+              <Alert.Content>
+                <Alert.Title>{t('invite.confirm_title')}</Alert.Title>
+                <Alert.Description>{t('invite.confirm_body')}</Alert.Description>
+              </Alert.Content>
+            </Alert>
+            {confirmError ? (
+              <Alert role="alert" status="danger">
+                <Alert.Indicator>
+                  <Icon name="CircleAlert" size="sm" />
+                </Alert.Indicator>
+                <Alert.Content>
+                  <Alert.Title>{t('invite.error_generic')}</Alert.Title>
+                  <Alert.Description>{confirmError}</Alert.Description>
+                </Alert.Content>
+              </Alert>
+            ) : null}
+            <Button
+              aria-busy={accept.isPending || undefined}
+              fullWidth
+              isDisabled={accept.isPending}
+              isPending={accept.isPending}
+              onPress={runAccept}
+              variant="primary"
+            >
+              {accept.isPending ? (
+                <Spinner color="current" size="sm" />
+              ) : (
+                <Icon name="CircleCheck" size="md" />
+              )}
+              <span>{accept.isPending ? t('invite.accepting') : t('invite.accept')}</span>
+            </Button>
+          </>
+        )}
+        <div className="flex flex-wrap items-center gap-3">
+          <Link
+            className="focus-ring inline-flex items-center gap-1 rounded-sm text-xs text-muted underline underline-offset-2 hover:text-foreground"
+            href="/home"
+          >
+            <Icon name="Home" size="sm" />
+            <span>{t('invite.go_home')}</span>
+          </Link>
+          <a
+            className="focus-ring inline-flex items-center gap-1 rounded-sm text-xs font-medium text-link underline underline-offset-2 hover:text-accent-soft-foreground"
+            href={appLink}
+          >
+            <Icon name="ExternalLink" size="sm" />
+            <span>{t('invite.open_in_app')}</span>
           </a>
         </div>
       </InviteShell>
@@ -392,66 +661,14 @@ export function InviteView({ token }: { token: string }) {
   }
 
   return (
-    <InviteShell description={t('invite.valid_subtitle')} title={t('invite.valid_title')}>
-      {preview.expiresAt ? (
-        <p className="text-xs text-muted">
-          {t('invite.expires_at', { date: formatDate(preview.expiresAt) })}
-        </p>
-      ) : null}
-      {bootstrapError ? (
-        <Alert status="warning">
-          <Alert.Indicator />
-          <Alert.Content>
-            <Alert.Title>{t('invite.profile_not_ready')}</Alert.Title>
-            <Button className="mt-2" onPress={retryProfile} size="sm" variant="secondary">
-              {t('common.retry')}
-            </Button>
-          </Alert.Content>
-        </Alert>
-      ) : null}
-      {roleGate === 'self' ? (
-        <CrushRolePicker
-          error={confirmError}
-          hint={t('invite.role_required_body')}
-          isSaving={roleMutation.isPending || isBootstrapping}
-          onSelect={selectRole}
-          title={t('invite.role_required_title')}
-        />
-      ) : (
-        <>
-          <Alert status="accent">
-            <Alert.Indicator />
-            <Alert.Content>
-              <Alert.Title>{t('invite.confirm_title')}</Alert.Title>
-              <Alert.Description>{t('invite.confirm_body')}</Alert.Description>
-            </Alert.Content>
-          </Alert>
-          {confirmError ? (
-            <Alert status="danger">
-              <Alert.Indicator />
-              <Alert.Content>
-                <Alert.Title>{t('invite.error_generic')}</Alert.Title>
-                <Alert.Description>{confirmError}</Alert.Description>
-              </Alert.Content>
-            </Alert>
-          ) : null}
-          <Button isDisabled={accept.isPending} onPress={runAccept} variant="primary">
-            {accept.isPending ? <Spinner color="current" size="sm" /> : null}
-            {accept.isPending ? t('invite.accepting') : t('invite.accept')}
-          </Button>
-        </>
-      )}
-      <div className="flex flex-wrap items-center gap-3">
-        <Link className="text-xs text-muted underline underline-offset-2" href="/home">
-          {t('invite.go_home')}
-        </Link>
-        <a
-          className="text-xs font-medium text-accent-soft-foreground underline underline-offset-2"
-          href={appLink}
-        >
-          {t('invite.open_in_app')}
-        </a>
+    <PublicShell
+      headerActions={headerActions}
+      mainClassName="flex items-center justify-center px-4 py-8 sm:py-10"
+    >
+      <div className="flex w-full max-w-lg min-w-0 flex-col gap-4">
+        <ConfigBanner />
+        {renderBody()}
       </div>
-    </InviteShell>
+    </PublicShell>
   )
 }

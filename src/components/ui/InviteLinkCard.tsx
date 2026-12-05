@@ -1,8 +1,9 @@
 'use client'
 
 import { Alert, Button, Spinner } from '@heroui/react'
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { CrushRolePicker } from '@/components/ui/CrushRolePicker'
+import { Icon } from '@/components/ui/Icon'
 import { useAuthUser } from '@/features/auth/hooks/useAuthUser'
 import { useUpdateCrushRole } from '@/features/auth/hooks/useProfile'
 import { useProfileBootstrap } from '@/features/auth/hooks/useProfileBootstrap'
@@ -18,6 +19,11 @@ type InviteLinkCardProps = {
   showTitle?: boolean
 }
 
+type CopyFeedback = {
+  kind: 'web' | 'app'
+  status: 'copied' | 'failed'
+} | null
+
 export function InviteLinkCard({ showTitle = true }: InviteLinkCardProps) {
   const authUser = useAuthUser()
   const {
@@ -29,10 +35,29 @@ export function InviteLinkCard({ showTitle = true }: InviteLinkCardProps) {
   const updateRole = useUpdateCrushRole(authUser.data?.userId ?? '')
   const createInvite = useCreateInvite()
   const [origin, setOrigin] = useState('')
-  const [copied, setCopied] = useState<'web' | 'app' | null>(null)
+  const [copyFeedback, setCopyFeedback] = useState<CopyFeedback>(null)
+  const [copyingKind, setCopyingKind] = useState<'web' | 'app' | null>(null)
+  const webInputId = useId()
+  const appInputId = useId()
+  const webInputRef = useRef<HTMLInputElement>(null)
+  const appInputRef = useRef<HTMLInputElement>(null)
+  const mountedRef = useRef(true)
+  const copyTimerRef = useRef<number | null>(null)
+  const copyInFlightRef = useRef(false)
+  const copySeqRef = useRef(0)
+  const createInFlightRef = useRef(false)
+  const roleInFlightRef = useRef(false)
 
   useEffect(() => {
+    mountedRef.current = true
     setOrigin(getSiteOrigin())
+    return () => {
+      mountedRef.current = false
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current)
+        copyTimerRef.current = null
+      }
+    }
   }, [])
 
   const payload = createInvite.data
@@ -42,62 +67,123 @@ export function InviteLinkCard({ showTitle = true }: InviteLinkCardProps) {
   const roleReady = Boolean(role)
 
   async function copy(value: string, kind: 'web' | 'app') {
-    if (!value) return
+    if (!value || copyInFlightRef.current) return
+    copyInFlightRef.current = true
+    const seq = ++copySeqRef.current
+    setCopyingKind(kind)
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current)
+      copyTimerRef.current = null
+    }
     try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error('clipboard_unavailable')
+      }
       await navigator.clipboard.writeText(value)
-      setCopied(kind)
-      window.setTimeout(() => setCopied(null), 2000)
+      if (!mountedRef.current || copySeqRef.current !== seq) return
+      setCopyFeedback({ kind, status: 'copied' })
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current)
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null
+        if (!mountedRef.current || copySeqRef.current !== seq) return
+        setCopyFeedback((current) =>
+          current?.status === 'copied' && current.kind === kind ? null : current,
+        )
+      }, 3000)
       trackEvent('invite_shared', {
         invite_type: 'couple',
         channel: 'clipboard',
         format: kind === 'web' ? 'web_link' : 'deep_link',
       })
     } catch {
-      setCopied(null)
+      if (!mountedRef.current || copySeqRef.current !== seq) return
+      setCopyFeedback({ kind, status: 'failed' })
+      const input = kind === 'web' ? webInputRef.current : appInputRef.current
+      input?.focus()
+      input?.select()
+    } finally {
+      if (copySeqRef.current === seq) {
+        copyInFlightRef.current = false
+        if (mountedRef.current) {
+          setCopyingKind(null)
+        }
+      }
     }
   }
 
-  function selectRole(nextRole: CrushRole) {
-    updateRole.mutate(nextRole)
+  function handleCreateInvite() {
+    if (createInFlightRef.current || createInvite.isPending || !isSupabaseConfigured) return
+    createInFlightRef.current = true
+    createInvite.mutate(undefined, {
+      onSettled: () => {
+        createInFlightRef.current = false
+      },
+    })
   }
 
-  return (
-    <div className="card-soft flex flex-col gap-4 p-5 sm:p-6">
-      {showTitle ? (
-        <div className="flex flex-col gap-1">
-          <h2 className="text-lg font-semibold text-foreground">{t('home.invite_title')}</h2>
-          <p className="text-sm text-muted">{t('home.invite_body')}</p>
-        </div>
-      ) : null}
+  function selectRole(nextRole: CrushRole) {
+    if (roleInFlightRef.current || updateRole.isPending) return
+    roleInFlightRef.current = true
+    updateRole.mutate(nextRole, {
+      onSettled: () => {
+        roleInFlightRef.current = false
+      },
+    })
+  }
 
-      {authUser.isLoading || profile.isLoading || isBootstrapping ? (
+  const webCopied = copyFeedback?.status === 'copied' && copyFeedback.kind === 'web'
+  const appCopied = copyFeedback?.status === 'copied' && copyFeedback.kind === 'app'
+
+  function renderContent() {
+    if (authUser.isLoading || profile.isLoading || isBootstrapping) {
+      return (
         <div className="flex items-center gap-2 text-sm text-muted">
           <Spinner size="sm" />
-          {t('states.loading')}
+          <span>{t('states.loading')}</span>
         </div>
-      ) : profile.isError ? (
-        <Alert status="danger">
-          <Alert.Indicator />
+      )
+    }
+
+    if (profile.isError) {
+      return (
+        <Alert role="alert" status="danger">
+          <Alert.Indicator>
+            <Icon name="CircleAlert" size="sm" />
+          </Alert.Indicator>
           <Alert.Content>
             <Alert.Title>{t('common.error_title')}</Alert.Title>
             <Alert.Description>{toAppError(profile.error).message}</Alert.Description>
             <Button className="mt-2" onPress={retryProfile} size="sm" variant="secondary">
-              {t('common.retry')}
+              <Icon name="RefreshCw" size="sm" />
+              <span>{t('common.retry')}</span>
             </Button>
           </Alert.Content>
         </Alert>
-      ) : bootstrapError ? (
-        <Alert status="warning">
-          <Alert.Indicator />
+      )
+    }
+
+    if (bootstrapError) {
+      return (
+        <Alert role="alert" status="warning">
+          <Alert.Indicator>
+            <Icon name="CircleAlert" size="sm" />
+          </Alert.Indicator>
           <Alert.Content>
             <Alert.Title>{t('invite.profile_not_ready')}</Alert.Title>
             <Button className="mt-2" onPress={retryProfile} size="sm" variant="secondary">
-              {t('common.retry')}
+              <Icon name="RefreshCw" size="sm" />
+              <span>{t('common.retry')}</span>
             </Button>
           </Alert.Content>
         </Alert>
-      ) : !roleReady ? (
-        <div className="flex flex-col gap-3">
+      )
+    }
+
+    if (!roleReady) {
+      return (
+        <div className="flex min-w-0 flex-col gap-3">
           <CrushRolePicker
             error={updateRole.isError ? toAppError(updateRole.error).message : undefined}
             hint={t('invite.role_gate_hint')}
@@ -107,20 +193,32 @@ export function InviteLinkCard({ showTitle = true }: InviteLinkCardProps) {
           />
           <p className="text-xs text-muted">{t('invite.role_gate_locked')}</p>
         </div>
-      ) : !payload ? (
-        <div className="flex flex-col gap-3">
+      )
+    }
+
+    if (!payload) {
+      return (
+        <div className="flex min-w-0 flex-col gap-3">
           <p className="text-sm text-muted">{t('invite.keep_note')}</p>
           <Button
+            aria-busy={createInvite.isPending || undefined}
             isDisabled={createInvite.isPending || !isSupabaseConfigured}
-            onPress={() => createInvite.mutate()}
+            isPending={createInvite.isPending}
+            onPress={handleCreateInvite}
             variant="primary"
           >
-            {createInvite.isPending ? <Spinner color="current" size="sm" /> : null}
-            {t('home.create_invite')}
+            {createInvite.isPending ? (
+              <Spinner color="current" size="sm" />
+            ) : (
+              <Icon name="Plus" size="md" />
+            )}
+            <span>{createInvite.isPending ? t('invite.creating') : t('home.create_invite')}</span>
           </Button>
           {createInvite.isError ? (
-            <Alert status="danger">
-              <Alert.Indicator />
+            <Alert role="alert" status="danger">
+              <Alert.Indicator>
+                <Icon name="CircleAlert" size="sm" />
+              </Alert.Indicator>
               <Alert.Content>
                 <Alert.Title>{t('common.error_title')}</Alert.Title>
                 <Alert.Description>{toAppError(createInvite.error).message}</Alert.Description>
@@ -128,71 +226,167 @@ export function InviteLinkCard({ showTitle = true }: InviteLinkCardProps) {
             </Alert>
           ) : null}
         </div>
-      ) : (
-        <div className="flex flex-col gap-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-accent-soft/60 px-4 py-3">
-            <span className="text-sm font-medium text-accent-soft-foreground">
-              {t('home.invite_ready')}
-            </span>
-            <span className="text-xs text-muted">
-              {t('home.invite_expires', { date: formatDate(payload.expiresAt) })}
-            </span>
-          </div>
+      )
+    }
 
-          <div className="flex flex-col gap-2">
-            <label className="text-xs font-medium text-muted" htmlFor="invite-web-link">
-              {t('invite.copy_link')}
-            </label>
-            <div className="flex flex-col gap-2 sm:flex-row">
-              <input
-                className="focus-ring min-w-0 flex-1 rounded-xl border border-border bg-surface px-3 py-2 text-sm text-foreground"
-                id="invite-web-link"
-                readOnly
-                value={webLink}
-              />
-              <Button onPress={() => copy(webLink, 'web')} size="sm" variant="secondary">
-                {copied === 'web' ? t('common.copied') : t('common.copy')}
-              </Button>
-            </div>
-          </div>
-
-          <div className="flex flex-col gap-2">
-            <label className="text-xs font-medium text-muted" htmlFor="invite-app-link">
-              {t('invite.copy_app_link')}
-            </label>
-            <div className="flex flex-col gap-2 sm:flex-row">
-              <input
-                className="focus-ring min-w-0 flex-1 rounded-xl border border-border bg-surface px-3 py-2 text-sm text-foreground"
-                id="invite-app-link"
-                readOnly
-                value={appLink}
-              />
-              <Button onPress={() => copy(appLink, 'app')} size="sm" variant="secondary">
-                {copied === 'app' ? t('common.copied') : t('common.copy')}
-              </Button>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap gap-2">
-            <a
-              className="focus-ring rounded-full border border-border px-4 py-2 text-sm font-medium text-foreground hover:bg-surface-secondary"
-              href={webLink}
-              rel="noreferrer"
-              target="_blank"
-            >
-              {t('invite.open_link')}
-            </a>
-            <a
-              className="focus-ring rounded-full border border-border px-4 py-2 text-sm font-medium text-foreground hover:bg-surface-secondary"
-              href={appLink}
-            >
-              {t('invite.open_app_link')}
-            </a>
-          </div>
-
-          <p className="text-xs text-muted">{t('invite.share_hint')}</p>
+    return (
+      <div className="flex min-w-0 flex-col gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-accent-soft/60 px-4 py-3">
+          <span className="inline-flex items-center gap-1.5 text-sm font-medium text-accent-soft-foreground">
+            <Icon name="CircleCheck" size="sm" />
+            <span>{t('home.invite_ready')}</span>
+          </span>
+          <span className="inline-flex items-center gap-1 text-xs text-muted">
+            <Icon name="Calendar" size="sm" />
+            <span>{t('home.invite_expires', { date: formatDate(payload.expiresAt) })}</span>
+          </span>
         </div>
-      )}
+
+        <div className="flex min-w-0 flex-col gap-2">
+          <label
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-muted"
+            htmlFor={webInputId}
+          >
+            <Icon name="Link" size="sm" />
+            <span>{t('invite.web_link_label')}</span>
+          </label>
+          <div className="flex min-w-0 flex-col gap-2 sm:flex-row">
+            <input
+              className="focus-ring w-full min-w-0 flex-1 rounded-xl border border-field-border bg-field px-3 py-2 text-sm text-field-foreground"
+              id={webInputId}
+              onClick={(event) => event.currentTarget.select()}
+              onFocus={(event) => event.currentTarget.select()}
+              readOnly
+              ref={webInputRef}
+              value={webLink}
+            />
+            <Button
+              aria-busy={copyingKind === 'web' || undefined}
+              className="w-full shrink-0 sm:w-auto"
+              isDisabled={copyingKind === 'app'}
+              isPending={copyingKind === 'web'}
+              onPress={() => void copy(webLink, 'web')}
+              variant="primary"
+            >
+              {copyingKind === 'web' ? (
+                <Spinner color="current" size="sm" />
+              ) : (
+                <Icon name={webCopied ? 'Check' : 'Copy'} size="md" />
+              )}
+              <span>{webCopied ? t('invite.web_link_copied') : t('invite.copy_link')}</span>
+            </Button>
+          </div>
+        </div>
+
+        <div className="flex min-w-0 flex-col gap-2">
+          <label
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-muted"
+            htmlFor={appInputId}
+          >
+            <Icon name="ExternalLink" size="sm" />
+            <span>{t('invite.app_link_label')}</span>
+          </label>
+          <div className="flex min-w-0 flex-col gap-2 sm:flex-row">
+            <input
+              className="focus-ring w-full min-w-0 flex-1 rounded-xl border border-field-border bg-field px-3 py-2 text-sm text-field-foreground"
+              id={appInputId}
+              onClick={(event) => event.currentTarget.select()}
+              onFocus={(event) => event.currentTarget.select()}
+              readOnly
+              ref={appInputRef}
+              value={appLink}
+            />
+            <Button
+              aria-busy={copyingKind === 'app' || undefined}
+              className="w-full shrink-0 sm:w-auto"
+              isDisabled={copyingKind === 'web'}
+              isPending={copyingKind === 'app'}
+              onPress={() => void copy(appLink, 'app')}
+              size="sm"
+              variant="secondary"
+            >
+              {copyingKind === 'app' ? (
+                <Spinner color="current" size="sm" />
+              ) : (
+                <Icon name={appCopied ? 'Check' : 'Copy'} size="sm" />
+              )}
+              <span>{appCopied ? t('invite.app_link_copied') : t('invite.copy_app_link')}</span>
+            </Button>
+          </div>
+        </div>
+
+        {copyFeedback?.status === 'copied' ? (
+          <Alert role="status" status="success">
+            <Alert.Indicator>
+              <Icon name="CircleCheck" size="sm" />
+            </Alert.Indicator>
+            <Alert.Content>
+              <Alert.Title>
+                {copyFeedback.kind === 'web'
+                  ? t('invite.copy_web_success')
+                  : t('invite.copy_app_success')}
+              </Alert.Title>
+            </Alert.Content>
+          </Alert>
+        ) : null}
+
+        {copyFeedback?.status === 'failed' ? (
+          <Alert role="alert" status="warning">
+            <Alert.Indicator>
+              <Icon name="CircleAlert" size="sm" />
+            </Alert.Indicator>
+            <Alert.Content>
+              <Alert.Title>
+                {copyFeedback.kind === 'web'
+                  ? t('invite.copy_web_failed')
+                  : t('invite.copy_app_failed')}
+              </Alert.Title>
+              <Alert.Description>{t('invite.copy_manual_hint')}</Alert.Description>
+            </Alert.Content>
+          </Alert>
+        ) : null}
+
+        <div className="flex flex-wrap gap-2">
+          <a
+            className="focus-ring inline-flex items-center gap-1.5 rounded-full border border-border bg-surface px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-surface-secondary"
+            href={webLink}
+            rel="noreferrer"
+            target="_blank"
+          >
+            <Icon name="ExternalLink" size="sm" />
+            <span>{t('invite.open_link')}</span>
+          </a>
+          <a
+            className="focus-ring inline-flex items-center gap-1.5 rounded-full border border-border bg-surface px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-surface-secondary"
+            href={appLink}
+          >
+            <Icon name="Link" size="sm" />
+            <span>{t('invite.open_app_link')}</span>
+          </a>
+        </div>
+
+        <p className="text-xs text-muted">{t('invite.share_hint')}</p>
+      </div>
+    )
+  }
+
+  return (
+    <div className="card-soft flex min-w-0 flex-col gap-4 p-4 sm:p-6">
+      {showTitle ? (
+        <div className="flex min-w-0 items-start gap-3">
+          <span
+            aria-hidden="true"
+            className="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-accent-soft text-accent-soft-foreground"
+          >
+            <Icon name="Link" size="md" />
+          </span>
+          <div className="flex min-w-0 flex-col gap-1">
+            <h2 className="text-lg font-semibold text-foreground">{t('home.invite_title')}</h2>
+            <p className="text-sm text-muted">{t('home.invite_body')}</p>
+          </div>
+        </div>
+      ) : null}
+      {renderContent()}
     </div>
   )
 }

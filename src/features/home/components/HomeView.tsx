@@ -1,8 +1,8 @@
 'use client'
 
-import { Avatar, Button, Card } from '@heroui/react'
+import { Avatar, buttonVariants, Card } from '@heroui/react'
 import Link from 'next/link'
-import { useRouter } from 'next/navigation'
+import { Icon } from '@/components/ui/Icon'
 import { InviteLinkCard } from '@/components/ui/InviteLinkCard'
 import { MemoryCard } from '@/components/ui/MemoryCard'
 import { PageHeader } from '@/components/ui/PageHeader'
@@ -14,7 +14,6 @@ import { initials } from '@/lib/format'
 import { t } from '@/lib/i18n'
 
 export function HomeView() {
-  const router = useRouter()
   const { userId, email } = useCurrentUser()
   const profile = useProfile(userId)
   const relationship = useRelationship(userId)
@@ -44,97 +43,121 @@ export function HomeView() {
 
   const hasPartner = Boolean(relationship.data)
 
+  const statsSection = (
+    <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-3">
+      <div className="card-soft flex min-w-0 flex-col gap-1.5 p-4">
+        <span className="inline-flex items-center gap-1.5 text-xs text-muted">
+          <Icon name="Image" size="sm" />
+          <span>{t('home.stats_memories')}</span>
+        </span>
+        <span className="text-2xl font-semibold text-foreground">{count.data ?? '—'}</span>
+      </div>
+      <div className="card-soft flex min-w-0 flex-col gap-1.5 p-4">
+        <span className="inline-flex items-center gap-1.5 text-xs text-muted">
+          <Icon name="Heart" size="sm" />
+          <span>{t('home.stats_partner')}</span>
+        </span>
+        <span className="truncate text-2xl font-semibold text-foreground">
+          {hasPartner ? partnerName : t('home.partner_empty')}
+        </span>
+      </div>
+      <div className="card-soft flex min-w-0 flex-col gap-1.5 p-4">
+        <span className="inline-flex items-center gap-1.5 text-xs text-muted">
+          <Icon name={hasPartner ? 'CircleCheck' : 'Link'} size="sm" />
+          <span>{t('home.stats_invite')}</span>
+        </span>
+        <span className="truncate text-2xl font-semibold text-foreground">
+          {hasPartner ? t('home.connected') : t('home.invite_waiting')}
+        </span>
+      </div>
+    </div>
+  )
+
+  const partnerCard = (
+    <Card
+      className={`min-w-0 gap-4 p-4 sm:p-6 ${
+        hasPartner ? 'sm:flex-row sm:items-center sm:justify-between' : ''
+      }`}
+    >
+      <div className="flex min-w-0 flex-col gap-3">
+        <div className="flex min-w-0 items-center gap-3">
+          <Avatar className="size-12 shrink-0">
+            {partner.data?.avatarUrl ? (
+              <Avatar.Image alt={partnerName} src={partner.data.avatarUrl} />
+            ) : null}
+            <Avatar.Fallback className="text-sm">
+              {initials(partner.data?.fullName, hasPartner ? partnerName : 'PN')}
+            </Avatar.Fallback>
+          </Avatar>
+          <div className="flex min-w-0 flex-col">
+            <span className="text-xs text-muted">{t('home.partner_title')}</span>
+            <span className="truncate text-lg font-semibold text-foreground">
+              {hasPartner ? partnerName : t('home.partner_empty')}
+            </span>
+          </div>
+        </div>
+        <p className="text-sm text-muted">
+          {hasPartner ? t('memories.shared_with_partner') : t('home.partner_empty_body')}
+        </p>
+      </div>
+      <div className="mt-auto flex flex-wrap gap-2 sm:shrink-0">
+        <Link className={buttonVariants({ size: 'sm', variant: 'secondary' })} href="/memories">
+          <Icon name="Image" size="sm" />
+          <span>{t('home.view_memories')}</span>
+        </Link>
+        <Link className={buttonVariants({ size: 'sm', variant: 'tertiary' })} href="/account">
+          <Icon name="User" size="sm" />
+          <span>{t('home.edit_profile')}</span>
+        </Link>
+      </div>
+    </Card>
+  )
+
   return (
-    <div className="flex flex-col gap-8">
-      <PageHeader
-        action={
-          <Button onPress={() => router.push('/memories/new')} variant="primary">
-            {t('home.add_memory')}
-          </Button>
-        }
-        description={t('home.subtitle')}
-        eyebrow={t('landing.eyebrow')}
-        title={t('home.greeting', { name: displayName })}
-      />
-
-      <div className="grid gap-3 sm:grid-cols-3">
-        <div className="card-soft flex flex-col gap-1 p-4">
-          <span className="text-xs text-muted">{t('home.stats_memories')}</span>
-          <span className="text-2xl font-semibold text-foreground">{count.data ?? '—'}</span>
-        </div>
-        <div className="card-soft flex flex-col gap-1 p-4">
-          <span className="text-xs text-muted">{t('home.stats_partner')}</span>
-          <span className="truncate text-2xl font-semibold text-foreground">
-            {hasPartner ? partnerName : t('home.partner_empty')}
-          </span>
-        </div>
-        <div className="card-soft flex flex-col gap-1 p-4">
-          <span className="text-xs text-muted">{t('home.stats_invite')}</span>
-          <span className="text-2xl font-semibold text-foreground">
-            {hasPartner ? t('home.connected') : t('home.invite_waiting')}
-          </span>
-        </div>
+    <div className="flex min-w-0 flex-col gap-8">
+      <div className="min-w-0 [&>div>div]:min-w-0 [&_h1]:[overflow-wrap:anywhere]">
+        <PageHeader
+          action={
+            hasPartner ? (
+              <Link className={buttonVariants({ variant: 'primary' })} href="/memories/new">
+                <Icon name="Plus" size="md" />
+                <span>{t('home.add_memory')}</span>
+              </Link>
+            ) : undefined
+          }
+          description={t('home.subtitle')}
+          eyebrow={t('landing.eyebrow')}
+          title={t('home.greeting', { name: displayName })}
+        />
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-2">
-        <Card className="gap-4 p-5 sm:p-6">
-          <div className="flex items-center gap-3">
-            <Avatar className="size-12">
-              {partner.data?.avatarUrl ? (
-                <Avatar.Image alt={partnerName} src={partner.data.avatarUrl} />
-              ) : null}
-              <Avatar.Fallback className="text-sm">
-                {initials(partner.data?.fullName, hasPartner ? partnerName : 'PN')}
-              </Avatar.Fallback>
-            </Avatar>
-            <div className="flex min-w-0 flex-col">
-              <span className="text-xs text-muted">{t('home.partner_title')}</span>
-              <span className="truncate text-lg font-semibold text-foreground">
-                {hasPartner ? partnerName : t('home.partner_empty')}
-              </span>
-            </div>
+      {hasPartner ? (
+        <>
+          {statsSection}
+          {partnerCard}
+        </>
+      ) : (
+        <>
+          <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2">
+            <InviteLinkCard />
+            {partnerCard}
           </div>
-          <p className="text-sm text-muted">
-            {hasPartner ? t('memories.shared_with_partner') : t('home.partner_empty_body')}
-          </p>
-          <div className="mt-auto flex flex-wrap gap-2">
-            <Button onPress={() => router.push('/memories')} size="sm" variant="secondary">
-              {t('home.view_memories')}
-            </Button>
-            <Button onPress={() => router.push('/account')} size="sm" variant="tertiary">
-              {t('home.edit_profile')}
-            </Button>
-          </div>
-        </Card>
+          {statsSection}
+        </>
+      )}
 
-        {hasPartner ? (
-          <Card className="gap-4 p-5 sm:p-6">
-            <h2 className="text-lg font-semibold text-foreground">
-              {t('home.first_memory_title')}
-            </h2>
-            <p className="text-sm text-muted">{t('home.first_memory_body')}</p>
-            <div className="mt-auto">
-              <Button onPress={() => router.push('/memories/new')} size="sm">
-                {t('home.add_memory')}
-              </Button>
-            </div>
-          </Card>
-        ) : (
-          <InviteLinkCard />
-        )}
-      </div>
-
-      <section className="flex flex-col gap-4">
-        <div className="flex items-end justify-between gap-3">
-          <div className="flex flex-col gap-1">
+      <section className="flex min-w-0 flex-col gap-4">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div className="flex min-w-0 flex-col gap-1">
             <h2 className="text-lg font-semibold text-foreground">{t('home.recent_title')}</h2>
             <p className="text-sm text-muted">{t('memories.subtitle')}</p>
           </div>
           <Link
-            className="focus-ring rounded-full px-3 py-1.5 text-sm font-medium text-accent-soft-foreground hover:bg-accent-soft"
+            className="focus-ring inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium text-accent-soft-foreground transition-colors hover:bg-accent-soft"
             href="/memories"
           >
-            {t('home.view_memories')}
+            <span>{t('home.view_memories')}</span>
+            <Icon name="ArrowRight" size="sm" />
           </Link>
         </div>
 
@@ -147,7 +170,7 @@ export function HomeView() {
             status="error"
           />
         ) : recent.data && recent.data.length > 0 ? (
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {recent.data.map((memory) => (
               <MemoryCard
                 currentUserId={userId}
@@ -159,11 +182,6 @@ export function HomeView() {
           </div>
         ) : (
           <StatePanel
-            action={
-              <Button onPress={() => router.push('/memories/new')} size="sm">
-                {t('home.add_memory')}
-              </Button>
-            }
             description={t('home.no_recent')}
             status="empty"
             title={t('memories.empty_title')}
