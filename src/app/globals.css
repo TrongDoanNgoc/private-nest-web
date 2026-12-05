@@ -24,10 +24,13 @@
   --color-default-foreground: var(--default-foreground);
   --color-success: var(--success);
   --color-success-foreground: var(--success-foreground);
+  --color-success-soft-foreground: var(--success-soft-foreground);
   --color-warning: var(--warning);
   --color-warning-foreground: var(--warning-foreground);
+  --color-warning-soft-foreground: var(--warning-soft-foreground);
   --color-danger: var(--danger);
   --color-danger-foreground: var(--danger-foreground);
+  --color-danger-soft-foreground: var(--danger-soft-foreground);
   --color-border: var(--border);
   --color-separator: var(--separator);
   --color-focus: var(--focus);
@@ -52,7 +55,7 @@
   --overlay-foreground: oklch(21.03% 0.0059 305);
   --backdrop: oklch(0% 0 0 / 20%);
 
-  --muted: oklch(55.17% 0.0302 305);
+  --muted: oklch(47% 0.032 305);
   --default: oklch(94% 0.0151 305);
   --default-foreground: oklch(21.03% 0.0059 305);
 
@@ -63,20 +66,24 @@
 
   --success: oklch(73.29% 0.1993 156.95);
   --success-foreground: oklch(21.03% 0.0059 156.95);
+  --success-soft-foreground: oklch(42% 0.13 156);
   --warning: oklch(78.19% 0.1633 78.47);
   --warning-foreground: oklch(21.03% 0.0059 78.47);
-  --danger: oklch(65.32% 0.2398 31.88);
+  --warning-soft-foreground: oklch(45% 0.12 72);
+  --danger: oklch(51% 0.2 27);
   --danger-foreground: oklch(99.11% 0 0);
+  --danger-soft-foreground: oklch(48% 0.19 27);
 
   --border: oklch(90% 0.0151 305);
   --separator: oklch(82% 0.0151 305);
-  --focus: oklch(77% 0.13 305);
-  --link: oklch(62% 0.17 310);
+  --focus: oklch(48% 0.18 305);
+  --link: oklch(44% 0.16 308);
 
   --field-background: oklch(100% 0.0076 305);
   --field-foreground: oklch(21.03% 0.0059 305);
   --field-placeholder: var(--muted);
-  --field-border: oklch(90% 0.0151 305);
+  --field-border: oklch(59% 0.03 305);
+  --field-border-width: 1px;
 }
 
 @layer base {
@@ -111,6 +118,17 @@
   }
 }
 
+@layer components {
+  .alert__content {
+    min-width: 0;
+  }
+
+  .alert__title,
+  .alert__description {
+    overflow-wrap: anywhere;
+  }
+}
+
 @utility app-shell {
   margin-inline: auto;
   width: 100%;
@@ -126,11 +144,17 @@
   backdrop-filter: blur(10px);
 }
 
-@utility focus-ring {
-  outline: 2px solid transparent;
-  outline-offset: 2px;
+@layer utilities {
+  .focus-ring {
+    --tw-ring-offset-shadow: 0 0 #0000;
+    --tw-ring-shadow: 0 0 #0000;
+    outline: 2px solid transparent;
+    outline-offset: 2px;
+  }
 
-  &:focus-visible {
-    outline-color: var(--focus);
+  .focus-ring:focus-visible,
+  .focus-ring[data-focus-visible="true"] {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
   }
 }

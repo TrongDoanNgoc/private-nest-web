@@ -34,13 +34,23 @@ const vi = {
   'nav.account': 'Tài khoản',
   'nav.open_menu': 'Mở menu',
   'nav.close_menu': 'Đóng menu',
+  'nav.public_label': 'Điều hướng chính',
 
-  'landing.eyebrow': 'Sprint 1 · Bản preview nội bộ',
+  'landing.eyebrow': 'Không gian riêng cho hai người',
   'landing.title': 'Giữ những điều nhỏ bé, riêng hai người.',
   'landing.subtitle':
     'Đăng nhập bằng tài khoản Private Nest, nhận lời mời ghép đôi và lưu kỷ niệm ảnh ngay trên trình duyệt. Dữ liệu dùng chung với ứng dụng trên điện thoại.',
   'landing.cta_login': 'Đăng nhập',
   'landing.cta_register': 'Tạo tài khoản mới',
+  'landing.nav_register': 'Đăng ký',
+  'landing.preview_pair': 'Minh & An',
+  'landing.preview_date': '14 tháng 10',
+  'landing.preview_badge': 'Riêng hai người',
+  'landing.preview_title': 'Chiều mưa bên hiên quán nhỏ',
+  'landing.preview_caption':
+    'Hai ly cà phê ấm bên khung cửa lấm tấm mưa chiều, lưu lại để sau này mở ra vẫn thấy bình yên.',
+  'landing.preview_image_alt':
+    'Ảnh minh hoạ kỷ niệm buổi chiều có hai tách cà phê nóng trên bàn gỗ cạnh bình hoa oải hương bên cửa sổ.',
   'landing.feature_invite_title': 'Một lời mời, hai chiếc điện thoại',
   'landing.feature_invite_body':
     'Tạo link mời trên web hoặc mở link từ điện thoại. Lời mời được giữ qua đăng nhập, xác nhận email và OAuth.',
@@ -50,7 +60,7 @@ const vi = {
   'landing.feature_shared_title': 'Chung dữ liệu, đúng quyền',
   'landing.feature_shared_body':
     'Supabase Auth, Postgres và Storage dùng chung với mobile. Quyền xem do chính sách hiện có quyết định.',
-  'landing.footer': 'Private Nest · Bản preview nội bộ',
+  'landing.footer': 'Private Nest · Không gian riêng cho hai người',
 
   'auth.login_title': 'Chào bạn quay lại',
   'auth.login_subtitle': 'Đăng nhập để xem người ấy và những kỷ niệm đã lưu.',
@@ -61,9 +71,11 @@ const vi = {
   'auth.reset_title': 'Đặt mật khẩu mới',
   'auth.reset_subtitle': 'Chọn mật khẩu mới cho tài khoản của bạn.',
   'auth.email_label': 'Email',
+  'auth.email_placeholder': 'ban@example.com',
   'auth.password_label': 'Mật khẩu',
   'auth.confirm_password_label': 'Nhập lại mật khẩu',
   'auth.name_label': 'Tên hiển thị',
+  'auth.name_placeholder': 'Tên của bạn',
   'auth.submit_login': 'Đăng nhập',
   'auth.submit_register': 'Tạo tài khoản',
   'auth.submit_forgot': 'Gửi liên kết',

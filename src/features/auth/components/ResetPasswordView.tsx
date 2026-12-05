@@ -3,9 +3,10 @@
 import { Alert, Button, Spinner } from '@heroui/react'
 import { zodResolver } from '@hookform/resolvers/zod'
 import Link from 'next/link'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { ControlledField } from '@/components/ui/ControlledField'
+import { Icon } from '@/components/ui/Icon'
 import { AuthCard } from '@/features/auth/components/AuthCard'
 import { describeAuthError, useResetPassword } from '@/features/auth/hooks/useAuthMutations'
 import { useAuthUser } from '@/features/auth/hooks/useAuthUser'
@@ -18,7 +19,9 @@ import { serializeAuthNext } from '@/lib/searchParams'
 export function ResetPasswordView({ next, recovery }: { next: string; recovery: boolean }) {
   const { data: user, isLoading } = useAuthUser()
   const reset = useResetPassword()
+  const submittingRef = useRef(false)
   const [serverError, setServerError] = useState('')
+  const safeNext = safeNextPath(next)
   const form = useForm<ResetPasswordFormValues>({
     resolver: zodResolver(resetPasswordSchema),
     defaultValues: { password: '', confirmPassword: '' },
@@ -29,17 +32,21 @@ export function ResetPasswordView({ next, recovery }: { next: string; recovery: 
       <AuthCard
         footer={
           <Link
-            className="font-medium text-accent-soft-foreground underline underline-offset-2"
-            href={serializeAuthNext('/forgot-password', { next })}
+            className="focus-ring inline-flex items-center gap-1.5 rounded-sm font-medium text-link underline underline-offset-4 hover:text-accent-soft-foreground"
+            href={serializeAuthNext('/forgot-password', { next: safeNext })}
           >
-            {t('auth.forgot_password')}
+            <Icon name="ArrowLeft" size="sm" />
+            <span>{t('auth.forgot_password')}</span>
           </Link>
         }
+        icon="Lock"
         subtitle={t('auth.reset_subtitle')}
         title={t('auth.reset_title')}
       >
-        <Alert status="warning">
-          <Alert.Indicator />
+        <Alert role="alert" status="warning">
+          <Alert.Indicator>
+            <Icon name="CircleAlert" size="sm" />
+          </Alert.Indicator>
           <Alert.Content>
             <Alert.Title>{t('auth.recovery_required_title')}</Alert.Title>
             <Alert.Description>{t('auth.recovery_required_body')}</Alert.Description>
@@ -51,8 +58,13 @@ export function ResetPasswordView({ next, recovery }: { next: string; recovery: 
 
   if (isLoading) {
     return (
-      <AuthCard subtitle={t('auth.reset_subtitle')} title={t('auth.reset_title')}>
-        <div className="flex items-center justify-center py-6">
+      <AuthCard icon="Lock" subtitle={t('auth.reset_subtitle')} title={t('auth.reset_title')}>
+        <div
+          aria-busy="true"
+          aria-label={t('common.loading')}
+          className="flex items-center justify-center py-6"
+          role="status"
+        >
           <Spinner />
         </div>
       </AuthCard>
@@ -64,17 +76,21 @@ export function ResetPasswordView({ next, recovery }: { next: string; recovery: 
       <AuthCard
         footer={
           <Link
-            className="font-medium text-accent-soft-foreground underline underline-offset-2"
-            href={serializeAuthNext('/forgot-password', { next })}
+            className="focus-ring inline-flex items-center gap-1.5 rounded-sm font-medium text-link underline underline-offset-4 hover:text-accent-soft-foreground"
+            href={serializeAuthNext('/forgot-password', { next: safeNext })}
           >
-            {t('auth.forgot_password')}
+            <Icon name="ArrowLeft" size="sm" />
+            <span>{t('auth.forgot_password')}</span>
           </Link>
         }
+        icon="Lock"
         subtitle={t('auth.reset_subtitle')}
         title={t('auth.reset_title')}
       >
-        <Alert status="warning">
-          <Alert.Indicator />
+        <Alert role="alert" status="warning">
+          <Alert.Indicator>
+            <Icon name="CircleAlert" size="sm" />
+          </Alert.Indicator>
           <Alert.Content>
             <Alert.Title>{t('auth.reset_expired_title')}</Alert.Title>
             <Alert.Description>{t('auth.reset_expired_body')}</Alert.Description>
@@ -85,20 +101,30 @@ export function ResetPasswordView({ next, recovery }: { next: string; recovery: 
   }
 
   return (
-    <AuthCard subtitle={t('auth.reset_subtitle')} title={t('auth.reset_title')}>
+    <AuthCard icon="Lock" subtitle={t('auth.reset_subtitle')} title={t('auth.reset_title')}>
       <form
+        aria-busy={reset.isPending || undefined}
         className="flex flex-col gap-4"
+        noValidate
         onSubmit={form.handleSubmit((values) => {
+          if (submittingRef.current || reset.isPending || !isSupabaseConfigured) return
+          submittingRef.current = true
           setServerError('')
           reset.mutate(
-            { password: values.password, next: safeNextPath(next) },
-            { onError: (error) => setServerError(describeAuthError(error)) },
+            { password: values.password, next: safeNext },
+            {
+              onError: (error) => setServerError(describeAuthError(error)),
+              onSettled: () => {
+                submittingRef.current = false
+              },
+            },
           )
         })}
       >
         <ControlledField
           autoComplete="new-password"
           control={form.control}
+          description={t('auth.password_short')}
           isRequired
           label={t('auth.password_label')}
           name="password"
@@ -113,17 +139,24 @@ export function ResetPasswordView({ next, recovery }: { next: string; recovery: 
           type="password"
         />
         {serverError ? (
-          <Alert status="danger">
-            <Alert.Indicator />
+          <Alert role="alert" status="danger">
+            <Alert.Indicator>
+              <Icon name="CircleAlert" size="sm" />
+            </Alert.Indicator>
             <Alert.Content>
               <Alert.Title>{t('common.error_title')}</Alert.Title>
               <Alert.Description>{serverError}</Alert.Description>
             </Alert.Content>
           </Alert>
         ) : null}
-        <Button isDisabled={reset.isPending || !isSupabaseConfigured} type="submit">
-          {reset.isPending ? <Spinner color="current" size="sm" /> : null}
-          {t('auth.submit_reset')}
+        <Button
+          fullWidth
+          isDisabled={reset.isPending || !isSupabaseConfigured}
+          isPending={reset.isPending}
+          type="submit"
+        >
+          {reset.isPending ? <Spinner color="current" size="sm" /> : <Icon name="Lock" size="md" />}
+          <span>{t('auth.submit_reset')}</span>
         </Button>
       </form>
     </AuthCard>
