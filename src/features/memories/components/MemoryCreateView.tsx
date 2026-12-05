@@ -2,9 +2,17 @@
 
 import { Alert, Button, Spinner } from '@heroui/react'
 import { zodResolver } from '@hookform/resolvers/zod'
+import { animate } from 'motion/react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { type DragEvent, useEffect, useRef, useState } from 'react'
+import {
+  type DragEvent,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 import { useForm } from 'react-hook-form'
 import { ControlledField } from '@/components/ui/ControlledField'
 import { Icon } from '@/components/ui/Icon'
@@ -29,6 +37,102 @@ import {
 import { createSelectionGate, resolveFirstMemoryFlag } from '@/features/memories/utils/writeGuards'
 import { todayIsoDate } from '@/lib/format'
 import { t } from '@/lib/i18n'
+
+const PREVIEW_IMAGE_TRANSITION = {
+  duration: 0.18,
+  ease: [0.22, 1, 0.36, 1] as [number, number, number, number],
+}
+
+function subscribeReducedMotion(onStoreChange: () => void) {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return () => undefined
+  }
+  const mediaQuery = window.matchMedia('(prefers-reduced-motion: reduce)')
+  mediaQuery.addEventListener('change', onStoreChange)
+  return () => mediaQuery.removeEventListener('change', onStoreChange)
+}
+
+function getReducedMotionSnapshot(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return false
+  }
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches
+}
+
+function getReducedMotionServerSnapshot(): boolean {
+  return false
+}
+
+function PreviewImage({
+  alt,
+  className,
+  shouldAnimate,
+  shouldReduceMotion,
+  src,
+}: {
+  alt: string
+  className: string
+  shouldAnimate: boolean
+  shouldReduceMotion: boolean
+  src: string
+}) {
+  const imageRef = useRef<HTMLImageElement>(null)
+  const pendingCleanupRef = useRef<(() => void) | null>(null)
+  const shouldReduceMotionRef = useRef(shouldReduceMotion)
+  shouldReduceMotionRef.current = shouldReduceMotion
+
+  useLayoutEffect(() => {
+    if (!shouldReduceMotion) return
+    pendingCleanupRef.current?.()
+    pendingCleanupRef.current = null
+  }, [shouldReduceMotion])
+
+  useLayoutEffect(() => {
+    pendingCleanupRef.current?.()
+    pendingCleanupRef.current = null
+
+    if (!shouldAnimate || shouldReduceMotionRef.current) return
+    const image = imageRef.current
+    if (!image) return
+
+    const targetImage = image
+    let controls: ReturnType<typeof animate> | null = animate(
+      targetImage,
+      { opacity: [0, 1], scale: [0.98, 1] },
+      PREVIEW_IMAGE_TRANSITION,
+    )
+    const runningControls = controls
+
+    function settleImmediately() {
+      if (controls) {
+        controls.complete()
+        controls.stop()
+        controls = null
+      }
+      targetImage.style.opacity = ''
+      targetImage.style.transform = ''
+    }
+
+    pendingCleanupRef.current = settleImmediately
+
+    void runningControls.then(() => {
+      if (controls !== runningControls) return
+      controls = null
+      if (pendingCleanupRef.current === settleImmediately) {
+        pendingCleanupRef.current = null
+      }
+    })
+
+    return () => {
+      settleImmediately()
+      if (pendingCleanupRef.current === settleImmediately) {
+        pendingCleanupRef.current = null
+      }
+    }
+  }, [shouldAnimate])
+
+  return <img alt={alt} className={className} ref={imageRef} src={src} />
+}
 
 const STATUS_LABEL: Record<PhotoSaveStatus, string> = {
   idle: t('memories.status_pending'),
@@ -82,6 +186,12 @@ export function MemoryCreateView() {
   const [formError, setFormError] = useState('')
   const [dropNotice, setDropNotice] = useState('')
   const [isSelecting, setIsSelecting] = useState(false)
+  const [acceptedPreviewCount, setAcceptedPreviewCount] = useState(0)
+  const shouldReduceMotion = useSyncExternalStore(
+    subscribeReducedMotion,
+    getReducedMotionSnapshot,
+    getReducedMotionServerSnapshot,
+  )
   const form = useForm<MemoryFormValues>({
     resolver: zodResolver(memoryFormSchema),
     defaultValues: { ...emptyMemoryForm, memoryDate: todayIsoDate() },
@@ -92,6 +202,7 @@ export function MemoryCreateView() {
     previousUserIdRef.current = userId
     selectionGate.begin()
     setIsSelecting(false)
+    setAcceptedPreviewCount(0)
     setFormError('')
     setDropNotice('')
     form.reset({ ...emptyMemoryForm, memoryDate: todayIsoDate() })
@@ -169,6 +280,7 @@ export function MemoryCreateView() {
     if (!applied) {
       setDropNotice(t('memories.save_in_progress'))
     } else {
+      setAcceptedPreviewCount((count) => count + 1)
       setFormError('')
     }
     if (selectionGate.isCurrent(token)) setIsSelecting(false)
@@ -197,6 +309,7 @@ export function MemoryCreateView() {
   }
 
   const draft = create.draft
+  const hasAcceptedPreview = acceptedPreviewCount > 0
   const hasPayload = Boolean(draft?.file) || Boolean(draft?.path)
   const pickerDisabled = create.isRunning || create.saved || !create.canReplace || isSelecting
   const canSave =
@@ -303,9 +416,12 @@ export function MemoryCreateView() {
               <div className="flex min-w-0 flex-col gap-3">
                 {draft.previewUrl ? (
                   <div className="overflow-hidden rounded-xl border border-border bg-surface">
-                    <img
+                    <PreviewImage
                       alt={draft.file?.name ?? t('memories.uploaded_photo')}
                       className="aspect-4/3 w-full object-contain"
+                      key={`${acceptedPreviewCount}:${draft.previewUrl}`}
+                      shouldAnimate={hasAcceptedPreview}
+                      shouldReduceMotion={shouldReduceMotion}
                       src={draft.previewUrl}
                     />
                   </div>
