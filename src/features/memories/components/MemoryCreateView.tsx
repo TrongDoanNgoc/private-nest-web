@@ -7,10 +7,15 @@ import { useRouter } from 'next/navigation'
 import { type DragEvent, useEffect, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { ControlledField } from '@/components/ui/ControlledField'
+import { Icon } from '@/components/ui/Icon'
 import { PageHeader } from '@/components/ui/PageHeader'
 import { useCurrentUser } from '@/features/auth/context/CurrentUserContext'
 import { useProfile } from '@/features/auth/hooks/useProfile'
-import { type PhotoSaveStatus, useCreateMemory } from '@/features/memories/hooks/useCreateMemory'
+import {
+  type PhotoDraft,
+  type PhotoSaveStatus,
+  useCreateMemory,
+} from '@/features/memories/hooks/useCreateMemory'
 import {
   emptyMemoryForm,
   type MemoryFormValues,
@@ -47,6 +52,20 @@ function selectionError(file: File, error: unknown): string {
   return t('memories.image_decode_failed')
 }
 
+function resolveSubmitLabel(draft: PhotoDraft | null, isRunning: boolean): string {
+  if (isRunning) {
+    if (draft?.status === 'uploading') return t('memories.status_uploading')
+    if (draft?.status === 'uploaded') return t('memories.status_uploaded')
+    if (draft?.status === 'saving') return t('memories.status_saving')
+    return t('memories.saving_memory')
+  }
+  if (draft?.outcomeUnknown) return t('memories.retry_save')
+  if (draft?.status === 'error') {
+    return draft.stage === 'upload' ? t('memories.retry_failed') : t('memories.retry_save')
+  }
+  return t('memories.save_memory')
+}
+
 export function MemoryCreateView() {
   const router = useRouter()
   const { userId, email } = useCurrentUser()
@@ -57,6 +76,7 @@ export function MemoryCreateView() {
     avatarUrl: profile.data?.avatarUrl ?? null,
   })
   const inputRef = useRef<HTMLInputElement>(null)
+  const previousUserIdRef = useRef(userId)
   const selectionGate = useRef(createSelectionGate()).current
   const [dragActive, setDragActive] = useState(false)
   const [formError, setFormError] = useState('')
@@ -66,6 +86,16 @@ export function MemoryCreateView() {
     resolver: zodResolver(memoryFormSchema),
     defaultValues: { ...emptyMemoryForm, memoryDate: todayIsoDate() },
   })
+
+  useEffect(() => {
+    if (previousUserIdRef.current === userId) return
+    previousUserIdRef.current = userId
+    selectionGate.begin()
+    setIsSelecting(false)
+    setFormError('')
+    setDropNotice('')
+    form.reset({ ...emptyMemoryForm, memoryDate: todayIsoDate() })
+  }, [userId, form, selectionGate])
 
   useEffect(() => {
     if (!create.pendingDraft) return
@@ -136,25 +166,39 @@ export function MemoryCreateView() {
     }
 
     const applied = create.selectFile(prepared, { prepared: true })
-    if (!applied) setDropNotice(t('memories.save_in_progress'))
+    if (!applied) {
+      setDropNotice(t('memories.save_in_progress'))
+    } else {
+      setFormError('')
+    }
     if (selectionGate.isCurrent(token)) setIsSelecting(false)
   }
 
   function clearSelected() {
+    selectionGate.begin()
+    setIsSelecting(false)
     void create.clearDraft().then((cleared) => {
       if (!cleared) setDropNotice(t('memories.save_in_progress'))
     })
   }
 
-  function onDrop(event: DragEvent<HTMLButtonElement>) {
-    event.preventDefault()
-    setDragActive(false)
-    if (create.isRunning) return
-    void selectFirstFile(event.dataTransfer.files)
+  function startAnother() {
+    selectionGate.begin()
+    setIsSelecting(false)
+    setFormError('')
+    setDropNotice('')
+    void create.clearDraft().then((cleared) => {
+      if (cleared) {
+        form.reset({ ...emptyMemoryForm, memoryDate: todayIsoDate() })
+      } else {
+        setDropNotice(t('memories.save_in_progress'))
+      }
+    })
   }
 
   const draft = create.draft
   const hasPayload = Boolean(draft?.file) || Boolean(draft?.path)
+  const pickerDisabled = create.isRunning || create.saved || !create.canReplace || isSelecting
   const canSave =
     Boolean(draft) &&
     hasPayload &&
@@ -163,19 +207,36 @@ export function MemoryCreateView() {
     !create.saved &&
     !isSelecting &&
     !form.formState.isSubmitting
-  const saveLabel =
-    draft?.outcomeUnknown || draft?.status === 'error'
-      ? t('memories.retry_save')
-      : t('memories.save_memory')
+  const isRetryState = Boolean(draft?.outcomeUnknown || draft?.status === 'error')
+  const submitLabel = resolveSubmitLabel(draft, create.isRunning)
+  const photoStatusText = create.isReconciling
+    ? t('memories.reconciling_status')
+    : draft
+      ? STATUS_LABEL[draft.status]
+      : t('memories.no_photo_selected')
+
+  function onDragOver(event: DragEvent<HTMLElement>) {
+    event.preventDefault()
+    if (pickerDisabled) return
+    setDragActive(true)
+  }
+
+  function onDrop(event: DragEvent<HTMLElement>) {
+    event.preventDefault()
+    setDragActive(false)
+    if (pickerDisabled) return
+    void selectFirstFile(event.dataTransfer.files)
+  }
 
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
         action={
           <Link
-            className="focus-ring rounded-full px-4 py-2 text-sm font-medium text-muted hover:text-foreground"
+            className="focus-ring inline-flex min-h-10 items-center gap-1.5 rounded-full px-4 py-2 text-sm font-medium text-muted hover:text-foreground"
             href="/memories"
           >
+            <Icon name="ArrowLeft" size="sm" />
             {t('memories.back_to_list')}
           </Link>
         }
@@ -183,67 +244,139 @@ export function MemoryCreateView() {
         title={t('memories.add')}
       />
 
-      <div className="grid gap-6 lg:grid-cols-[1fr_1.05fr]">
-        <form
-          className="card-soft flex flex-col gap-4 p-5 sm:p-6"
-          onSubmit={form.handleSubmit(submit)}
-        >
-          <ControlledField
-            control={form.control}
-            isDisabled={create.isFieldsLocked}
-            isRequired
-            label={t('memories.title_label')}
-            name="title"
-            placeholder={t('memories.title_placeholder')}
-          />
-          <ControlledField
-            control={form.control}
-            isDisabled={create.isFieldsLocked}
-            label={t('memories.caption')}
-            name="caption"
-            placeholder={t('memories.caption_placeholder')}
-          />
-          <ControlledField
-            control={form.control}
-            isDisabled={create.isFieldsLocked}
-            label={t('memories.memory_date')}
-            name="memoryDate"
-            type="date"
-          />
+      <form
+        className="card-soft flex flex-col gap-5 p-5 sm:p-6"
+        onSubmit={form.handleSubmit(submit)}
+      >
+        <div className="grid gap-6 lg:grid-cols-[1fr_1.05fr] lg:items-start">
+          <div className="flex min-w-0 flex-col gap-4">
+            <ControlledField
+              control={form.control}
+              isDisabled={create.isFieldsLocked}
+              isRequired
+              label={t('memories.title_label')}
+              name="title"
+              placeholder={t('memories.title_placeholder')}
+            />
+            <ControlledField
+              control={form.control}
+              isDisabled={create.isFieldsLocked}
+              label={t('memories.caption')}
+              name="caption"
+              placeholder={t('memories.caption_placeholder')}
+            />
+            <ControlledField
+              control={form.control}
+              isDisabled={create.isFieldsLocked}
+              label={t('memories.memory_date')}
+              name="memoryDate"
+              type="date"
+            />
+          </div>
 
-          <div className="flex flex-col gap-3">
-            <button
-              className={`flex w-full flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed px-6 py-10 text-center transition-colors disabled:opacity-60 ${
-                dragActive
-                  ? 'border-accent bg-accent-soft/60'
-                  : 'border-border bg-surface-secondary/50'
-              }`}
-              disabled={create.isRunning || create.saved || !create.canReplace || isSelecting}
-              onClick={() => inputRef.current?.click()}
-              onDragLeave={() => setDragActive(false)}
-              onDragOver={(event) => {
-                event.preventDefault()
-                setDragActive(true)
-              }}
-              onDrop={onDrop}
-              type="button"
-            >
-              <span aria-hidden="true" className="text-2xl text-accent-soft-foreground">
-                ＋
+          <fieldset
+            aria-label={t('memories.photo_section_label')}
+            className={`m-0 flex min-w-0 flex-col gap-3 rounded-2xl border p-4 transition-colors ${
+              dragActive
+                ? 'border-accent bg-accent-soft/60'
+                : 'border-border bg-surface-secondary/50'
+            }`}
+            onDragLeave={() => setDragActive(false)}
+            onDragOver={onDragOver}
+            onDrop={onDrop}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-semibold text-foreground">
+                {draft ? t('memories.selected_photo') : t('memories.photo_section_label')}
+              </h2>
+              <span
+                aria-live="polite"
+                className="inline-flex items-center gap-1.5 text-xs text-muted"
+                role="status"
+              >
+                {create.isReconciling || create.isRunning ? <Spinner size="sm" /> : null}
+                <span>{photoStatusText}</span>
               </span>
-              <span className="text-sm font-medium text-foreground">{t('memories.drop_hint')}</span>
-              <span className="text-xs text-muted">{t('memories.upload_hint')}</span>
-              <span className="mt-1 rounded-full border border-border bg-surface px-3 py-1.5 text-xs font-medium text-foreground">
-                {isSelecting
-                  ? t('memories.validating_photo')
-                  : draft
-                    ? t('memories.choose_another')
-                    : t('memories.choose_photos')}
-              </span>
-            </button>
+            </div>
+
+            {draft ? (
+              <div className="flex min-w-0 flex-col gap-3">
+                {draft.previewUrl ? (
+                  <div className="overflow-hidden rounded-xl border border-border bg-surface">
+                    <img
+                      alt={draft.file?.name ?? t('memories.uploaded_photo')}
+                      className="aspect-4/3 w-full object-contain"
+                      src={draft.previewUrl}
+                    />
+                  </div>
+                ) : (
+                  <div className="flex aspect-4/3 w-full flex-col items-center justify-center gap-2 rounded-xl border border-border bg-surface px-4 text-center text-sm text-muted">
+                    <Icon name="Image" size="lg" />
+                    <span>{t('memories.resumed_photo')}</span>
+                  </div>
+                )}
+
+                <span className="min-w-0 truncate text-sm font-medium text-foreground">
+                  {draft.file?.name ?? t('memories.uploaded_photo')}
+                </span>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    isDisabled={pickerDisabled}
+                    onPress={() => inputRef.current?.click()}
+                    size="sm"
+                    variant="secondary"
+                  >
+                    <Icon name="Camera" size="sm" />
+                    {isSelecting ? t('memories.validating_photo') : t('memories.choose_another')}
+                  </Button>
+                  <Button
+                    isDisabled={pickerDisabled}
+                    onPress={clearSelected}
+                    size="sm"
+                    variant="ghost"
+                  >
+                    <Icon name="Trash2" size="sm" />
+                    {t('memories.remove_photo')}
+                  </Button>
+                </div>
+
+                {draft.status === 'error' ? (
+                  <p className="text-xs text-danger-soft-foreground">
+                    {draft.stage === 'save'
+                      ? t('memories.retry_save')
+                      : t('memories.upload_failed')}
+                  </p>
+                ) : null}
+              </div>
+            ) : (
+              <button
+                className="focus-ring flex w-full flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-border bg-surface px-5 py-8 text-center transition-colors hover:border-accent-soft-foreground/40 disabled:opacity-60"
+                disabled={pickerDisabled}
+                onClick={() => inputRef.current?.click()}
+                type="button"
+              >
+                <span
+                  aria-hidden="true"
+                  className="flex size-11 items-center justify-center rounded-2xl bg-accent-soft text-accent-soft-foreground"
+                >
+                  <Icon name="Camera" size="lg" />
+                </span>
+                <span className="text-sm font-medium text-foreground">
+                  {t('memories.drop_hint')}
+                </span>
+                <span className="text-xs text-muted">{t('memories.upload_hint')}</span>
+                <span className="mt-1 inline-flex items-center gap-1.5 rounded-full border border-border bg-surface-secondary px-3 py-1.5 text-xs font-medium text-foreground">
+                  <Icon name="Image" size="sm" />
+                  {isSelecting ? t('memories.validating_photo') : t('memories.choose_photos')}
+                </span>
+              </button>
+            )}
+
             <input
               accept="image/jpeg,image/png,image/webp,image/heic,image/heif"
               className="hidden"
+              multiple
               onChange={(event) => {
                 void selectFirstFile(event.target.files)
                 event.target.value = ''
@@ -251,11 +384,18 @@ export function MemoryCreateView() {
               ref={inputRef}
               type="file"
             />
-          </div>
 
+            <p className="text-xs text-muted">{t('memories.single_photo_rule')}</p>
+            <p className="text-xs text-muted">{t('memories.storage_retention_note')}</p>
+          </fieldset>
+        </div>
+
+        <div className="flex flex-col gap-3 border-t border-border pt-4">
           {create.pendingDraft && draft?.status !== 'saved' ? (
-            <Alert status="accent">
-              <Alert.Indicator />
+            <Alert role="status" status="accent">
+              <Alert.Indicator>
+                <Icon name="CircleAlert" size="sm" />
+              </Alert.Indicator>
               <Alert.Content>
                 <Alert.Description>{t('memories.pending_intent')}</Alert.Description>
               </Alert.Content>
@@ -263,8 +403,10 @@ export function MemoryCreateView() {
           ) : null}
 
           {dropNotice ? (
-            <Alert status="warning">
-              <Alert.Indicator />
+            <Alert role="alert" status="warning">
+              <Alert.Indicator>
+                <Icon name="CircleAlert" size="sm" />
+              </Alert.Indicator>
               <Alert.Content>
                 <Alert.Description>{dropNotice}</Alert.Description>
               </Alert.Content>
@@ -272,8 +414,10 @@ export function MemoryCreateView() {
           ) : null}
 
           {formError ? (
-            <Alert status="warning">
-              <Alert.Indicator />
+            <Alert role="alert" status="warning">
+              <Alert.Indicator>
+                <Icon name="CircleAlert" size="sm" />
+              </Alert.Indicator>
               <Alert.Content>
                 <Alert.Title>{formError}</Alert.Title>
               </Alert.Content>
@@ -281,33 +425,21 @@ export function MemoryCreateView() {
           ) : null}
 
           {draft?.status === 'error' && draft.outcomeUnknown ? (
-            <Alert status="warning">
-              <Alert.Indicator />
+            <Alert role="alert" status="warning">
+              <Alert.Indicator>
+                <Icon name="CircleAlert" size="sm" />
+              </Alert.Indicator>
               <Alert.Content>
                 <Alert.Title>{t('memories.save_outcome_unknown')}</Alert.Title>
               </Alert.Content>
             </Alert>
           ) : null}
 
-          <div className="flex flex-wrap items-center gap-2">
-            <Button isDisabled={!canSave} type="submit">
-              {create.isRunning ? <Spinner color="current" size="sm" /> : null}
-              {create.isRunning ? t('memories.saving_memory') : saveLabel}
-            </Button>
-            {draft?.status === 'error' ? (
-              <Button
-                isDisabled={create.isRunning || isSelecting}
-                onPress={() => void form.handleSubmit(submit)()}
-                variant="secondary"
-              >
-                {t('memories.retry_failed')}
-              </Button>
-            ) : null}
-          </div>
-
           {create.saved ? (
-            <Alert status="success">
-              <Alert.Indicator />
+            <Alert role="status" status="success">
+              <Alert.Indicator>
+                <Icon name="CircleCheck" size="sm" />
+              </Alert.Indicator>
               <Alert.Content>
                 <Alert.Title>{t('memories.created_success')}</Alert.Title>
                 <Alert.Description>{t('memories.saved_one_body')}</Alert.Description>
@@ -316,8 +448,10 @@ export function MemoryCreateView() {
           ) : null}
 
           {draft?.status === 'error' ? (
-            <Alert status="danger">
-              <Alert.Indicator />
+            <Alert role="alert" status="danger">
+              <Alert.Indicator>
+                <Icon name="CircleAlert" size="sm" />
+              </Alert.Indicator>
               <Alert.Content>
                 <Alert.Title>{t('memories.upload_one_failed')}</Alert.Title>
                 <Alert.Description>{t('memories.retry_save')}</Alert.Description>
@@ -325,71 +459,38 @@ export function MemoryCreateView() {
             </Alert>
           ) : null}
 
-          {create.saved ? (
-            <Button fullWidth onPress={clearSelected} variant="secondary">
-              {t('memories.save_another')}
-            </Button>
-          ) : null}
-        </form>
-
-        <div className="card-soft flex flex-col gap-3 p-5 sm:p-6">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-sm font-semibold text-foreground">
-              {t('memories.selected_photo')}
-            </h2>
-            <span className="text-xs text-muted">
-              {draft ? STATUS_LABEL[draft.status] : t('memories.no_photo_selected')}
-            </span>
-          </div>
-
-          {draft ? (
-            <div className="flex flex-col gap-3">
-              {draft.previewUrl ? (
-                <img
-                  alt={draft.file?.name ?? t('memories.uploaded_photo')}
-                  className="aspect-4/3 w-full rounded-2xl object-cover"
-                  src={draft.previewUrl}
-                />
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              aria-busy={create.isRunning || create.isReconciling || undefined}
+              isDisabled={!canSave}
+              isPending={create.isRunning}
+              type="submit"
+            >
+              {create.isRunning ? (
+                <Spinner color="current" size="sm" />
+              ) : isRetryState ? (
+                <Icon name="RefreshCw" size="sm" />
               ) : (
-                <div className="flex aspect-4/3 w-full items-center justify-center rounded-2xl bg-surface-secondary px-4 text-center text-sm text-muted">
-                  {t('memories.resumed_photo')}
-                </div>
+                <Icon name="Plus" size="sm" />
               )}
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="min-w-0 truncate text-sm text-foreground">
-                  {draft.file?.name ?? t('memories.uploaded_photo')}
-                </span>
-                <Button
-                  isDisabled={create.isRunning || create.saved || !create.canReplace}
-                  onPress={clearSelected}
-                  size="sm"
-                  variant="ghost"
-                >
-                  {t('memories.remove_photo')}
-                </Button>
-              </div>
-              {draft.status === 'error' ? (
-                <p className="text-xs text-danger">
-                  {draft.stage === 'save' ? t('memories.retry_save') : t('memories.upload_failed')}
-                </p>
-              ) : null}
-            </div>
-          ) : (
-            <p className="rounded-2xl bg-surface-secondary/60 px-4 py-10 text-center text-sm text-muted">
-              {t('memories.no_photo_selected')}
-            </p>
-          )}
-
-          <p className="text-xs text-muted">{t('memories.single_photo_rule')}</p>
-          <p className="text-xs text-muted">{t('memories.storage_retention_note')}</p>
-
-          {create.saved ? (
-            <Button fullWidth onPress={() => router.push('/memories')} variant="secondary">
-              {t('home.view_memories')}
+              {submitLabel}
             </Button>
-          ) : null}
+
+            {create.saved ? (
+              <>
+                <Button onPress={startAnother} variant="secondary">
+                  <Icon name="Plus" size="sm" />
+                  {t('memories.save_another')}
+                </Button>
+                <Button onPress={() => router.push('/memories')} variant="tertiary">
+                  <Icon name="ArrowLeft" size="sm" />
+                  {t('home.view_memories')}
+                </Button>
+              </>
+            ) : null}
+          </div>
         </div>
-      </div>
+      </form>
     </div>
   )
 }

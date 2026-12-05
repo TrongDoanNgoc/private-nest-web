@@ -1,46 +1,74 @@
 'use client'
 
-import { useState } from 'react'
+import { Button, Spinner } from '@heroui/react'
+import { useEffect, useState } from 'react'
+import { Icon } from '@/components/ui/Icon'
 import { t } from '@/lib/i18n'
 
 type MemoryImageProps = {
   src: string | null | undefined
   alt: string
   className?: string
+  placeholderClassName?: string
+  placeholderLabel?: string
   isRetrying?: boolean
   onRetry?: () => void
+  onLoadStatusChange?: (failed: boolean) => void
 }
 
 export function MemoryImage({
   src,
   alt,
   className,
+  placeholderClassName,
+  placeholderLabel,
   isRetrying = false,
   onRetry,
+  onLoadStatusChange,
 }: MemoryImageProps) {
   const [failedSrc, setFailedSrc] = useState<string | null>(null)
   const failed = Boolean(src) && failedSrc === src
 
+  useEffect(() => {
+    onLoadStatusChange?.(!src || failed)
+  }, [src, failed, onLoadStatusChange])
+
   if (!src || failed) {
+    const label = failed
+      ? t('memories.image_locked')
+      : (placeholderLabel ?? t('memories.image_locked'))
     return (
       <div
-        aria-label={t('memories.image_locked')}
-        className={`flex flex-col items-center justify-center gap-2 bg-surface-secondary text-center text-xs text-muted ${className ?? ''}`}
+        aria-label={label}
+        className={`flex flex-col items-center justify-center gap-2.5 bg-surface-secondary px-4 py-6 text-center text-xs text-muted ${placeholderClassName ?? className ?? ''}`}
         role="img"
       >
-        <span className="px-4">{t('memories.image_locked')}</span>
+        <span
+          aria-hidden="true"
+          className="flex size-10 items-center justify-center rounded-2xl bg-surface text-muted"
+        >
+          <Icon name={failed ? 'CircleAlert' : 'Image'} size="md" />
+        </span>
+        <span className="max-w-xs">{label}</span>
         {onRetry ? (
-          <button
-            className="focus-ring rounded-full border border-border bg-surface px-3 py-1.5 text-xs font-medium text-foreground disabled:opacity-60"
-            disabled={isRetrying}
-            onClick={() => {
+          <Button
+            aria-busy={isRetrying || undefined}
+            isDisabled={isRetrying}
+            isPending={isRetrying}
+            onPress={() => {
               setFailedSrc(null)
               onRetry()
             }}
-            type="button"
+            size="sm"
+            variant="secondary"
           >
+            {isRetrying ? (
+              <Spinner color="current" size="sm" />
+            ) : (
+              <Icon name="RefreshCw" size="sm" />
+            )}
             {isRetrying ? t('memories.image_retrying') : t('memories.image_retry')}
-          </button>
+          </Button>
         ) : null}
       </div>
     )

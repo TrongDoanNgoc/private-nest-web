@@ -3,10 +3,11 @@
 import { Alert, Avatar, Button, Modal, Spinner } from '@heroui/react'
 import { zodResolver } from '@hookform/resolvers/zod'
 import Link from 'next/link'
-import { useRouter } from 'next/navigation'
-import { useEffect, useState } from 'react'
+import { useRouter, useSearchParams } from 'next/navigation'
+import { useEffect, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { ControlledField } from '@/components/ui/ControlledField'
+import { Icon } from '@/components/ui/Icon'
 import { MemoryImage } from '@/components/ui/MemoryImage'
 import { StatePanel } from '@/components/ui/StatePanel'
 import { useCurrentUser } from '@/features/auth/context/CurrentUserContext'
@@ -17,13 +18,38 @@ import {
   type MemoryFormValues,
   memoryFormSchema,
 } from '@/features/memories/schema'
+import type { Memory } from '@/features/memories/types'
 import { toAppError } from '@/lib/errors'
 import { formatDate, formatDateTime, initials } from '@/lib/format'
 import { t } from '@/lib/i18n'
 import { invalidateSignedMediaPaths } from '@/lib/media'
 
-export function MemoryDetailView({ memoryId }: { memoryId: string }) {
+function resolveBackHref(rawFilter: string | null | undefined): string {
+  if (rawFilter === 'mine' || rawFilter === 'partner') {
+    return `/memories?filter=${rawFilter}`
+  }
+  return '/memories'
+}
+
+function savedFormValues(
+  memory: Pick<Memory, 'title' | 'caption' | 'memoryDate'>,
+): MemoryFormValues {
+  return {
+    title: memory.title,
+    caption: memory.caption ?? '',
+    memoryDate: memory.memoryDate ?? '',
+  }
+}
+
+export function MemoryDetailView({
+  memoryId,
+  initialFilter,
+}: {
+  memoryId: string
+  initialFilter?: string
+}) {
   const router = useRouter()
+  const searchParams = useSearchParams()
   const { userId } = useCurrentUser()
   const relationship = useRelationship(userId)
   const memoryQuery = useMemory(memoryId)
@@ -31,22 +57,25 @@ export function MemoryDetailView({ memoryId }: { memoryId: string }) {
   const remove = useDeleteMemory()
   const [editOpen, setEditOpen] = useState(false)
   const [deleteOpen, setDeleteOpen] = useState(false)
+  const [fullImageOpen, setFullImageOpen] = useState(false)
+  const [mediaFailed, setMediaFailed] = useState(false)
+  const fullImageTriggerRef = useRef<HTMLButtonElement>(null)
   const form = useForm<MemoryFormValues>({
     resolver: zodResolver(memoryFormSchema),
     defaultValues: emptyMemoryForm,
   })
 
+  const backHref = resolveBackHref(searchParams.get('filter') ?? initialFilter)
   const memory = memoryQuery.data
   const isOwn = memory?.userId === userId
+  const displayImageUrl = memory?.videoUrl ? null : (memory?.imageUrl ?? memory?.posterUrl ?? null)
+  const canOpenFullImage = Boolean(displayImageUrl) && !mediaFailed
 
   useEffect(() => {
-    if (!memory) return
-    form.reset({
-      title: memory.title,
-      caption: memory.caption ?? '',
-      memoryDate: memory.memoryDate ?? '',
-    })
-  }, [memory, form])
+    if (!canOpenFullImage && fullImageOpen) {
+      setFullImageOpen(false)
+    }
+  }, [canOpenFullImage, fullImageOpen])
 
   if (memoryQuery.isLoading) return <StatePanel status="loading" />
 
@@ -64,7 +93,8 @@ export function MemoryDetailView({ memoryId }: { memoryId: string }) {
     return (
       <StatePanel
         action={
-          <Button onPress={() => router.push('/memories')} size="sm" variant="secondary">
+          <Button onPress={() => router.push(backHref)} size="sm" variant="secondary">
+            <Icon name="ArrowLeft" size="sm" />
             {t('memories.back_to_list')}
           </Button>
         }
@@ -75,10 +105,11 @@ export function MemoryDetailView({ memoryId }: { memoryId: string }) {
     )
   }
 
+  const currentMemory = memory
   const partnerId = relationship.data?.partnerId ?? null
-  const isPartner = Boolean(partnerId && memory.userId === partnerId)
+  const isPartner = Boolean(partnerId && currentMemory.userId === partnerId)
   const creatorName =
-    memory.creatorDisplayName ?? (isOwn ? t('common.you') : t('memories.creator_unknown'))
+    currentMemory.creatorDisplayName ?? (isOwn ? t('common.you') : t('memories.creator_unknown'))
   const shareLabel = isOwn
     ? t('memories.owned_by_you')
     : isPartner
@@ -86,30 +117,73 @@ export function MemoryDetailView({ memoryId }: { memoryId: string }) {
       : t('memories.shared_by', { name: creatorName })
 
   function retryMedia() {
-    if (!memory) return
     invalidateSignedMediaPaths(
-      [memory.photoPath, memory.videoPath, memory.posterPath].filter((path): path is string =>
-        Boolean(path),
+      [currentMemory.photoPath, currentMemory.videoPath, currentMemory.posterPath].filter(
+        (path): path is string => Boolean(path),
       ),
     )
     void memoryQuery.refetch()
+  }
+
+  function openEditModal() {
+    update.reset()
+    form.reset(savedFormValues(currentMemory))
+    setEditOpen(true)
+  }
+
+  function handleEditOpenChange(nextOpen: boolean) {
+    if (!nextOpen) {
+      if (update.isPending) return
+      setEditOpen(false)
+      update.reset()
+      form.reset(savedFormValues(currentMemory))
+      return
+    }
+    openEditModal()
+  }
+
+  function openDeleteModal() {
+    remove.reset()
+    setDeleteOpen(true)
+  }
+
+  function handleDeleteOpenChange(nextOpen: boolean) {
+    if (!nextOpen) {
+      if (remove.isPending) return
+      setDeleteOpen(false)
+      remove.reset()
+      return
+    }
+    openDeleteModal()
+  }
+
+  function handleFullImageOpenChange(nextOpen: boolean) {
+    setFullImageOpen(nextOpen)
+    if (!nextOpen) {
+      requestAnimationFrame(() => {
+        fullImageTriggerRef.current?.focus()
+      })
+    }
   }
 
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Link
-          className="focus-ring rounded-full px-3 py-1.5 text-sm font-medium text-muted hover:text-foreground"
-          href="/memories"
+          className="focus-ring inline-flex min-h-10 items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium text-muted hover:text-foreground"
+          href={backHref}
         >
-          ← {t('memories.back_to_list')}
+          <Icon name="ArrowLeft" size="sm" />
+          {t('memories.back_to_list')}
         </Link>
         {isOwn ? (
-          <div className="flex gap-2">
-            <Button onPress={() => setEditOpen(true)} size="sm" variant="secondary">
+          <div className="flex flex-wrap gap-2">
+            <Button onPress={openEditModal} size="sm" variant="secondary">
+              <Icon name="Pencil" size="sm" />
               {t('common.edit')}
             </Button>
-            <Button onPress={() => setDeleteOpen(true)} size="sm" variant="danger-soft">
+            <Button onPress={openDeleteModal} size="sm" variant="danger-soft">
+              <Icon name="Trash2" size="sm" />
               {t('common.delete')}
             </Button>
           </div>
@@ -117,7 +191,7 @@ export function MemoryDetailView({ memoryId }: { memoryId: string }) {
       </div>
 
       <div className="grid gap-6 lg:grid-cols-[1.15fr_0.85fr]">
-        <div className="flex flex-col gap-3">
+        <div className="flex min-w-0 flex-col gap-3">
           {memory.videoUrl ? (
             <video
               className="w-full rounded-3xl bg-black shadow-sm"
@@ -128,17 +202,43 @@ export function MemoryDetailView({ memoryId }: { memoryId: string }) {
               src={memory.videoUrl}
             />
           ) : (
-            <MemoryImage
-              alt={memory.title}
-              className="aspect-4/3 w-full rounded-3xl object-cover shadow-sm"
-              isRetrying={memoryQuery.isFetching}
-              onRetry={retryMedia}
-              src={memory.imageUrl ?? memory.posterUrl}
-            />
+            <div className="flex flex-col gap-3">
+              <div className="overflow-hidden rounded-3xl bg-surface-secondary shadow-sm">
+                <MemoryImage
+                  alt={memory.title}
+                  className="max-h-[30rem] w-full object-contain"
+                  isRetrying={memoryQuery.isFetching}
+                  onLoadStatusChange={setMediaFailed}
+                  onRetry={retryMedia}
+                  placeholderClassName="aspect-4/3 w-full"
+                  placeholderLabel={
+                    memory.photoPath
+                      ? t('memories.image_locked')
+                      : t('memories.no_image_placeholder')
+                  }
+                  src={displayImageUrl}
+                />
+              </div>
+              {canOpenFullImage ? (
+                <div className="flex justify-end">
+                  <Button
+                    onPress={() => setFullImageOpen(true)}
+                    ref={fullImageTriggerRef}
+                    size="sm"
+                    variant="secondary"
+                  >
+                    <Icon name="Image" size="sm" />
+                    {t('memories.view_full_image')}
+                  </Button>
+                </div>
+              ) : null}
+            </div>
           )}
           {memory.photoPath && !memory.imageUrl ? (
-            <Alert status="warning">
-              <Alert.Indicator />
+            <Alert role="alert" status="warning">
+              <Alert.Indicator>
+                <Icon name="CircleAlert" size="sm" />
+              </Alert.Indicator>
               <Alert.Content>
                 <Alert.Title>{t('memories.permission_denied_title')}</Alert.Title>
                 <Alert.Description>{t('memories.permission_denied_body')}</Alert.Description>
@@ -147,18 +247,22 @@ export function MemoryDetailView({ memoryId }: { memoryId: string }) {
           ) : null}
         </div>
 
-        <div className="card-soft flex flex-col gap-5 p-5 sm:p-6">
-          <div className="flex flex-col gap-2">
+        <div className="card-soft flex min-w-0 flex-col gap-5 p-5 sm:p-6">
+          <div className="flex min-w-0 flex-col gap-2">
             <h1 className="text-2xl font-semibold tracking-tight text-foreground">
               {memory.title}
             </h1>
             <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
-              <span>{formatDate(memory.memoryDate ?? memory.createdAt)}</span>
+              <span className="inline-flex items-center gap-1">
+                <Icon name="Calendar" size="sm" />
+                <span>{formatDate(memory.memoryDate ?? memory.createdAt)}</span>
+              </span>
               <span aria-hidden="true">·</span>
               <span>{t('memories.updated_at', { date: formatDateTime(memory.updatedAt) })}</span>
             </div>
-            <span className="w-fit rounded-full bg-accent-soft/70 px-3 py-1 text-xs font-medium text-accent-soft-foreground">
-              {shareLabel}
+            <span className="inline-flex w-fit max-w-full items-center gap-1.5 rounded-full bg-accent-soft/70 px-3 py-1 text-xs font-medium text-accent-soft-foreground">
+              <Icon name={isOwn ? 'User' : 'Heart'} size="sm" />
+              <span className="truncate">{shareLabel}</span>
             </span>
             <p className="text-xs text-muted">{t('memories.visibility_note')}</p>
           </div>
@@ -171,8 +275,8 @@ export function MemoryDetailView({ memoryId }: { memoryId: string }) {
             <p className="text-sm text-muted">{t('memories.caption_placeholder')}</p>
           )}
 
-          <div className="mt-auto flex items-center gap-3 border-t border-border pt-4">
-            <Avatar className="size-9">
+          <div className="mt-auto flex min-w-0 items-center gap-3 border-t border-border pt-4">
+            <Avatar className="size-9 shrink-0">
               {memory.creatorAvatarUrl ? (
                 <Avatar.Image alt={creatorName} src={memory.creatorAvatarUrl} />
               ) : null}
@@ -180,15 +284,17 @@ export function MemoryDetailView({ memoryId }: { memoryId: string }) {
                 {initials(memory.creatorDisplayName, creatorName)}
               </Avatar.Fallback>
             </Avatar>
-            <div className="flex flex-col">
+            <div className="flex min-w-0 flex-col">
               <span className="text-xs text-muted">{t('memories.created_by')}</span>
-              <span className="text-sm font-medium text-foreground">{creatorName}</span>
+              <span className="truncate text-sm font-medium text-foreground">{creatorName}</span>
             </div>
           </div>
 
           {!isOwn ? (
-            <Alert status="default">
-              <Alert.Indicator />
+            <Alert role="status" status="default">
+              <Alert.Indicator>
+                <Icon name="CircleAlert" size="sm" />
+              </Alert.Indicator>
               <Alert.Content>
                 <Alert.Description>{t('memories.read_only_partner')}</Alert.Description>
               </Alert.Content>
@@ -197,10 +303,47 @@ export function MemoryDetailView({ memoryId }: { memoryId: string }) {
         </div>
       </div>
 
-      <Modal.Backdrop isOpen={editOpen} onOpenChange={setEditOpen}>
+      <Modal.Backdrop
+        isOpen={fullImageOpen && canOpenFullImage}
+        onOpenChange={handleFullImageOpenChange}
+        variant="blur"
+      >
+        <Modal.Container placement="center" size="full">
+          <Modal.Dialog className="flex h-dvh max-h-dvh w-full max-w-none flex-col gap-3 rounded-none bg-overlay/95 p-3 sm:p-6">
+            <Modal.Header className="flex shrink-0 flex-row items-center justify-between gap-3 p-0">
+              <Modal.Heading className="min-w-0 truncate text-base font-semibold text-foreground">
+                {t('memories.full_image_title', { title: memory.title })}
+              </Modal.Heading>
+              <Button
+                className="min-h-11 min-w-11 shrink-0"
+                onPress={() => handleFullImageOpenChange(false)}
+                variant="secondary"
+              >
+                <Icon name="X" size="md" />
+                <span>{t('memories.close_full_image')}</span>
+              </Button>
+            </Modal.Header>
+            <Modal.Body className="flex min-h-0 flex-1 items-center justify-center overflow-hidden p-0">
+              {displayImageUrl ? (
+                <img
+                  alt={memory.title}
+                  className="block h-auto max-h-full w-auto max-w-full rounded-xl object-contain"
+                  decoding="async"
+                  loading="eager"
+                  src={displayImageUrl}
+                />
+              ) : null}
+            </Modal.Body>
+          </Modal.Dialog>
+        </Modal.Container>
+      </Modal.Backdrop>
+
+      <Modal.Backdrop isOpen={editOpen} onOpenChange={handleEditOpenChange}>
         <Modal.Container>
           <Modal.Dialog className="sm:max-w-lg">
-            <Modal.CloseTrigger />
+            <Modal.CloseTrigger aria-label={t('memories.edit_close')} className="size-11">
+              <Icon name="X" size="md" />
+            </Modal.CloseTrigger>
             <Modal.Header>
               <Modal.Heading>{t('memories.edit_title')}</Modal.Heading>
             </Modal.Header>
@@ -208,6 +351,7 @@ export function MemoryDetailView({ memoryId }: { memoryId: string }) {
               <form
                 className="flex flex-col gap-4"
                 onSubmit={form.handleSubmit((values) => {
+                  if (update.isPending) return
                   update.mutate(
                     {
                       memoryId,
@@ -217,57 +361,84 @@ export function MemoryDetailView({ memoryId }: { memoryId: string }) {
                         memoryDate: values.memoryDate || null,
                       },
                     },
-                    { onSuccess: () => setEditOpen(false) },
+                    {
+                      onSuccess: () => {
+                        setEditOpen(false)
+                        update.reset()
+                      },
+                    },
                   )
                 })}
               >
                 <ControlledField
                   control={form.control}
+                  isDisabled={update.isPending}
                   isRequired
                   label={t('memories.title_label')}
                   name="title"
                 />
                 <ControlledField
                   control={form.control}
+                  isDisabled={update.isPending}
                   label={t('memories.caption')}
                   name="caption"
                 />
                 <ControlledField
                   control={form.control}
+                  isDisabled={update.isPending}
                   label={t('memories.memory_date')}
                   name="memoryDate"
                   type="date"
                 />
                 {update.isError ? (
-                  <Alert status="danger">
-                    <Alert.Indicator />
+                  <Alert role="alert" status="danger">
+                    <Alert.Indicator>
+                      <Icon name="CircleAlert" size="sm" />
+                    </Alert.Indicator>
                     <Alert.Content>
                       <Alert.Title>{t('common.error_title')}</Alert.Title>
                     </Alert.Content>
                   </Alert>
                 ) : null}
-                <Button isDisabled={update.isPending} type="submit">
-                  {update.isPending ? <Spinner color="current" size="sm" /> : null}
-                  {update.isPending ? t('common.saving') : t('common.save')}
-                </Button>
+                <div className="flex flex-wrap justify-end gap-2 pt-2">
+                  <Button
+                    isDisabled={update.isPending}
+                    onPress={() => handleEditOpenChange(false)}
+                    variant="secondary"
+                  >
+                    {t('common.cancel')}
+                  </Button>
+                  <Button
+                    aria-busy={update.isPending || undefined}
+                    isPending={update.isPending}
+                    type="submit"
+                  >
+                    {update.isPending ? <Spinner color="current" size="sm" /> : null}
+                    {update.isPending ? t('common.saving') : t('common.save')}
+                  </Button>
+                </div>
               </form>
             </Modal.Body>
           </Modal.Dialog>
         </Modal.Container>
       </Modal.Backdrop>
 
-      <Modal.Backdrop isOpen={deleteOpen} onOpenChange={setDeleteOpen}>
+      <Modal.Backdrop isOpen={deleteOpen} onOpenChange={handleDeleteOpenChange}>
         <Modal.Container>
           <Modal.Dialog className="sm:max-w-md">
-            <Modal.CloseTrigger />
+            <Modal.CloseTrigger aria-label={t('memories.delete_close')} className="size-11">
+              <Icon name="X" size="md" />
+            </Modal.CloseTrigger>
             <Modal.Header>
               <Modal.Heading>{t('memories.delete_title')}</Modal.Heading>
             </Modal.Header>
             <Modal.Body>
               <p className="text-sm text-muted">{t('memories.delete_body')}</p>
               {remove.isError ? (
-                <Alert status="danger">
-                  <Alert.Indicator />
+                <Alert role="alert" status="danger">
+                  <Alert.Indicator>
+                    <Icon name="CircleAlert" size="sm" />
+                  </Alert.Indicator>
                   <Alert.Content>
                     <Alert.Title>{t('common.error_title')}</Alert.Title>
                     <Alert.Description>{toAppError(remove.error).message}</Alert.Description>
@@ -276,19 +447,25 @@ export function MemoryDetailView({ memoryId }: { memoryId: string }) {
               ) : null}
             </Modal.Body>
             <Modal.Footer>
-              <Button slot="close" variant="secondary">
+              <Button isDisabled={remove.isPending} slot="close" variant="secondary">
                 {t('common.cancel')}
               </Button>
               <Button
-                isDisabled={remove.isPending}
-                onPress={() =>
+                aria-busy={remove.isPending || undefined}
+                isPending={remove.isPending}
+                onPress={() => {
+                  if (remove.isPending) return
                   remove.mutate(memoryId, {
-                    onSuccess: () => router.push('/memories'),
+                    onSuccess: () => router.push(backHref),
                   })
-                }
+                }}
                 variant="danger"
               >
-                {remove.isPending ? <Spinner color="current" size="sm" /> : null}
+                {remove.isPending ? (
+                  <Spinner color="current" size="sm" />
+                ) : (
+                  <Icon name="Trash2" size="sm" />
+                )}
                 {t('memories.delete_confirm')}
               </Button>
             </Modal.Footer>

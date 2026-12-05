@@ -279,6 +279,21 @@ const vi = {
   'memories.status_error': 'Lỗi',
   'memories.remove_photo': 'Bỏ ảnh',
   'memories.upload_hint': 'Ảnh JPG, PNG, WebP hoặc HEIC, tối đa 20 MB.',
+  'memories.filter_label': 'Lọc kỷ niệm theo người tạo',
+  'memories.filter_empty_title': 'Không có kỷ niệm trong mục này',
+  'memories.filter_empty_mine_body':
+    'Bạn chưa lưu kỷ niệm nào. Xem tất cả hoặc thêm một khoảnh khắc mới.',
+  'memories.filter_empty_partner_body':
+    'Người ấy chưa chia sẻ kỷ niệm nào. Quay lại xem tất cả kỷ niệm nhé.',
+  'memories.filter_show_all': 'Về Tất cả',
+  'memories.view_full_image': 'Xem toàn ảnh',
+  'memories.full_image_title': 'Xem toàn ảnh: {title}',
+  'memories.close_full_image': 'Đóng ảnh',
+  'memories.reconciling_status': 'Đang kiểm tra bản lưu trước…',
+  'memories.photo_section_label': 'Ảnh kỷ niệm',
+  'memories.no_image_placeholder': 'Chưa có ảnh',
+  'memories.edit_close': 'Đóng hộp thoại sửa',
+  'memories.delete_close': 'Đóng hộp thoại xoá',
 
   'account.title': 'Tài khoản',
   'account.subtitle': 'Hồ sơ, bảo mật và lời mời của bạn.',
