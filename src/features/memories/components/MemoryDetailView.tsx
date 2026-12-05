@@ -2,9 +2,17 @@
 
 import { Alert, Avatar, Button, Modal, Spinner } from '@heroui/react'
 import { zodResolver } from '@hookform/resolvers/zod'
+import { animate, useReducedMotion } from 'motion/react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { useEffect, useRef, useState } from 'react'
+import {
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 import { useForm } from 'react-hook-form'
 import { ControlledField } from '@/components/ui/ControlledField'
 import { Icon } from '@/components/ui/Icon'
@@ -23,6 +31,64 @@ import { toAppError } from '@/lib/errors'
 import { formatDate, formatDateTime, initials } from '@/lib/format'
 import { t } from '@/lib/i18n'
 import { invalidateSignedMediaPaths } from '@/lib/media'
+
+const VIEWER_IMAGE_TRANSITION = {
+  duration: 0.18,
+  ease: [0.22, 1, 0.36, 1] as [number, number, number, number],
+}
+
+function subscribeReducedMotion(onStoreChange: () => void) {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return () => undefined
+  }
+  const mediaQuery = window.matchMedia('(prefers-reduced-motion: reduce)')
+  mediaQuery.addEventListener('change', onStoreChange)
+  return () => mediaQuery.removeEventListener('change', onStoreChange)
+}
+
+function getReducedMotionSnapshot(): boolean | null {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return null
+  }
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches
+}
+
+function getReducedMotionServerSnapshot(): boolean | null {
+  return null
+}
+
+function ViewerImageBody({
+  children,
+  className,
+  openCount,
+  shouldReduceMotion,
+}: {
+  children: ReactNode
+  className: string
+  openCount: number
+  shouldReduceMotion: boolean
+}) {
+  const bodyRef = useRef<HTMLDivElement>(null)
+  const shouldReduceMotionRef = useRef(shouldReduceMotion)
+  shouldReduceMotionRef.current = shouldReduceMotion
+
+  useLayoutEffect(() => {
+    if (shouldReduceMotionRef.current || openCount === 0) return
+    const image = bodyRef.current?.querySelector<HTMLImageElement>(':scope > img')
+    if (!image) return
+
+    const controls = animate(image, { opacity: [0, 1], scale: [0.97, 1] }, VIEWER_IMAGE_TRANSITION)
+    return () => {
+      controls.stop()
+    }
+  }, [openCount])
+
+  return (
+    <Modal.Body className={className} ref={bodyRef}>
+      {children}
+    </Modal.Body>
+  )
+}
 
 function resolveBackHref(rawFilter: string | null | undefined): string {
   if (rawFilter === 'mine' || rawFilter === 'partner') {
@@ -58,8 +124,16 @@ export function MemoryDetailView({
   const [editOpen, setEditOpen] = useState(false)
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [fullImageOpen, setFullImageOpen] = useState(false)
+  const [fullImageOpenCount, setFullImageOpenCount] = useState(0)
   const [mediaFailed, setMediaFailed] = useState(false)
   const fullImageTriggerRef = useRef<HTMLButtonElement>(null)
+  const motionReducedPreference = useReducedMotion()
+  const liveReducedMotion = useSyncExternalStore(
+    subscribeReducedMotion,
+    getReducedMotionSnapshot,
+    getReducedMotionServerSnapshot,
+  )
+  const shouldReduceMotion = liveReducedMotion ?? Boolean(motionReducedPreference)
   const form = useForm<MemoryFormValues>({
     resolver: zodResolver(memoryFormSchema),
     defaultValues: emptyMemoryForm,
@@ -167,6 +241,9 @@ export function MemoryDetailView({
   }
 
   function handleFullImageOpenChange(nextOpen: boolean) {
+    if (nextOpen) {
+      setFullImageOpenCount((count) => count + 1)
+    }
     setFullImageOpen(nextOpen)
     if (!nextOpen) {
       requestAnimationFrame(() => {
@@ -231,7 +308,7 @@ export function MemoryDetailView({
               {canOpenFullImage ? (
                 <div className="flex justify-end">
                   <Button
-                    onPress={() => setFullImageOpen(true)}
+                    onPress={() => handleFullImageOpenChange(true)}
                     ref={fullImageTriggerRef}
                     size="sm"
                     variant="secondary"
@@ -332,7 +409,11 @@ export function MemoryDetailView({
                 <span>{t('memories.close_full_image')}</span>
               </Button>
             </Modal.Header>
-            <Modal.Body className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 overflow-hidden p-0">
+            <ViewerImageBody
+              className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 overflow-hidden p-0"
+              openCount={fullImageOpenCount}
+              shouldReduceMotion={shouldReduceMotion}
+            >
               <MemoryImage
                 alt={currentMemory.title}
                 className="block h-auto max-h-full w-auto max-w-full rounded-xl object-contain"
@@ -357,7 +438,7 @@ export function MemoryDetailView({
                   </Alert.Content>
                 </Alert>
               ) : null}
-            </Modal.Body>
+            </ViewerImageBody>
           </Modal.Dialog>
         </Modal.Container>
       </Modal.Backdrop>

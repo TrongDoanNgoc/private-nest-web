@@ -342,6 +342,11 @@ Source: `src/app/globals.css:38, 42, 137-143`; radius mapping in
 - Use motion to clarify state changes only. Existing patterns are short
   `transition-colors`/`transition-transform` with `hover:-translate-y-0.5` or a
   `scale-[1.02]` media zoom; do not animate layout or add decorative loops.
+- Component-local Motion entrances (full-screen memory image open and accepted
+  local photo preview) animate only `opacity` and `scale` briefly on the media
+  element, leave HeroUI overlays and controls in charge of focus and dismissal,
+  and disable all added effects (including opacity tweens) under
+  `prefers-reduced-motion: reduce`.
 
 Source: `src/app/globals.css:90-156`.
 

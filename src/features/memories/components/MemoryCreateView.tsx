@@ -2,9 +2,10 @@
 
 import { Alert, Button, Spinner } from '@heroui/react'
 import { zodResolver } from '@hookform/resolvers/zod'
+import { motion, useReducedMotion } from 'motion/react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { type DragEvent, useEffect, useRef, useState } from 'react'
+import { type DragEvent, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useForm } from 'react-hook-form'
 import { ControlledField } from '@/components/ui/ControlledField'
 import { Icon } from '@/components/ui/Icon'
@@ -29,6 +30,31 @@ import {
 import { createSelectionGate, resolveFirstMemoryFlag } from '@/features/memories/utils/writeGuards'
 import { todayIsoDate } from '@/lib/format'
 import { t } from '@/lib/i18n'
+
+const PREVIEW_IMAGE_TRANSITION = {
+  duration: 0.18,
+  ease: [0.22, 1, 0.36, 1] as [number, number, number, number],
+}
+
+function subscribeReducedMotion(onStoreChange: () => void) {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return () => undefined
+  }
+  const mediaQuery = window.matchMedia('(prefers-reduced-motion: reduce)')
+  mediaQuery.addEventListener('change', onStoreChange)
+  return () => mediaQuery.removeEventListener('change', onStoreChange)
+}
+
+function getReducedMotionSnapshot(): boolean | null {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return null
+  }
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches
+}
+
+function getReducedMotionServerSnapshot(): boolean | null {
+  return null
+}
 
 const STATUS_LABEL: Record<PhotoSaveStatus, string> = {
   idle: t('memories.status_pending'),
@@ -82,6 +108,14 @@ export function MemoryCreateView() {
   const [formError, setFormError] = useState('')
   const [dropNotice, setDropNotice] = useState('')
   const [isSelecting, setIsSelecting] = useState(false)
+  const [acceptedPreviewCount, setAcceptedPreviewCount] = useState(0)
+  const motionReducedPreference = useReducedMotion()
+  const liveReducedMotion = useSyncExternalStore(
+    subscribeReducedMotion,
+    getReducedMotionSnapshot,
+    getReducedMotionServerSnapshot,
+  )
+  const shouldReduceMotion = liveReducedMotion ?? Boolean(motionReducedPreference)
   const form = useForm<MemoryFormValues>({
     resolver: zodResolver(memoryFormSchema),
     defaultValues: { ...emptyMemoryForm, memoryDate: todayIsoDate() },
@@ -92,6 +126,7 @@ export function MemoryCreateView() {
     previousUserIdRef.current = userId
     selectionGate.begin()
     setIsSelecting(false)
+    setAcceptedPreviewCount(0)
     setFormError('')
     setDropNotice('')
     form.reset({ ...emptyMemoryForm, memoryDate: todayIsoDate() })
@@ -169,6 +204,7 @@ export function MemoryCreateView() {
     if (!applied) {
       setDropNotice(t('memories.save_in_progress'))
     } else {
+      setAcceptedPreviewCount((count) => count + 1)
       setFormError('')
     }
     if (selectionGate.isCurrent(token)) setIsSelecting(false)
@@ -197,6 +233,7 @@ export function MemoryCreateView() {
   }
 
   const draft = create.draft
+  const shouldAnimatePreview = !shouldReduceMotion && acceptedPreviewCount > 0
   const hasPayload = Boolean(draft?.file) || Boolean(draft?.path)
   const pickerDisabled = create.isRunning || create.saved || !create.canReplace || isSelecting
   const canSave =
@@ -303,10 +340,14 @@ export function MemoryCreateView() {
               <div className="flex min-w-0 flex-col gap-3">
                 {draft.previewUrl ? (
                   <div className="overflow-hidden rounded-xl border border-border bg-surface">
-                    <img
+                    <motion.img
                       alt={draft.file?.name ?? t('memories.uploaded_photo')}
+                      animate={{ opacity: 1, scale: 1 }}
                       className="aspect-4/3 w-full object-contain"
+                      initial={shouldAnimatePreview ? { opacity: 0, scale: 0.98 } : false}
+                      key={`${acceptedPreviewCount}:${draft.previewUrl}`}
                       src={draft.previewUrl}
+                      transition={shouldAnimatePreview ? PREVIEW_IMAGE_TRANSITION : { duration: 0 }}
                     />
                   </div>
                 ) : (
