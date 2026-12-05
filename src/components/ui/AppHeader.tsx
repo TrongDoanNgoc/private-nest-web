@@ -36,6 +36,17 @@ export function AppHeader() {
   const [openPath, setOpenPath] = useState<string | null>(null)
   const mobileMenuId = useId()
   const menuToggleRef = useRef<HTMLButtonElement>(null)
+  const signOutInFlightRef = useRef(false)
+
+  function handleSignOut() {
+    if (signOutInFlightRef.current || signOut.isPending) return
+    signOutInFlightRef.current = true
+    signOut.mutate(undefined, {
+      onSettled: () => {
+        signOutInFlightRef.current = false
+      },
+    })
+  }
 
   const menuOpen = openPath === pathname
   const displayName = profile?.fullName ?? email ?? t('common.you')
@@ -129,7 +140,7 @@ export function AppHeader() {
             className="hidden md:inline-flex"
             isDisabled={signOut.isPending}
             isPending={signOut.isPending}
-            onPress={() => signOut.mutate()}
+            onPress={handleSignOut}
             size="sm"
             variant="ghost"
           >
@@ -206,7 +217,7 @@ export function AppHeader() {
               isPending={signOut.isPending}
               onPress={() => {
                 setOpenPath(null)
-                signOut.mutate()
+                handleSignOut()
               }}
               size="sm"
               variant="ghost"

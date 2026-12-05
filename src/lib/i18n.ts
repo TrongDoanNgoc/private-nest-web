@@ -316,8 +316,7 @@ const vi = {
   'account.update_password': 'Đổi mật khẩu',
   'account.password_updated': 'Đã đổi mật khẩu.',
   'account.session_section': 'Phiên đăng nhập',
-  'account.session_body':
-    'Đăng xuất khỏi trình duyệt này. Kỷ niệm và dữ liệu trên điện thoại vẫn được giữ nguyên.',
+  'account.session_body': 'Đăng xuất khỏi tài khoản. Kỷ niệm và dữ liệu của bạn vẫn được lưu.',
   'account.sign_out': 'Đăng xuất',
   'account.signed_out': 'Bạn đã đăng xuất.',
   'account.invite_section': 'Lời mời ghép đôi',

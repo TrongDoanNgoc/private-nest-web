@@ -36,6 +36,17 @@ export function AccountView() {
   const signOut = useSignOut()
   const profileSubmittingRef = useRef(false)
   const passwordSubmittingRef = useRef(false)
+  const signOutInFlightRef = useRef(false)
+
+  function handleSignOut() {
+    if (signOutInFlightRef.current || signOut.isPending) return
+    signOutInFlightRef.current = true
+    signOut.mutate(undefined, {
+      onSettled: () => {
+        signOutInFlightRef.current = false
+      },
+    })
+  }
 
   const profileForm = useForm<ProfileFormValues>({
     resolver: zodResolver(profileSchema),
@@ -322,7 +333,7 @@ export function AccountView() {
             className="w-fit"
             isDisabled={signOut.isPending}
             isPending={signOut.isPending}
-            onPress={() => signOut.mutate()}
+            onPress={handleSignOut}
             variant="danger-soft"
           >
             {signOut.isPending ? (

@@ -36,19 +36,26 @@ export function InviteLinkCard({ showTitle = true }: InviteLinkCardProps) {
   const createInvite = useCreateInvite()
   const [origin, setOrigin] = useState('')
   const [copyFeedback, setCopyFeedback] = useState<CopyFeedback>(null)
+  const [copyingKind, setCopyingKind] = useState<'web' | 'app' | null>(null)
   const webInputId = useId()
   const appInputId = useId()
   const webInputRef = useRef<HTMLInputElement>(null)
   const appInputRef = useRef<HTMLInputElement>(null)
+  const mountedRef = useRef(true)
   const copyTimerRef = useRef<number | null>(null)
+  const copyInFlightRef = useRef(false)
+  const copySeqRef = useRef(0)
   const createInFlightRef = useRef(false)
   const roleInFlightRef = useRef(false)
 
   useEffect(() => {
+    mountedRef.current = true
     setOrigin(getSiteOrigin())
     return () => {
+      mountedRef.current = false
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current)
+        copyTimerRef.current = null
       }
     }
   }, [])
@@ -60,7 +67,10 @@ export function InviteLinkCard({ showTitle = true }: InviteLinkCardProps) {
   const roleReady = Boolean(role)
 
   async function copy(value: string, kind: 'web' | 'app') {
-    if (!value) return
+    if (!value || copyInFlightRef.current) return
+    copyInFlightRef.current = true
+    const seq = ++copySeqRef.current
+    setCopyingKind(kind)
     if (copyTimerRef.current !== null) {
       window.clearTimeout(copyTimerRef.current)
       copyTimerRef.current = null
@@ -70,8 +80,14 @@ export function InviteLinkCard({ showTitle = true }: InviteLinkCardProps) {
         throw new Error('clipboard_unavailable')
       }
       await navigator.clipboard.writeText(value)
+      if (!mountedRef.current || copySeqRef.current !== seq) return
       setCopyFeedback({ kind, status: 'copied' })
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current)
+      }
       copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null
+        if (!mountedRef.current || copySeqRef.current !== seq) return
         setCopyFeedback((current) =>
           current?.status === 'copied' && current.kind === kind ? null : current,
         )
@@ -82,10 +98,18 @@ export function InviteLinkCard({ showTitle = true }: InviteLinkCardProps) {
         format: kind === 'web' ? 'web_link' : 'deep_link',
       })
     } catch {
+      if (!mountedRef.current || copySeqRef.current !== seq) return
       setCopyFeedback({ kind, status: 'failed' })
       const input = kind === 'web' ? webInputRef.current : appInputRef.current
       input?.focus()
       input?.select()
+    } finally {
+      if (copySeqRef.current === seq) {
+        copyInFlightRef.current = false
+        if (mountedRef.current) {
+          setCopyingKind(null)
+        }
+      }
     }
   }
 
@@ -237,11 +261,18 @@ export function InviteLinkCard({ showTitle = true }: InviteLinkCardProps) {
               value={webLink}
             />
             <Button
+              aria-busy={copyingKind === 'web' || undefined}
               className="w-full shrink-0 sm:w-auto"
+              isDisabled={copyingKind === 'app'}
+              isPending={copyingKind === 'web'}
               onPress={() => void copy(webLink, 'web')}
               variant="primary"
             >
-              <Icon name={webCopied ? 'Check' : 'Copy'} size="md" />
+              {copyingKind === 'web' ? (
+                <Spinner color="current" size="sm" />
+              ) : (
+                <Icon name={webCopied ? 'Check' : 'Copy'} size="md" />
+              )}
               <span>{webCopied ? t('invite.web_link_copied') : t('invite.copy_link')}</span>
             </Button>
           </div>
@@ -266,12 +297,19 @@ export function InviteLinkCard({ showTitle = true }: InviteLinkCardProps) {
               value={appLink}
             />
             <Button
+              aria-busy={copyingKind === 'app' || undefined}
               className="w-full shrink-0 sm:w-auto"
+              isDisabled={copyingKind === 'web'}
+              isPending={copyingKind === 'app'}
               onPress={() => void copy(appLink, 'app')}
               size="sm"
               variant="secondary"
             >
-              <Icon name={appCopied ? 'Check' : 'Copy'} size="sm" />
+              {copyingKind === 'app' ? (
+                <Spinner color="current" size="sm" />
+              ) : (
+                <Icon name={appCopied ? 'Check' : 'Copy'} size="sm" />
+              )}
               <span>{appCopied ? t('invite.app_link_copied') : t('invite.copy_app_link')}</span>
             </Button>
           </div>
