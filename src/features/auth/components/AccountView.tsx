@@ -17,6 +17,7 @@ import {
   useUpdateDisplayName,
 } from '@/features/auth/hooks/useAuthMutations'
 import { useProfile, useRelationship } from '@/features/auth/hooks/useProfile'
+import { resolveRelationshipState } from '@/features/auth/relationship.logic'
 import {
   type ChangePasswordFormValues,
   changePasswordSchema,
@@ -76,7 +77,7 @@ export function AccountView() {
 
   const displayName = profile.data?.fullName ?? email ?? t('common.you')
   const accountEmail = profile.data?.email ?? email ?? ''
-  const hasPartner = Boolean(relationship.data)
+  const relationshipState = resolveRelationshipState(relationship)
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
@@ -274,34 +275,45 @@ export function AccountView() {
         </section>
       </div>
 
-      <section className="flex min-w-0 flex-col gap-4">
-        <div className="flex min-w-0 items-start gap-3">
-          <span
-            aria-hidden="true"
-            className="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-accent-soft text-accent-soft-foreground"
-          >
-            <Icon name="Link" size="md" />
-          </span>
-          <div className="flex min-w-0 flex-col gap-1">
-            <h2 className="text-lg font-semibold text-foreground">{t('account.invite_section')}</h2>
-            <p className="text-sm text-muted">{t('account.invite_body')}</p>
-          </div>
-        </div>
-        {hasPartner ? (
-          <div className="card-soft flex min-w-0 flex-wrap items-center justify-between gap-3 p-4 sm:p-5">
-            <span className="inline-flex items-center gap-2 text-sm font-medium text-foreground">
-              <Icon className="text-success-soft-foreground" name="CircleCheck" size="sm" />
-              <span>{t('home.connected')}</span>
+      {relationshipState.kind === 'pending' && <StatePanel status="loading" />}
+      {relationshipState.kind === 'failed' && (
+        <StatePanel
+          description={t('errors.generic_body')}
+          onRetry={() => void relationship.refetch()}
+          status="error"
+        />
+      )}
+      {relationshipState.kind === 'unpaired' && (
+        <section className="flex min-w-0 flex-col gap-4">
+          <div className="flex min-w-0 items-start gap-3">
+            <span
+              aria-hidden="true"
+              className="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-accent-soft text-accent-soft-foreground"
+            >
+              <Icon name="Link" size="md" />
             </span>
-            <Link className={buttonVariants({ size: 'sm', variant: 'secondary' })} href="/home">
-              <Icon name="Home" size="sm" />
-              <span>{t('nav.home')}</span>
-            </Link>
+            <div className="flex min-w-0 flex-col gap-1">
+              <h2 className="text-lg font-semibold text-foreground">
+                {t('account.invite_section')}
+              </h2>
+              <p className="text-sm text-muted">{t('account.invite_body')}</p>
+            </div>
           </div>
-        ) : (
           <InviteLinkCard showTitle={false} />
-        )}
-      </section>
+        </section>
+      )}
+      {relationshipState.kind === 'paired' && (
+        <div className="card-soft flex min-w-0 flex-wrap items-center justify-between gap-3 p-4 sm:p-5">
+          <span className="inline-flex items-center gap-2 text-sm font-medium text-foreground">
+            <Icon className="text-success-soft-foreground" name="CircleCheck" size="sm" />
+            <span>{t('home.connected')}</span>
+          </span>
+          <Link className={buttonVariants({ size: 'sm', variant: 'secondary' })} href="/home">
+            <Icon name="Home" size="sm" />
+            <span>{t('nav.home')}</span>
+          </Link>
+        </div>
+      )}
 
       <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2">
         <section className="card-soft flex min-w-0 flex-col gap-3 p-4 sm:p-6">
