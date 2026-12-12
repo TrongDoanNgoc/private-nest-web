@@ -1,4 +1,5 @@
 import type { InfiniteData } from '@tanstack/react-query'
+import { mergeRefreshedMemoryMedia } from '@/features/memories/media.logic'
 import type { Memory, MemoryRow } from '@/features/memories/types'
 
 export type MemoriesListPage = {
@@ -419,4 +420,27 @@ export function resolveMemoriesListPaginationState(input: {
     return { kind: 'can_load_more' }
   }
   return { kind: 'exhausted' }
+}
+
+export function mergeMemoryIntoPages(
+  data: InfiniteData<MemoriesListPage, MemoriesPageCursor | null> | undefined,
+  refreshed: Memory,
+): InfiniteData<MemoriesListPage, MemoriesPageCursor | null> | undefined {
+  if (!data) return data
+
+  let changed = false
+  const pages = data.pages.map((page) => {
+    let pageChanged = false
+    const items = page.items.map((item) => {
+      if (item.id !== refreshed.id) return item
+      const merged = mergeRefreshedMemoryMedia(item, refreshed)
+      if (merged !== item) pageChanged = true
+      return merged
+    })
+    if (!pageChanged) return page
+    changed = true
+    return { ...page, items }
+  })
+
+  return changed ? { ...data, pages } : data
 }

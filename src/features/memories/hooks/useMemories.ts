@@ -1,23 +1,28 @@
 'use client'
 
 import {
+  type InfiniteData,
   type QueryClient,
   useInfiniteQuery,
   useMutation,
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
+import { useRef } from 'react'
 import { useCurrentUser } from '@/features/auth/context/CurrentUserContext'
 import { memoryKeys } from '@/features/memories/api/memoryKeys'
 import type {
+  MemoriesListPage,
   MemoriesListScope,
   MemoriesPageCursor,
 } from '@/features/memories/hooks/memoriesList.logic'
 import {
   isMemoriesListScopeEnabled,
+  mergeMemoryIntoPages,
   placeholderFromLegacyFlatList,
   scopeToQueryKey,
 } from '@/features/memories/hooks/memoriesList.logic'
+import { mergeRefreshedMemoryMedia } from '@/features/memories/media.logic'
 import {
   countAccessibleMemories,
   deleteMemory,
@@ -26,9 +31,10 @@ import {
   listAccessibleMemories,
   listAccessibleMemoriesPage,
   type MemoriesPage,
+  resignMemoryMedia,
   updateMemory,
 } from '@/features/memories/services/memory.service'
-import type { MemoryUpdate } from '@/features/memories/types'
+import type { Memory, MemoryUpdate } from '@/features/memories/types'
 import { trackEvent } from '@/lib/analytics'
 import { isSupabaseConfigured } from '@/lib/env'
 
@@ -137,6 +143,36 @@ export function useDeleteMemory() {
       trackEvent('memory_deleted', { surface: 'memories' })
       queryClient.removeQueries({ queryKey: memoryKeys.detail(userId, memoryId) })
       await queryClient.invalidateQueries({ queryKey: memoryKeys.all(userId) })
+    },
+  })
+}
+
+export type RetryMemoryMediaInput = {
+  memory: Memory
+  viewerId: string
+}
+
+export function useRetryMemoryMedia() {
+  const { userId } = useCurrentUser()
+  const queryClient = useQueryClient()
+  const viewerIdRef = useRef(userId)
+  viewerIdRef.current = userId
+
+  return useMutation({
+    mutationFn: ({ memory, viewerId }: RetryMemoryMediaInput) =>
+      resignMemoryMedia(memory, { viewerId }),
+    onSuccess: (refreshed, input) => {
+      if (input.viewerId !== viewerIdRef.current) return
+      const detailKey = memoryKeys.detail(input.viewerId, refreshed.id)
+      const current = queryClient.getQueryData<Memory | null>(detailKey)
+      if (current) {
+        const merged = mergeRefreshedMemoryMedia(current, refreshed)
+        if (merged !== current) queryClient.setQueryData(detailKey, merged)
+      }
+      queryClient.setQueriesData<InfiniteData<MemoriesListPage, MemoriesPageCursor | null>>(
+        { queryKey: memoryKeys.listInfiniteRoot(input.viewerId) },
+        (data) => mergeMemoryIntoPages(data, refreshed),
+      )
     },
   })
 }

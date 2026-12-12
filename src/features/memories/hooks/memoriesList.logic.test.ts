@@ -8,6 +8,9 @@ import {
   flattenMemoryPages,
   hasConfirmedMemoriesPages,
   isMemoriesPaginationActionBlocked,
+  type MemoriesListPage,
+  type MemoriesPageCursor,
+  mergeMemoryIntoPages,
   partitionFetchedMemoryRows,
   placeholderFromLegacyFlatList,
   resolveMemoriesAlbumRefetchState,
@@ -50,6 +53,7 @@ function memory(partial: Partial<Memory> & Pick<Memory, 'id'>): Memory {
     videoUrl: null,
     posterPath: null,
     posterUrl: null,
+    media: { kind: 'none' },
     memoryDate: '2024-06-01',
     creatorDisplayName: null,
     creatorAvatarUrl: null,
@@ -654,4 +658,123 @@ test('cursorFromMemoryRow preserves raw boundary values for keyset pagination', 
     createdAt: '2024-06-02T12:34:56.789Z',
     id: 'raw-cursor',
   })
+})
+
+function pagesFixture(): InfiniteData<MemoriesListPage, MemoriesPageCursor | null> {
+  return {
+    pages: [
+      {
+        items: [
+          memory({
+            id: 'page-1-a',
+            title: 'Trang một A',
+            photoPath: 'page-1-a.jpg',
+            media: { kind: 'sign_failed', media: 'photo' },
+          }),
+          memory({ id: 'page-1-b' }),
+        ],
+        nextCursor: null,
+      },
+      {
+        items: [memory({ id: 'page-2-a' })],
+        nextCursor: null,
+      },
+    ],
+    pageParams: [null, null],
+  }
+}
+
+test('a retried memory merges only signed media into its own row across loaded pages', () => {
+  const data = pagesFixture()
+  const current = data.pages[0]?.items[0]
+  assert.ok(current)
+  const refreshed = memory({
+    id: 'page-1-a',
+    title: 'Tiêu đề cũ',
+    photoPath: 'page-1-a.jpg',
+    imageUrl: 'https://signed/page-1-a.jpg',
+    media: {
+      kind: 'ready',
+      media: 'photo',
+      url: 'https://signed/page-1-a.jpg',
+      posterUrl: null,
+    },
+  })
+  const next = mergeMemoryIntoPages(data, refreshed)
+
+  assert.equal(next?.pages[0]?.items[0]?.id, 'page-1-a')
+  assert.equal(next?.pages[0]?.items[0]?.title, 'Trang một A')
+  assert.equal(next?.pages[0]?.items[0]?.imageUrl, 'https://signed/page-1-a.jpg')
+  assert.equal(next?.pages[0]?.items[0]?.media.kind, 'ready')
+  assert.equal(next?.pages[0]?.items[1], data.pages[0]?.items[1])
+  assert.equal(next?.pages[1], data.pages[1])
+  assert.deepEqual(next?.pageParams, data.pageParams)
+})
+
+test('an overlapping metadata update survives a late media retry', () => {
+  const data = pagesFixture()
+  const current = data.pages[0]?.items[0]
+  assert.ok(current)
+  const edited = memory({
+    ...current,
+    title: 'Đã sửa trên trang chi tiết',
+    updatedAt: '2026-12-12T14:00:00.000Z',
+  })
+  const editedData: InfiniteData<MemoriesListPage, MemoriesPageCursor | null> = {
+    ...data,
+    pages: [
+      { ...data.pages[0], items: [edited, data.pages[0]?.items[1] as Memory] },
+      data.pages[1],
+    ],
+  }
+  const late = memory({
+    id: 'page-1-a',
+    title: 'Tên trước khi sửa',
+    photoPath: 'page-1-a.jpg',
+    imageUrl: 'https://signed/late.jpg',
+    media: {
+      kind: 'ready',
+      media: 'photo',
+      url: 'https://signed/late.jpg',
+      posterUrl: null,
+    },
+  })
+
+  const next = mergeMemoryIntoPages(editedData, late)
+  assert.equal(next?.pages[0]?.items[0]?.title, 'Đã sửa trên trang chi tiết')
+  assert.equal(next?.pages[0]?.items[0]?.updatedAt, '2026-12-12T14:00:00.000Z')
+  assert.equal(next?.pages[0]?.items[0]?.imageUrl, 'https://signed/late.jpg')
+})
+
+test('a media retry for changed paths leaves the current row untouched', () => {
+  const data = pagesFixture()
+  const changed = memory({
+    id: 'page-1-a',
+    photoPath: 'different.jpg',
+    imageUrl: 'https://signed/different.jpg',
+    media: {
+      kind: 'ready',
+      media: 'photo',
+      url: 'https://signed/different.jpg',
+      posterUrl: null,
+    },
+  })
+
+  assert.equal(mergeMemoryIntoPages(data, changed), data)
+})
+
+test('a stale completion for another memory leaves the current pages untouched', () => {
+  const data = pagesFixture()
+  const late = memory({
+    id: 'memory-not-loaded',
+    media: {
+      kind: 'ready',
+      media: 'photo',
+      url: 'https://signed/late.jpg',
+      posterUrl: null,
+    },
+  })
+
+  assert.equal(mergeMemoryIntoPages(data, late), data)
+  assert.equal(mergeMemoryIntoPages(undefined, late), undefined)
 })

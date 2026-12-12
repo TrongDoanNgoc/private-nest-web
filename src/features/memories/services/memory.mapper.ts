@@ -1,4 +1,5 @@
 import { resolveUserAvatarUrl } from '@/features/auth/services/userAvatar.service'
+import { resolveMemoryMedia } from '@/features/memories/media.logic'
 import type { Memory, MemoryRow } from '@/features/memories/types'
 import {
   getMediaEpoch,
@@ -38,12 +39,41 @@ export function mapMemoryRow(row: MemoryRow): Memory {
     videoUrl: null,
     posterPath: row.poster_uri,
     posterUrl: null,
+    media: resolveMemoryMedia({
+      photoPath: row.photo_uri,
+      imageUrl: null,
+      videoPath: row.video_uri,
+      videoUrl: null,
+      posterPath: row.poster_uri,
+      posterUrl: null,
+    }),
     memoryDate: row.memory_date,
     creatorDisplayName: row.creator_display_name?.trim() || null,
     creatorAvatarUrl: resolveUserAvatarUrl(row.creator_avatar_url),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   }
+}
+
+type SignedMemoryUrls = {
+  imageUrl: string | null
+  videoUrl: string | null
+  posterUrl: string | null
+}
+
+const UNSIGNED_MEDIA: SignedMemoryUrls = {
+  imageUrl: null,
+  videoUrl: null,
+  posterUrl: null,
+}
+
+function withSignedUrls(memory: Memory, urls: SignedMemoryUrls): Memory {
+  const hydrated = { ...memory, ...urls }
+  return { ...hydrated, media: resolveMemoryMedia(hydrated) }
+}
+
+function withoutSignedUrls(memories: Memory[]): Memory[] {
+  return memories.map((memory) => withSignedUrls(memory, UNSIGNED_MEDIA))
 }
 
 export async function hydrateMemoryMedia(
@@ -59,12 +89,7 @@ export async function hydrateMemoryMedia(
     if (!isVerifiedMediaViewerKnown()) {
       setVerifiedMediaViewer(viewerId)
     } else if (getVerifiedMediaViewer() !== viewerId) {
-      return memories.map((memory) => ({
-        ...memory,
-        imageUrl: null,
-        videoUrl: null,
-        posterUrl: null,
-      }))
+      return withoutSignedUrls(memories)
     }
   }
   const epoch = getMediaEpoch()
@@ -75,7 +100,7 @@ export async function hydrateMemoryMedia(
     memory.posterPath,
   ])
 
-  let signed: Array<string | null>
+  let signed: Array<string | null> | null
   try {
     signed = await resolveSignedMediaUrls(MEMORIES_BUCKET, paths, {
       viewerId: context.viewerId,
@@ -83,22 +108,23 @@ export async function hydrateMemoryMedia(
     })
   } catch {
     if (context.signal?.aborted) throw aborted()
-    signed = new Array(paths.length).fill(null)
+    signed = null
   }
 
   if (viewerKnown && !isMediaEpochCurrent(epoch)) {
     throwIfAborted(context.signal)
-    signed = new Array(paths.length).fill(null)
+    signed = null
   }
   throwIfAborted(context.signal)
 
+  if (!signed) return withoutSignedUrls(memories)
+
   return memories.map((memory, index) => {
     const base = index * 3
-    return {
-      ...memory,
+    return withSignedUrls(memory, {
       imageUrl: signed[base] ?? null,
       videoUrl: signed[base + 1] ?? null,
       posterUrl: signed[base + 2] ?? null,
-    }
+    })
   })
 }
