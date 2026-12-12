@@ -35,6 +35,7 @@ export type MemoriesAlbumShell =
   | { kind: 'loading' }
   | { kind: 'initial_error' }
   | { kind: 'existence_error' }
+  | { kind: 'scoped_recovery_error' }
   | { kind: 'global_empty' }
   | { kind: 'filter_empty' }
   | { kind: 'album' }
@@ -274,6 +275,37 @@ export function resolveMemoriesEmptyPanel(input: {
   return null
 }
 
+export function resolveScopedEmptyAlbumShell(input: {
+  filter: MemoriesAlbumFilter
+  visibleCount: number
+  hasLoadedPages: boolean
+  isRefetchError: boolean
+  albumExistence: ScopedAlbumExistence
+}): MemoriesAlbumShell | null {
+  if (input.filter === 'all' || input.visibleCount > 0 || !input.hasLoadedPages) {
+    return null
+  }
+
+  if (input.isRefetchError && input.albumExistence.kind === 'error') {
+    return { kind: 'scoped_recovery_error' }
+  }
+
+  if (input.isRefetchError) {
+    if (input.albumExistence.kind === 'ready') {
+      return {
+        kind: input.albumExistence.hasAny ? 'filter_empty' : 'global_empty',
+      }
+    }
+    return { kind: 'scoped_recovery_error' }
+  }
+
+  if (input.albumExistence.kind === 'error') {
+    return { kind: 'existence_error' }
+  }
+
+  return null
+}
+
 export function resolveMemoriesAlbumRefetchState(input: {
   hasLoadedPages: boolean
   isRefetchError: boolean
@@ -334,23 +366,21 @@ export function resolveMemoriesAlbumShell(input: {
   if (
     input.visibleCount === 0 &&
     input.hasLoadedPages &&
-    input.filter !== 'all' &&
-    input.albumExistence.kind === 'error' &&
-    !input.isRefetchError
+    input.isRefetchError &&
+    input.filter === 'all'
   ) {
-    return { kind: 'existence_error' }
+    return { kind: 'global_empty' }
   }
 
-  if (input.visibleCount === 0 && input.hasLoadedPages && input.isRefetchError) {
-    if (input.filter === 'all') {
-      return { kind: 'global_empty' }
-    }
-    if (input.albumExistence.kind === 'ready') {
-      return {
-        kind: input.albumExistence.hasAny ? 'filter_empty' : 'global_empty',
-      }
-    }
-    return { kind: 'global_empty' }
+  const scopedEmptyShell = resolveScopedEmptyAlbumShell({
+    filter: input.filter,
+    visibleCount: input.visibleCount,
+    hasLoadedPages: input.hasLoadedPages,
+    isRefetchError: input.isRefetchError,
+    albumExistence: input.albumExistence,
+  })
+  if (scopedEmptyShell !== null) {
+    return scopedEmptyShell
   }
 
   const emptyPanel = resolveMemoriesEmptyPanel({

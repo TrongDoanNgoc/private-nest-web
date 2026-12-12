@@ -155,6 +155,11 @@ export function MemoriesView({ initialFilter }: { initialFilter?: string }) {
     })
   }
 
+  function retryListAndExistence() {
+    void memories.refetch()
+    void albumExistenceQuery.refetch()
+  }
+
   function renderListRefetchError() {
     if (refetchState !== 'error') {
       return null
@@ -227,17 +232,18 @@ export function MemoriesView({ initialFilter }: { initialFilter?: string }) {
           onRetry={() => void memories.refetch()}
           status="error"
         />
+      ) : shell.kind === 'scoped_recovery_error' ? (
+        <StatePanel
+          description={t('errors.generic_body')}
+          onRetry={retryListAndExistence}
+          status="error"
+        />
       ) : shell.kind === 'existence_error' ? (
-        <>
-          {renderListRefetchError()}
-          <StatePanel
-            description={t('errors.generic_body')}
-            onRetry={
-              refetchState === 'error' ? undefined : () => void albumExistenceQuery.refetch()
-            }
-            status="error"
-          />
-        </>
+        <StatePanel
+          description={t('errors.generic_body')}
+          onRetry={() => void albumExistenceQuery.refetch()}
+          status="error"
+        />
       ) : shell.kind === 'global_empty' ? (
         <>
           {renderListRefetchError()}

@@ -275,6 +275,53 @@ test('resolveMemoriesAlbumShell keeps album visible when a next page fetch fails
   )
 })
 
+test('scoped empty album classifies simultaneous refresh and existence failures with recovery', () => {
+  const scopedEmptyBase = {
+    partnerFilterState: null,
+    filter: 'mine' as const,
+    visibleCount: 0,
+    listEmptySettled: true,
+    listLoading: false,
+    isError: false,
+    isFetchNextPageError: false,
+    hasLoadedPages: true,
+  }
+
+  assert.equal(
+    resolveMemoriesAlbumShell({
+      ...scopedEmptyBase,
+      isRefetchError: true,
+      albumExistence: { kind: 'error' },
+    }).kind,
+    'scoped_recovery_error',
+  )
+  assert.equal(
+    resolveMemoriesAlbumShell({
+      ...scopedEmptyBase,
+      isRefetchError: true,
+      albumExistence: { kind: 'pending' },
+    }).kind,
+    'scoped_recovery_error',
+  )
+  assert.equal(
+    resolveMemoriesAlbumShell({
+      ...scopedEmptyBase,
+      isRefetchError: false,
+      albumExistence: { kind: 'ready', hasAny: true },
+    }).kind,
+    'filter_empty',
+  )
+  assert.equal(
+    resolveMemoriesAlbumShell({
+      ...scopedEmptyBase,
+      visibleCount: 2,
+      isRefetchError: false,
+      albumExistence: { kind: 'error' },
+    }).kind,
+    'album',
+  )
+})
+
 test('resolveMemoriesAlbumRefetchState surfaces stale refresh failure separately from next-page errors', () => {
   assert.equal(
     resolveMemoriesAlbumRefetchState({
