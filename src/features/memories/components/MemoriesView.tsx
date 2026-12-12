@@ -1,6 +1,7 @@
 'use client'
 
-import { Button, ToggleButton, ToggleButtonGroup } from '@heroui/react'
+import { Button, Spinner, ToggleButton, ToggleButtonGroup } from '@heroui/react'
+import { useQueryClient } from '@tanstack/react-query'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useEffect } from 'react'
 import { Icon } from '@/components/ui/Icon'
@@ -10,7 +11,26 @@ import { StatePanel } from '@/components/ui/StatePanel'
 import { useCurrentUser } from '@/features/auth/context/CurrentUserContext'
 import { useRelationship } from '@/features/auth/hooks/useProfile'
 import { resolveRelationshipState } from '@/features/auth/relationship.logic'
-import { useMemories } from '@/features/memories/hooks/useMemories'
+import { memoryKeys } from '@/features/memories/api/memoryKeys'
+import {
+  flattenMemoryPages,
+  hasConfirmedMemoriesPages,
+  isMemoriesListEmptySettled,
+  isMemoriesPaginationActionBlocked,
+  resolveMemoriesAlbumRefetchState,
+  resolveMemoriesAlbumShell,
+  resolveMemoriesListPaginationState,
+  resolveMemoriesListScope,
+  resolveScopedAlbumExistence,
+  scopeToQueryKey,
+  shouldCheckScopedAlbumExistence,
+  shouldShowMemoriesInitialError,
+} from '@/features/memories/hooks/memoriesList.logic'
+import {
+  runMemoriesFetchNextPage,
+  useMemories,
+  useScopedAlbumExistence,
+} from '@/features/memories/hooks/useMemories'
 import { t } from '@/lib/i18n'
 
 type Filter = 'all' | 'mine' | 'partner'
@@ -30,12 +50,85 @@ export function MemoriesView({ initialFilter }: { initialFilter?: string }) {
   const { userId } = useCurrentUser()
   const relationship = useRelationship(userId)
   const relationshipState = resolveRelationshipState(relationship)
-  const memories = useMemories()
 
   const queryFilter = searchParams ? searchParams.get('filter') : (initialFilter ?? null)
   const filter = parseFilter(queryFilter)
   const partnerId = relationshipState.kind === 'paired' ? relationshipState.partnerId : null
+  const queryClient = useQueryClient()
+  const listScope = resolveMemoriesListScope({ filter, userId, partnerId })
+  const memories = useMemories(listScope)
+  const listInfiniteKey = memoryKeys.listInfinite(userId, scopeToQueryKey(listScope))
   const partnerFilterState = filter === 'partner' ? relationshipState.kind : null
+
+  const visible = flattenMemoryPages(memories.data?.pages ?? [])
+  const hasLoadedPages = hasConfirmedMemoriesPages({
+    pageCount: memories.data?.pages.length ?? 0,
+    isPlaceholderData: memories.isPlaceholderData,
+  })
+  const showInitialError = shouldShowMemoriesInitialError({
+    isError: memories.isError,
+    isFetchNextPageError: memories.isFetchNextPageError,
+    hasLoadedPages,
+  })
+  const shouldCheckExistence = shouldCheckScopedAlbumExistence({
+    filter,
+    partnerId,
+    hasLoadedPages,
+    visibleCount: visible.length,
+    showInitialError,
+  })
+  const albumExistenceQuery = useScopedAlbumExistence(shouldCheckExistence)
+  const albumExistence = resolveScopedAlbumExistence({
+    enabled: shouldCheckExistence,
+    isPending: albumExistenceQuery.isPending,
+    isFetching: albumExistenceQuery.isFetching,
+    isError: albumExistenceQuery.isError,
+    data: albumExistenceQuery.data,
+  })
+  const listEmptySettled = isMemoriesListEmptySettled({
+    isLoading: memories.isLoading,
+    isFetching: memories.isFetching,
+    hasLoadedPages,
+  })
+  const listLoading =
+    memories.isLoading ||
+    (shouldCheckExistence &&
+      albumExistence.kind === 'pending' &&
+      albumExistenceQuery.data === undefined)
+
+  const shell = resolveMemoriesAlbumShell({
+    partnerFilterState,
+    filter,
+    visibleCount: visible.length,
+    listEmptySettled,
+    listLoading,
+    isError: memories.isError,
+    isFetchNextPageError: memories.isFetchNextPageError,
+    isRefetchError: memories.isRefetchError,
+    hasLoadedPages,
+    albumExistence,
+  })
+
+  const paginationBlocked = isMemoriesPaginationActionBlocked({
+    isFetching: memories.isFetching,
+    isFetchingNextPage: memories.isFetchingNextPage,
+    isRefetching: memories.isRefetching,
+  })
+
+  const paginationState = resolveMemoriesListPaginationState({
+    hasItems: visible.length > 0,
+    hasNextPage: memories.hasNextPage,
+    isFetchingNextPage: memories.isFetchingNextPage,
+    isFetchNextPageError: memories.isFetchNextPageError,
+    isInitialLoading: memories.isLoading,
+  })
+
+  const refetchState = resolveMemoriesAlbumRefetchState({
+    hasLoadedPages,
+    isRefetchError: memories.isRefetchError,
+    isRefetching: memories.isRefetching,
+    isFetchNextPageError: memories.isFetchNextPageError,
+  })
 
   useEffect(() => {
     if (queryFilter !== null && filter === 'all') {
@@ -47,14 +140,6 @@ export function MemoriesView({ initialFilter }: { initialFilter?: string }) {
     router.replace(filterHref(next), { scroll: false })
   }
 
-  const all = memories.data ?? []
-  const visible =
-    filter === 'mine'
-      ? all.filter((memory) => memory.userId === userId)
-      : filter === 'partner'
-        ? all.filter((memory) => memory.userId === partnerId)
-        : all
-
   const filters: Array<{ id: Filter; label: string }> = [
     { id: 'all', label: t('memories.filter_all') },
     { id: 'mine', label: t('memories.filter_mine') },
@@ -62,6 +147,31 @@ export function MemoriesView({ initialFilter }: { initialFilter?: string }) {
       ? [{ id: 'partner' as const, label: t('memories.filter_partner') }]
       : []),
   ]
+
+  function fetchNextMemoriesPage() {
+    return runMemoriesFetchNextPage(queryClient, listInfiniteKey, memories.fetchNextPage, {
+      isRefetching: memories.isRefetching,
+      isFetchingNextPage: memories.isFetchingNextPage,
+    })
+  }
+
+  function retryListAndExistence() {
+    void memories.refetch()
+    void albumExistenceQuery.refetch()
+  }
+
+  function renderListRefetchError() {
+    if (refetchState !== 'error') {
+      return null
+    }
+    return (
+      <StatePanel
+        description={t('errors.generic_body')}
+        onRetry={() => void memories.refetch()}
+        status="error"
+      />
+    )
+  }
 
   return (
     <div className="flex flex-col gap-6">
@@ -106,65 +216,122 @@ export function MemoriesView({ initialFilter }: { initialFilter?: string }) {
         ))}
       </ToggleButtonGroup>
 
-      {partnerFilterState === 'failed' ? (
+      {shell.kind === 'partner_failed' ? (
         <StatePanel
           description={t('errors.generic_body')}
           onRetry={() => void relationship.refetch()}
           status="error"
         />
-      ) : partnerFilterState === 'unpaired' ? (
+      ) : shell.kind === 'partner_unpaired' ? (
         <StatePanel status="empty" title={t('home.partner_empty')} />
-      ) : partnerFilterState === 'pending' || memories.isLoading ? (
+      ) : shell.kind === 'loading' ? (
         <StatePanel status="loading" />
-      ) : memories.isError ? (
+      ) : shell.kind === 'initial_error' ? (
         <StatePanel
           description={t('errors.generic_body')}
           onRetry={() => void memories.refetch()}
           status="error"
         />
-      ) : all.length === 0 ? (
+      ) : shell.kind === 'scoped_recovery_error' ? (
         <StatePanel
-          action={
-            <Button onPress={() => router.push('/memories/new')} size="sm">
-              <Icon name="Plus" size="sm" />
-              {t('memories.add')}
-            </Button>
-          }
-          description={t('memories.empty_body')}
-          status="empty"
-          title={t('memories.empty_title')}
+          description={t('errors.generic_body')}
+          onRetry={retryListAndExistence}
+          status="error"
         />
-      ) : visible.length === 0 ? (
+      ) : shell.kind === 'existence_error' ? (
         <StatePanel
-          action={
-            <Button onPress={() => selectFilter('all')} size="sm" variant="secondary">
-              <Icon name="ArrowLeft" size="sm" />
-              {t('memories.filter_show_all')}
-            </Button>
-          }
-          description={
-            filter === 'partner'
-              ? t('memories.filter_empty_partner_body')
-              : t('memories.filter_empty_mine_body')
-          }
-          status="empty"
-          title={t('memories.filter_empty_title')}
+          description={t('errors.generic_body')}
+          onRetry={() => void albumExistenceQuery.refetch()}
+          status="error"
         />
+      ) : shell.kind === 'global_empty' ? (
+        <>
+          {renderListRefetchError()}
+          <StatePanel
+            action={
+              <Button onPress={() => router.push('/memories/new')} size="sm">
+                <Icon name="Plus" size="sm" />
+                {t('memories.add')}
+              </Button>
+            }
+            description={t('memories.empty_body')}
+            status="empty"
+            title={t('memories.empty_title')}
+          />
+        </>
+      ) : shell.kind === 'filter_empty' ? (
+        <>
+          {renderListRefetchError()}
+          <StatePanel
+            action={
+              <Button onPress={() => selectFilter('all')} size="sm" variant="secondary">
+                <Icon name="ArrowLeft" size="sm" />
+                {t('memories.filter_show_all')}
+              </Button>
+            }
+            description={
+              filter === 'partner'
+                ? t('memories.filter_empty_partner_body')
+                : t('memories.filter_empty_mine_body')
+            }
+            status="empty"
+            title={t('memories.filter_empty_title')}
+          />
+        </>
       ) : (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {visible.map((memory) => (
-            <MemoryCard
-              currentUserId={userId}
-              href={
-                filter === 'all'
-                  ? `/memories/${memory.id}`
-                  : `/memories/${memory.id}?filter=${filter}`
-              }
-              key={memory.id}
-              memory={memory}
-              partnerId={partnerId}
+        <div className="flex flex-col gap-6">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {visible.map((memory) => (
+              <MemoryCard
+                currentUserId={userId}
+                href={
+                  filter === 'all'
+                    ? `/memories/${memory.id}`
+                    : `/memories/${memory.id}?filter=${filter}`
+                }
+                key={memory.id}
+                memory={memory}
+                partnerId={partnerId}
+              />
+            ))}
+          </div>
+
+          {refetchState === 'refreshing' ? (
+            <div className="flex items-center justify-center gap-2 py-2 text-sm text-muted">
+              <Spinner size="sm" />
+              {t('common.loading')}
+            </div>
+          ) : null}
+
+          {renderListRefetchError()}
+
+          {paginationState.kind === 'loading_more' ? (
+            <div className="flex items-center justify-center gap-2 py-2 text-sm text-muted">
+              <Spinner size="sm" />
+              {t('common.loading')}
+            </div>
+          ) : null}
+
+          {paginationState.kind === 'next_page_error' ? (
+            <StatePanel
+              description={t('errors.generic_body')}
+              onRetry={paginationBlocked ? undefined : () => void fetchNextMemoriesPage()}
+              status="error"
             />
-          ))}
+          ) : null}
+
+          {paginationState.kind === 'can_load_more' ? (
+            <div className="flex justify-center">
+              <Button
+                isDisabled={paginationBlocked}
+                onPress={() => void fetchNextMemoriesPage()}
+                size="sm"
+                variant="secondary"
+              >
+                {paginationBlocked ? t('common.loading') : t('common.see_more')}
+              </Button>
+            </div>
+          ) : null}
         </div>
       )}
     </div>

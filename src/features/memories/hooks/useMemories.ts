@@ -1,25 +1,83 @@
 'use client'
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  type QueryClient,
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query'
 import { useCurrentUser } from '@/features/auth/context/CurrentUserContext'
 import { memoryKeys } from '@/features/memories/api/memoryKeys'
+import type {
+  MemoriesListScope,
+  MemoriesPageCursor,
+} from '@/features/memories/hooks/memoriesList.logic'
+import {
+  isMemoriesListScopeEnabled,
+  placeholderFromLegacyFlatList,
+  scopeToQueryKey,
+} from '@/features/memories/hooks/memoriesList.logic'
 import {
   countAccessibleMemories,
   deleteMemory,
+  existsAccessibleMemories,
   getAccessibleMemory,
   listAccessibleMemories,
+  listAccessibleMemoriesPage,
+  type MemoriesPage,
   updateMemory,
 } from '@/features/memories/services/memory.service'
 import type { MemoryUpdate } from '@/features/memories/types'
 import { trackEvent } from '@/lib/analytics'
 import { isSupabaseConfigured } from '@/lib/env'
 
-export function useMemories() {
+export async function runMemoriesFetchNextPage(
+  queryClient: QueryClient,
+  listInfiniteKey: ReturnType<typeof memoryKeys.listInfinite>,
+  fetchNextPage: (options?: { cancelRefetch?: boolean }) => Promise<unknown>,
+  input: { isRefetching: boolean; isFetchingNextPage: boolean },
+) {
+  if (input.isRefetching && !input.isFetchingNextPage) {
+    await queryClient.cancelQueries({ queryKey: listInfiniteKey })
+  }
+  return fetchNextPage({ cancelRefetch: false })
+}
+
+export function useMemories(scope: MemoriesListScope) {
   const { userId } = useCurrentUser()
+  const queryClient = useQueryClient()
+  const scopeKey = scopeToQueryKey(scope)
+  const scopeEnabled = isMemoriesListScopeEnabled(scope)
+  const listInfiniteKey = memoryKeys.listInfinite(userId, scopeKey)
+
+  return useInfiniteQuery({
+    queryKey: listInfiniteKey,
+    queryFn: ({ pageParam, signal }) => {
+      if (scope.kind === 'unavailable') {
+        throw new Error('memories_list_scope_unavailable')
+      }
+      return listAccessibleMemoriesPage(
+        { cursor: pageParam as MemoriesPageCursor | null, scope },
+        { viewerId: userId, signal },
+      )
+    },
+    initialPageParam: null as MemoriesPageCursor | null,
+    getNextPageParam: (lastPage: MemoriesPage) => lastPage.nextCursor,
+    enabled: isSupabaseConfigured && Boolean(userId) && scopeEnabled,
+    staleTime: 15_000,
+    placeholderData: () =>
+      placeholderFromLegacyFlatList(queryClient.getQueryData(memoryKeys.list(userId)), scope),
+  })
+}
+
+export function useScopedAlbumExistence(enabled: boolean) {
+  const { userId } = useCurrentUser()
+
   return useQuery({
-    queryKey: memoryKeys.list(userId),
-    queryFn: ({ signal }) => listAccessibleMemories(undefined, { viewerId: userId, signal }),
-    enabled: isSupabaseConfigured && Boolean(userId),
+    queryKey: memoryKeys.albumExists(userId),
+    queryFn: ({ signal }) => existsAccessibleMemories({ signal }),
+    enabled: isSupabaseConfigured && Boolean(userId) && enabled,
     staleTime: 15_000,
   })
 }
