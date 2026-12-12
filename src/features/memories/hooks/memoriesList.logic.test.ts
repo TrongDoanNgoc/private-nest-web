@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { type InfiniteData, InfiniteQueryObserver, QueryClient } from '@tanstack/react-query'
+import { memoryKeys } from '@/features/memories/api/memoryKeys'
 import {
   buildMemoriesKeysetOrFilter,
   cursorFromMemoryRow,
   flattenMemoryPages,
+  hasConfirmedMemoriesPages,
   isMemoriesPaginationActionBlocked,
   partitionFetchedMemoryRows,
+  placeholderFromLegacyFlatList,
   resolveMemoriesAlbumRefetchState,
   resolveMemoriesAlbumShell,
   resolveMemoriesListPaginationState,
@@ -15,6 +18,7 @@ import {
   scopeToQueryKey,
   shouldCheckScopedAlbumExistence,
 } from '@/features/memories/hooks/memoriesList.logic'
+import { runMemoriesFetchNextPage } from '@/features/memories/hooks/useMemories'
 import type { MemoriesPage } from '@/features/memories/services/memory.service'
 import type { Memory, MemoryRow } from '@/features/memories/types'
 
@@ -143,6 +147,23 @@ test('partitionFetchedMemoryRows paginates first, next, and final pages without 
   assert.equal(final.nextCursor, null)
 })
 
+test('flattenMemoryPages deduplicates overlapping pages', () => {
+  const shared = memory({ id: 'dup' })
+  const merged = flattenMemoryPages([
+    { items: [shared, memory({ id: 'one' })] },
+    { items: [shared, memory({ id: 'two' })] },
+  ])
+  assert.deepEqual(
+    merged.map((item) => item.id),
+    ['dup', 'one', 'two'],
+  )
+})
+
+test('hasConfirmedMemoriesPages ignores placeholder rows for empty and existence decisions', () => {
+  assert.equal(hasConfirmedMemoriesPages({ pageCount: 1, isPlaceholderData: true }), false)
+  assert.equal(hasConfirmedMemoriesPages({ pageCount: 1, isPlaceholderData: false }), true)
+})
+
 test('resolveScopedAlbumExistence distinguishes pending, ready, and error', () => {
   assert.deepEqual(
     resolveScopedAlbumExistence({
@@ -186,6 +207,7 @@ test('resolveMemoriesAlbumShell keeps album visible when a next page fetch fails
       listLoading: false,
       isError: true,
       isFetchNextPageError: true,
+      isRefetchError: false,
       hasLoadedPages: true,
       albumExistence: { kind: 'idle' },
     }).kind,
@@ -200,6 +222,7 @@ test('resolveMemoriesAlbumShell keeps album visible when a next page fetch fails
       listLoading: false,
       isError: true,
       isFetchNextPageError: false,
+      isRefetchError: false,
       hasLoadedPages: false,
       albumExistence: { kind: 'idle' },
     }).kind,
@@ -214,6 +237,7 @@ test('resolveMemoriesAlbumShell keeps album visible when a next page fetch fails
       listLoading: false,
       isError: false,
       isFetchNextPageError: false,
+      isRefetchError: false,
       hasLoadedPages: true,
       albumExistence: { kind: 'ready', hasAny: true },
     }).kind,
@@ -228,10 +252,26 @@ test('resolveMemoriesAlbumShell keeps album visible when a next page fetch fails
       listLoading: false,
       isError: false,
       isFetchNextPageError: false,
+      isRefetchError: false,
       hasLoadedPages: true,
       albumExistence: { kind: 'error' },
     }).kind,
     'existence_error',
+  )
+  assert.equal(
+    resolveMemoriesAlbumShell({
+      partnerFilterState: null,
+      filter: 'mine',
+      visibleCount: 0,
+      listEmptySettled: true,
+      listLoading: false,
+      isError: true,
+      isFetchNextPageError: false,
+      isRefetchError: true,
+      hasLoadedPages: true,
+      albumExistence: { kind: 'ready', hasAny: true },
+    }).kind,
+    'filter_empty',
   )
 })
 
@@ -279,7 +319,7 @@ test('infinite query next-page failure keeps data and retries the same cursor', 
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
-  const queryKey = ['memories', 'user-1', 'list', 'all']
+  const queryKey = memoryKeys.listInfinite('user-1', 'all')
   const requestedCursors: Array<unknown> = []
   let secondPageAttempts = 0
 
@@ -331,6 +371,7 @@ test('infinite query next-page failure keeps data and retries the same cursor', 
       listLoading: false,
       isError: result.isError,
       isFetchNextPageError: result.isFetchNextPageError,
+      isRefetchError: result.isRefetchError,
       hasLoadedPages: (result.data?.pages.length ?? 0) > 0,
       albumExistence: { kind: 'idle' },
     })
@@ -373,7 +414,7 @@ test('infinite query refetch failure keeps cached pages and sets isRefetchError'
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
-  const queryKey = ['memories', 'user-1', 'list', 'all']
+  const queryKey = memoryKeys.listInfinite('user-1', 'all')
   let loadCount = 0
 
   const observer = new InfiniteQueryObserver<
@@ -423,6 +464,7 @@ test('infinite query refetch failure keeps cached pages and sets isRefetchError'
         listLoading: false,
         isError: result.isError,
         isFetchNextPageError: result.isFetchNextPageError,
+        isRefetchError: result.isRefetchError,
         hasLoadedPages: true,
         albumExistence: { kind: 'idle' },
       }).kind,
@@ -432,6 +474,107 @@ test('infinite query refetch failure keeps cached pages and sets isRefetchError'
     observer.destroy()
     client.clear()
   }
+})
+
+test('legacy flat fixture uses placeholder only and partner fetch starts at null cursor', async () => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  const userId = 'user-1'
+  const ownerId = 'owner-1'
+  const partnerUserId = 'partner-user'
+  const flat = [
+    memory({ id: 'partner-mem', userId: partnerUserId }),
+    memory({ id: 'owner-mem', userId: ownerId, title: 'Owner Memory' }),
+  ]
+  client.setQueryData(memoryKeys.list(userId), flat)
+  const partnerScope = { kind: 'partner', partnerId: ownerId } as const
+  const partnerKey = memoryKeys.listInfinite(userId, scopeToQueryKey(partnerScope))
+  const requestedCursors: unknown[] = []
+  let releaseFetch: ((page: MemoriesPage) => void) | undefined
+  const fetchGate = new Promise<MemoriesPage>((resolve) => {
+    releaseFetch = resolve
+  })
+
+  const observer = new InfiniteQueryObserver<
+    MemoriesPage,
+    Error,
+    InfiniteData<MemoriesPage>,
+    typeof partnerKey,
+    MemoriesPage['nextCursor']
+  >(client, {
+    queryKey: partnerKey,
+    queryFn: async ({ pageParam }) => {
+      requestedCursors.push(pageParam)
+      return fetchGate
+    },
+    placeholderData: () =>
+      placeholderFromLegacyFlatList(client.getQueryData(memoryKeys.list(userId)), partnerScope),
+    initialPageParam: null,
+    getNextPageParam: (lastPage) => lastPage.nextCursor,
+    retry: false,
+  })
+
+  try {
+    const fetchStarted = observer.refetch()
+    let result = observer.getCurrentResult()
+    assert.equal(result.isPlaceholderData, true)
+    assert.deepEqual(
+      flattenMemoryPages(result.data?.pages ?? []).map((item) => item.id),
+      ['owner-mem'],
+    )
+    assert.notDeepEqual(
+      flattenMemoryPages(result.data?.pages ?? []).map((item) => item.id),
+      ['partner-mem', 'owner-mem'],
+    )
+    assert.equal(requestedCursors.length, 1)
+    assert.equal(requestedCursors[0], null)
+
+    assert.ok(releaseFetch)
+    releaseFetch({ items: [memory({ id: 'owner-mem', userId: ownerId })], nextCursor: null })
+    await fetchStarted
+    result = observer.getCurrentResult()
+    assert.equal(result.isPlaceholderData, false)
+    assert.equal(
+      hasConfirmedMemoriesPages({
+        pageCount: result.data?.pages.length ?? 0,
+        isPlaceholderData: result.isPlaceholderData,
+      }),
+      true,
+    )
+  } finally {
+    observer.destroy()
+    client.clear()
+  }
+})
+
+test('runMemoriesFetchNextPage cancels only a conflicting background refresh', async () => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  const queryKey = memoryKeys.listInfinite('user-1', 'all')
+  let cancelCount = 0
+  const cancelQueries = client.cancelQueries.bind(client)
+  client.cancelQueries = async (filters) => {
+    cancelCount += 1
+    return cancelQueries(filters)
+  }
+  let nextCalled = false
+
+  await runMemoriesFetchNextPage(
+    client,
+    queryKey,
+    async (options) => {
+      nextCalled = true
+      assert.deepEqual(options, { cancelRefetch: false })
+      return 'next'
+    },
+    { isRefetching: true, isFetchingNextPage: false },
+  )
+
+  assert.equal(cancelCount, 1)
+  assert.equal(nextCalled, true)
+  client.clear()
 })
 
 test('buildMemoriesKeysetOrFilter covers dated cursor and null memory_date tail', () => {

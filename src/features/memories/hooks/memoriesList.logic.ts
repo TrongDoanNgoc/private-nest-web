@@ -196,23 +196,24 @@ export function filterMemoriesForScope(memories: Memory[], scope: MemoriesListSc
   }
 }
 
-export function readLegacyMemoriesListSeed(
-  cached: InfiniteData<MemoriesListPage> | Memory[] | undefined,
+export function placeholderFromLegacyFlatList(
+  legacy: unknown,
   scope: MemoriesListScope,
-): InfiniteData<MemoriesListPage> | undefined {
-  if (!cached) {
+): InfiniteData<MemoriesListPage, MemoriesPageCursor | null> | undefined {
+  if (!Array.isArray(legacy) || scope.kind === 'unavailable') {
     return undefined
   }
-  if (Array.isArray(cached)) {
-    return {
-      pages: [{ items: filterMemoriesForScope(cached, scope), nextCursor: null }],
-      pageParams: [null] as Array<MemoriesPageCursor | null>,
-    }
+  return {
+    pages: [{ items: filterMemoriesForScope(legacy as Memory[], scope), nextCursor: null }],
+    pageParams: [null] satisfies Array<MemoriesPageCursor | null>,
   }
-  if (scope.kind === 'unavailable') {
-    return undefined
-  }
-  return cached
+}
+
+export function hasConfirmedMemoriesPages(input: {
+  pageCount: number
+  isPlaceholderData: boolean
+}): boolean {
+  return input.pageCount > 0 && !input.isPlaceholderData
 }
 
 export function flattenMemoryPages(pages: ReadonlyArray<{ items: Memory[] }>): Memory[] {
@@ -307,6 +308,7 @@ export function resolveMemoriesAlbumShell(input: {
   listLoading: boolean
   isError: boolean
   isFetchNextPageError: boolean
+  isRefetchError: boolean
   hasLoadedPages: boolean
   albumExistence: ScopedAlbumExistence
 }): MemoriesAlbumShell {
@@ -333,9 +335,22 @@ export function resolveMemoriesAlbumShell(input: {
     input.visibleCount === 0 &&
     input.hasLoadedPages &&
     input.filter !== 'all' &&
-    input.albumExistence.kind === 'error'
+    input.albumExistence.kind === 'error' &&
+    !input.isRefetchError
   ) {
     return { kind: 'existence_error' }
+  }
+
+  if (input.visibleCount === 0 && input.hasLoadedPages && input.isRefetchError) {
+    if (input.filter === 'all') {
+      return { kind: 'global_empty' }
+    }
+    if (input.albumExistence.kind === 'ready') {
+      return {
+        kind: input.albumExistence.hasAny ? 'filter_empty' : 'global_empty',
+      }
+    }
+    return { kind: 'global_empty' }
   }
 
   const emptyPanel = resolveMemoriesEmptyPanel({

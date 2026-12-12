@@ -1,6 +1,7 @@
 'use client'
 
 import { Button, Spinner, ToggleButton, ToggleButtonGroup } from '@heroui/react'
+import { useQueryClient } from '@tanstack/react-query'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useEffect } from 'react'
 import { Icon } from '@/components/ui/Icon'
@@ -10,8 +11,10 @@ import { StatePanel } from '@/components/ui/StatePanel'
 import { useCurrentUser } from '@/features/auth/context/CurrentUserContext'
 import { useRelationship } from '@/features/auth/hooks/useProfile'
 import { resolveRelationshipState } from '@/features/auth/relationship.logic'
+import { memoryKeys } from '@/features/memories/api/memoryKeys'
 import {
   flattenMemoryPages,
+  hasConfirmedMemoriesPages,
   isMemoriesListEmptySettled,
   isMemoriesPaginationActionBlocked,
   resolveMemoriesAlbumRefetchState,
@@ -19,10 +22,15 @@ import {
   resolveMemoriesListPaginationState,
   resolveMemoriesListScope,
   resolveScopedAlbumExistence,
+  scopeToQueryKey,
   shouldCheckScopedAlbumExistence,
   shouldShowMemoriesInitialError,
 } from '@/features/memories/hooks/memoriesList.logic'
-import { useMemories, useScopedAlbumExistence } from '@/features/memories/hooks/useMemories'
+import {
+  runMemoriesFetchNextPage,
+  useMemories,
+  useScopedAlbumExistence,
+} from '@/features/memories/hooks/useMemories'
 import { t } from '@/lib/i18n'
 
 type Filter = 'all' | 'mine' | 'partner'
@@ -46,12 +54,17 @@ export function MemoriesView({ initialFilter }: { initialFilter?: string }) {
   const queryFilter = searchParams ? searchParams.get('filter') : (initialFilter ?? null)
   const filter = parseFilter(queryFilter)
   const partnerId = relationshipState.kind === 'paired' ? relationshipState.partnerId : null
+  const queryClient = useQueryClient()
   const listScope = resolveMemoriesListScope({ filter, userId, partnerId })
   const memories = useMemories(listScope)
+  const listInfiniteKey = memoryKeys.listInfinite(userId, scopeToQueryKey(listScope))
   const partnerFilterState = filter === 'partner' ? relationshipState.kind : null
 
   const visible = flattenMemoryPages(memories.data?.pages ?? [])
-  const hasLoadedPages = (memories.data?.pages.length ?? 0) > 0
+  const hasLoadedPages = hasConfirmedMemoriesPages({
+    pageCount: memories.data?.pages.length ?? 0,
+    isPlaceholderData: memories.isPlaceholderData,
+  })
   const showInitialError = shouldShowMemoriesInitialError({
     isError: memories.isError,
     isFetchNextPageError: memories.isFetchNextPageError,
@@ -91,6 +104,7 @@ export function MemoriesView({ initialFilter }: { initialFilter?: string }) {
     listLoading,
     isError: memories.isError,
     isFetchNextPageError: memories.isFetchNextPageError,
+    isRefetchError: memories.isRefetchError,
     hasLoadedPages,
     albumExistence,
   })
@@ -133,6 +147,13 @@ export function MemoriesView({ initialFilter }: { initialFilter?: string }) {
       ? [{ id: 'partner' as const, label: t('memories.filter_partner') }]
       : []),
   ]
+
+  function fetchNextMemoriesPage() {
+    return runMemoriesFetchNextPage(queryClient, listInfiniteKey, memories.fetchNextPage, {
+      isRefetching: memories.isRefetching,
+      isFetchingNextPage: memories.isFetchingNextPage,
+    })
+  }
 
   function renderListRefetchError() {
     if (refetchState !== 'error') {
@@ -207,11 +228,16 @@ export function MemoriesView({ initialFilter }: { initialFilter?: string }) {
           status="error"
         />
       ) : shell.kind === 'existence_error' ? (
-        <StatePanel
-          description={t('errors.generic_body')}
-          onRetry={() => void albumExistenceQuery.refetch()}
-          status="error"
-        />
+        <>
+          {renderListRefetchError()}
+          <StatePanel
+            description={t('errors.generic_body')}
+            onRetry={
+              refetchState === 'error' ? undefined : () => void albumExistenceQuery.refetch()
+            }
+            status="error"
+          />
+        </>
       ) : shell.kind === 'global_empty' ? (
         <>
           {renderListRefetchError()}
@@ -283,14 +309,7 @@ export function MemoriesView({ initialFilter }: { initialFilter?: string }) {
           {paginationState.kind === 'next_page_error' ? (
             <StatePanel
               description={t('errors.generic_body')}
-              onRetry={
-                paginationBlocked
-                  ? undefined
-                  : () =>
-                      void memories.fetchNextPage({
-                        cancelRefetch: false,
-                      })
-              }
+              onRetry={paginationBlocked ? undefined : () => void fetchNextMemoriesPage()}
               status="error"
             />
           ) : null}
@@ -299,11 +318,7 @@ export function MemoriesView({ initialFilter }: { initialFilter?: string }) {
             <div className="flex justify-center">
               <Button
                 isDisabled={paginationBlocked}
-                onPress={() =>
-                  void memories.fetchNextPage({
-                    cancelRefetch: false,
-                  })
-                }
+                onPress={() => void fetchNextMemoriesPage()}
                 size="sm"
                 variant="secondary"
               >
