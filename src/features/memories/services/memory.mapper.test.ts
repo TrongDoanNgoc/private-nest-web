@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { beforeEach, test } from 'node:test'
 import {
   hydrateMemoryMedia,
   type MemoryMediaSigner,
   mapMemoryRow,
 } from '@/features/memories/services/memory.mapper'
+import { memoryMediaOverrides } from '@/features/memories/services/memory.mediaOverrides'
 import { resignMemoryMedia } from '@/features/memories/services/memory.service'
 import type { MemoryRow } from '@/features/memories/types'
-import { getMediaEpoch, setVerifiedMediaViewer } from '@/lib/media'
+import { clearSignedMediaUrlCache, getMediaEpoch, setVerifiedMediaViewer } from '@/lib/media'
 
 function row(partial: Partial<MemoryRow> & Pick<MemoryRow, 'id'>): MemoryRow {
   return {
@@ -59,6 +60,10 @@ test('a failed video signature is explicit even when a poster is stored', async 
 function signedFrom(signed: Record<string, string | null>): MemoryMediaSigner {
   return async (_bucket, values) => values.map((value) => (value ? (signed[value] ?? null) : null))
 }
+
+beforeEach(() => {
+  memoryMediaOverrides.clear()
+})
 
 test('controlled batch signing keeps a signed sibling when one item fails', async () => {
   setVerifiedMediaViewer('viewer')
@@ -201,4 +206,88 @@ test('an aborted retry rejects instead of applying late signed URLs', async () =
   )
 
   await assert.rejects(retry, { name: 'AbortError' })
+})
+
+test('ordinary hydration prefers a successful retry URL for a new batch without poisoning siblings', async () => {
+  setVerifiedMediaViewer('viewer')
+  memoryMediaOverrides.clear()
+  const staleSigner = signedFrom({
+    'viewer/retry.jpg': 'https://signed/stale.jpg',
+    'viewer/sibling.jpg': 'https://signed/sibling.jpg',
+  })
+  const retryMemory = mapMemoryRow(row({ id: 'retry', photo_uri: 'viewer/retry.jpg' }))
+  const [before] = await hydrateMemoryMedia([retryMemory], {
+    viewerId: 'viewer',
+    signer: staleSigner,
+  })
+  assert.equal(before?.imageUrl, 'https://signed/stale.jpg')
+
+  const retried = await resignMemoryMedia(retryMemory, {
+    viewerId: 'viewer',
+    signer: signedFrom({ 'viewer/retry.jpg': 'https://signed/fresh.jpg' }),
+  })
+  assert.equal(retried.imageUrl, 'https://signed/fresh.jpg')
+
+  const [after, sibling] = await hydrateMemoryMedia(
+    [retryMemory, mapMemoryRow(row({ id: 'sibling', photo_uri: 'viewer/sibling.jpg' }))],
+    { viewerId: 'viewer', signer: staleSigner },
+  )
+  assert.equal(after?.imageUrl, 'https://signed/fresh.jpg')
+  assert.equal(sibling?.imageUrl, 'https://signed/sibling.jpg')
+})
+
+test('a session media clear drops refreshed overrides', async () => {
+  setVerifiedMediaViewer('viewer')
+  memoryMediaOverrides.clear()
+  const retryMemory = mapMemoryRow(row({ id: 'retry', photo_uri: 'viewer/retry.jpg' }))
+  await resignMemoryMedia(retryMemory, {
+    viewerId: 'viewer',
+    signer: signedFrom({ 'viewer/retry.jpg': 'https://signed/fresh.jpg' }),
+  })
+
+  clearSignedMediaUrlCache()
+
+  const [after] = await hydrateMemoryMedia([retryMemory], {
+    viewerId: 'viewer',
+    signer: signedFrom({ 'viewer/retry.jpg': 'https://signed/stale.jpg' }),
+  })
+  assert.equal(after?.imageUrl, 'https://signed/stale.jpg')
+})
+
+test('a partial retry only overrides the URL that signed', async () => {
+  setVerifiedMediaViewer('viewer')
+  memoryMediaOverrides.clear()
+  const retryMemory = mapMemoryRow(
+    row({ id: 'video', video_uri: 'viewer/video.mp4', poster_uri: 'viewer/poster.jpg' }),
+  )
+  await resignMemoryMedia(retryMemory, {
+    viewerId: 'viewer',
+    signer: signedFrom({ 'viewer/poster.jpg': 'https://signed/poster-fresh.jpg' }),
+  })
+
+  const [after] = await hydrateMemoryMedia([retryMemory], {
+    viewerId: 'viewer',
+    signer: signedFrom({ 'viewer/poster.jpg': 'https://signed/poster-stale.jpg' }),
+  })
+  assert.equal(after?.videoUrl, null)
+  assert.equal(after?.posterUrl, 'https://signed/poster-fresh.jpg')
+  assert.deepEqual(after?.media, { kind: 'sign_failed', media: 'video' })
+})
+
+test('a failed retry is not rescued by an earlier refreshed override', async () => {
+  setVerifiedMediaViewer('viewer')
+  const retryMemory = mapMemoryRow(row({ id: 'retry', photo_uri: 'viewer/retry.jpg' }))
+  await resignMemoryMedia(retryMemory, {
+    viewerId: 'viewer',
+    signer: signedFrom({ 'viewer/retry.jpg': 'https://signed/fresh.jpg' }),
+  })
+
+  const failed = await resignMemoryMedia(retryMemory, {
+    viewerId: 'viewer',
+    signer: async () => {
+      throw new Error('storage_down')
+    },
+  })
+
+  assert.deepEqual(failed.media, { kind: 'sign_failed', media: 'photo' })
 })

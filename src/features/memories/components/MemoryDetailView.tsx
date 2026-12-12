@@ -27,11 +27,11 @@ import {
   useUpdateMemory,
 } from '@/features/memories/hooks/useMemories'
 import {
+  acceptMediaRetry,
   beginMediaRetry,
   type MemoryMediaKind,
   type MemoryMediaLoadFailure,
   type MemoryMediaRetryRequest,
-  settleMediaRetry,
   withMediaLoadFailure,
 } from '@/features/memories/media.logic'
 import {
@@ -262,6 +262,14 @@ export function MemoryDetailView({
   currentViewerScopeKeyRef.current = viewerScopeKey
   const currentMemoryRef = useRef<Memory | null>(memory ?? null)
   currentMemoryRef.current = memory ?? null
+  const mountedRef = useRef(true)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
 
   useEffect(() => {
     if (previousScopeKeyRef.current === viewerScopeKey) return
@@ -345,18 +353,30 @@ export function MemoryDetailView({
       memory: target,
     })
     retryRequestRef.current = request
+    const isLatestAttempt = () =>
+      retryRequestRef.current?.attempt === request.attempt && mountedRef.current
+    const getCurrentScopeKey = () => (mountedRef.current ? currentViewerScopeKeyRef.current : null)
     retryMemoryMedia.mutate(
-      { memory: target, viewerId: userId },
+      {
+        memory: target,
+        viewerId: userId,
+        request,
+        isLatestAttempt,
+        getCurrentScopeKey,
+      },
       {
         onSuccess: (refreshed) => {
-          const applied = settleMediaRetry({
-            request,
-            latestAttempt: retryRequestRef.current?.attempt ?? 0,
-            currentViewerScopeKey: currentViewerScopeKeyRef.current,
-            currentMemory: currentMemoryRef.current,
-            refreshed,
-          })
-          if (!applied) return
+          if (
+            !acceptMediaRetry({
+              request,
+              isLatestAttempt: isLatestAttempt(),
+              currentScopeKey: getCurrentScopeKey(),
+              currentMemory: currentMemoryRef.current,
+              refreshed,
+            })
+          ) {
+            return
+          }
           setMediaFailure(null)
           setMediaRetryVersion((version) => version + 1)
         },

@@ -2,18 +2,18 @@
 
 import { Button, Card, Spinner } from '@heroui/react'
 import Link from 'next/link'
-import { useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { Icon } from '@/components/ui/Icon'
 import { MemoryImage } from '@/components/ui/MemoryImage'
 import { useRetryMemoryMedia } from '@/features/memories/hooks/useMemories'
 import {
+  acceptMediaRetry,
   beginMediaRetry,
   type MemoryListPreview,
   type MemoryMediaKind,
   type MemoryMediaRetryRequest,
   type MemoryPreviewLoadFailure,
   resolveMemoryListPreview,
-  settleMediaRetry,
 } from '@/features/memories/media.logic'
 import type { Memory } from '@/features/memories/types'
 import { formatDate } from '@/lib/format'
@@ -59,8 +59,16 @@ export function MemoryListCard({ memory, currentUserId, partnerId, href }: Memor
   currentUserIdRef.current = currentUserId
   const currentMemoryRef = useRef<Memory>(memory)
   currentMemoryRef.current = memory
+  const mountedRef = useRef(true)
   const failureId = useId()
   const preview = resolveMemoryListPreview(memory, previewFailure)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
   const isRetrying = retryMemoryMedia.isPending
   const isOwn = memory.userId === currentUserId
   const isPartner = Boolean(partnerId && memory.userId === partnerId)
@@ -87,24 +95,38 @@ export function MemoryListCard({ memory, currentUserId, partnerId, href }: Memor
   }
 
   function retryPreview() {
+    const viewerScopeKey = `${currentUserId}:${memory.id}`
     const request = beginMediaRetry({
       attempt: retryRequestRef.current?.attempt ?? 0,
-      viewerScopeKey: currentUserId,
+      viewerScopeKey,
       memory,
     })
     retryRequestRef.current = request
+    const isLatestAttempt = () =>
+      retryRequestRef.current?.attempt === request.attempt && mountedRef.current
+    const getCurrentScopeKey = () =>
+      mountedRef.current ? `${currentUserIdRef.current}:${memory.id}` : null
     retryMemoryMedia.mutate(
-      { memory, viewerId: currentUserId },
+      {
+        memory,
+        viewerId: currentUserId,
+        request,
+        isLatestAttempt,
+        getCurrentScopeKey,
+      },
       {
         onSuccess: (refreshed) => {
-          const applied = settleMediaRetry({
-            request,
-            latestAttempt: retryRequestRef.current?.attempt ?? 0,
-            currentViewerScopeKey: currentUserIdRef.current,
-            currentMemory: currentMemoryRef.current,
-            refreshed,
-          })
-          if (!applied) return
+          if (
+            !acceptMediaRetry({
+              request,
+              isLatestAttempt: isLatestAttempt(),
+              currentScopeKey: getCurrentScopeKey(),
+              currentMemory: currentMemoryRef.current,
+              refreshed,
+            })
+          ) {
+            return
+          }
           setPreviewFailure(null)
           setRetryVersion((version) => version + 1)
         },

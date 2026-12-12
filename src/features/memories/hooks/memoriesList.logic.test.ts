@@ -10,7 +10,7 @@ import {
   isMemoriesPaginationActionBlocked,
   type MemoriesListPage,
   type MemoriesPageCursor,
-  mergeMemoryIntoPages,
+  mergeAcceptedMemoryIntoPages,
   partitionFetchedMemoryRows,
   placeholderFromLegacyFlatList,
   resolveMemoriesAlbumRefetchState,
@@ -22,6 +22,7 @@ import {
   shouldCheckScopedAlbumExistence,
 } from '@/features/memories/hooks/memoriesList.logic'
 import { runMemoriesFetchNextPage } from '@/features/memories/hooks/useMemories'
+import { beginMediaRetry } from '@/features/memories/media.logic'
 import type { MemoriesPage } from '@/features/memories/services/memory.service'
 import type { Memory, MemoryRow } from '@/features/memories/types'
 
@@ -688,6 +689,11 @@ test('a retried memory merges only signed media into its own row across loaded p
   const data = pagesFixture()
   const current = data.pages[0]?.items[0]
   assert.ok(current)
+  const request = beginMediaRetry({
+    attempt: 0,
+    viewerScopeKey: 'viewer:memory-a',
+    memory: current,
+  })
   const refreshed = memory({
     id: 'page-1-a',
     title: 'Tiêu đề cũ',
@@ -700,7 +706,13 @@ test('a retried memory merges only signed media into its own row across loaded p
       posterUrl: null,
     },
   })
-  const next = mergeMemoryIntoPages(data, refreshed)
+  const next = mergeAcceptedMemoryIntoPages({
+    data,
+    request,
+    isLatestAttempt: true,
+    currentScopeKey: request.viewerScopeKey,
+    refreshed,
+  })
 
   assert.equal(next?.pages[0]?.items[0]?.id, 'page-1-a')
   assert.equal(next?.pages[0]?.items[0]?.title, 'Trang một A')
@@ -715,6 +727,11 @@ test('an overlapping metadata update survives a late media retry', () => {
   const data = pagesFixture()
   const current = data.pages[0]?.items[0]
   assert.ok(current)
+  const request = beginMediaRetry({
+    attempt: 0,
+    viewerScopeKey: 'viewer:memory-a',
+    memory: current,
+  })
   const edited = memory({
     ...current,
     title: 'Đã sửa trên trang chi tiết',
@@ -740,7 +757,13 @@ test('an overlapping metadata update survives a late media retry', () => {
     },
   })
 
-  const next = mergeMemoryIntoPages(editedData, late)
+  const next = mergeAcceptedMemoryIntoPages({
+    data: editedData,
+    request,
+    isLatestAttempt: true,
+    currentScopeKey: request.viewerScopeKey,
+    refreshed: late,
+  })
   assert.equal(next?.pages[0]?.items[0]?.title, 'Đã sửa trên trang chi tiết')
   assert.equal(next?.pages[0]?.items[0]?.updatedAt, '2026-12-12T14:00:00.000Z')
   assert.equal(next?.pages[0]?.items[0]?.imageUrl, 'https://signed/late.jpg')
@@ -748,6 +771,13 @@ test('an overlapping metadata update survives a late media retry', () => {
 
 test('a media retry for changed paths leaves the current row untouched', () => {
   const data = pagesFixture()
+  const current = data.pages[0]?.items[0]
+  assert.ok(current)
+  const request = beginMediaRetry({
+    attempt: 0,
+    viewerScopeKey: 'viewer:memory-a',
+    memory: current,
+  })
   const changed = memory({
     id: 'page-1-a',
     photoPath: 'different.jpg',
@@ -760,11 +790,62 @@ test('a media retry for changed paths leaves the current row untouched', () => {
     },
   })
 
-  assert.equal(mergeMemoryIntoPages(data, changed), data)
+  assert.equal(
+    mergeAcceptedMemoryIntoPages({
+      data,
+      request,
+      isLatestAttempt: true,
+      currentScopeKey: request.viewerScopeKey,
+      refreshed: changed,
+    }),
+    data,
+  )
+})
+
+test('a failed retry leaves a ready page row untouched', () => {
+  const ready = memory({
+    id: 'page-1-a',
+    photoPath: 'page-1-a.jpg',
+    imageUrl: 'https://signed/page-1-a.jpg',
+    media: {
+      kind: 'ready',
+      media: 'photo',
+      url: 'https://signed/page-1-a.jpg',
+      posterUrl: null,
+    },
+  })
+  const data: InfiniteData<MemoriesListPage, MemoriesPageCursor | null> = {
+    pages: [{ items: [ready], nextCursor: null }],
+    pageParams: [null],
+  }
+  const request = beginMediaRetry({
+    attempt: 0,
+    viewerScopeKey: 'viewer:memory-a',
+    memory: ready,
+  })
+  const failed = memory({ ...ready, media: { kind: 'sign_failed', media: 'photo' } })
+
+  assert.equal(
+    mergeAcceptedMemoryIntoPages({
+      data,
+      request,
+      isLatestAttempt: true,
+      currentScopeKey: request.viewerScopeKey,
+      refreshed: failed,
+    }),
+    data,
+  )
 })
 
 test('a stale completion for another memory leaves the current pages untouched', () => {
   const data = pagesFixture()
+  const current = data.pages[0]?.items[0]
+  assert.ok(current)
+  const request = beginMediaRetry({
+    attempt: 0,
+    viewerScopeKey: 'viewer:memory-a',
+    memory: current,
+  })
   const late = memory({
     id: 'memory-not-loaded',
     media: {
@@ -775,6 +856,24 @@ test('a stale completion for another memory leaves the current pages untouched',
     },
   })
 
-  assert.equal(mergeMemoryIntoPages(data, late), data)
-  assert.equal(mergeMemoryIntoPages(undefined, late), undefined)
+  assert.equal(
+    mergeAcceptedMemoryIntoPages({
+      data,
+      request,
+      isLatestAttempt: true,
+      currentScopeKey: request.viewerScopeKey,
+      refreshed: late,
+    }),
+    data,
+  )
+  assert.equal(
+    mergeAcceptedMemoryIntoPages({
+      data: undefined,
+      request,
+      isLatestAttempt: true,
+      currentScopeKey: request.viewerScopeKey,
+      refreshed: late,
+    }),
+    undefined,
+  )
 })

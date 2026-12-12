@@ -18,11 +18,15 @@ import type {
 } from '@/features/memories/hooks/memoriesList.logic'
 import {
   isMemoriesListScopeEnabled,
-  mergeMemoryIntoPages,
+  mergeAcceptedMemoryIntoPages,
   placeholderFromLegacyFlatList,
   scopeToQueryKey,
 } from '@/features/memories/hooks/memoriesList.logic'
-import { mergeRefreshedMemoryMedia } from '@/features/memories/media.logic'
+import {
+  acceptMediaRetry,
+  type MemoryMediaRetryRequest,
+  mergeRefreshedMemoryMedia,
+} from '@/features/memories/media.logic'
 import {
   countAccessibleMemories,
   deleteMemory,
@@ -150,6 +154,9 @@ export function useDeleteMemory() {
 export type RetryMemoryMediaInput = {
   memory: Memory
   viewerId: string
+  request: MemoryMediaRetryRequest
+  isLatestAttempt: () => boolean
+  getCurrentScopeKey: () => string | null
 }
 
 export function useRetryMemoryMedia() {
@@ -163,15 +170,36 @@ export function useRetryMemoryMedia() {
       resignMemoryMedia(memory, { viewerId }),
     onSuccess: (refreshed, input) => {
       if (input.viewerId !== viewerIdRef.current) return
+      const isLatestAttempt = input.isLatestAttempt()
+      const currentScopeKey = input.getCurrentScopeKey()
+      if (!isLatestAttempt || !currentScopeKey) return
+
       const detailKey = memoryKeys.detail(input.viewerId, refreshed.id)
       const current = queryClient.getQueryData<Memory | null>(detailKey)
-      if (current) {
+      if (
+        current &&
+        acceptMediaRetry({
+          request: input.request,
+          isLatestAttempt,
+          currentScopeKey,
+          currentMemory: current,
+          refreshed,
+        })
+      ) {
         const merged = mergeRefreshedMemoryMedia(current, refreshed)
         if (merged !== current) queryClient.setQueryData(detailKey, merged)
       }
+
       queryClient.setQueriesData<InfiniteData<MemoriesListPage, MemoriesPageCursor | null>>(
         { queryKey: memoryKeys.listInfiniteRoot(input.viewerId) },
-        (data) => mergeMemoryIntoPages(data, refreshed),
+        (data) =>
+          mergeAcceptedMemoryIntoPages({
+            data,
+            request: input.request,
+            isLatestAttempt,
+            currentScopeKey,
+            refreshed,
+          }),
       )
     },
   })

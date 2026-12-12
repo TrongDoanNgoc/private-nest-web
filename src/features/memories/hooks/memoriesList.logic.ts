@@ -1,5 +1,9 @@
 import type { InfiniteData } from '@tanstack/react-query'
-import { mergeRefreshedMemoryMedia } from '@/features/memories/media.logic'
+import {
+  acceptMediaRetry,
+  type MemoryMediaRetryRequest,
+  mergeRefreshedMemoryMedia,
+} from '@/features/memories/media.logic'
 import type { Memory, MemoryRow } from '@/features/memories/types'
 
 export type MemoriesListPage = {
@@ -422,18 +426,32 @@ export function resolveMemoriesListPaginationState(input: {
   return { kind: 'exhausted' }
 }
 
-export function mergeMemoryIntoPages(
-  data: InfiniteData<MemoriesListPage, MemoriesPageCursor | null> | undefined,
-  refreshed: Memory,
-): InfiniteData<MemoriesListPage, MemoriesPageCursor | null> | undefined {
-  if (!data) return data
+export function mergeAcceptedMemoryIntoPages(input: {
+  data: InfiniteData<MemoriesListPage, MemoriesPageCursor | null> | undefined
+  request: MemoryMediaRetryRequest
+  isLatestAttempt: boolean
+  currentScopeKey: string | null
+  refreshed: Memory
+}): InfiniteData<MemoriesListPage, MemoriesPageCursor | null> | undefined {
+  if (!input.data) return input.data
 
   let changed = false
-  const pages = data.pages.map((page) => {
+  const pages = input.data.pages.map((page) => {
     let pageChanged = false
     const items = page.items.map((item) => {
-      if (item.id !== refreshed.id) return item
-      const merged = mergeRefreshedMemoryMedia(item, refreshed)
+      if (item.id !== input.refreshed.id) return item
+      if (
+        !acceptMediaRetry({
+          request: input.request,
+          isLatestAttempt: input.isLatestAttempt,
+          currentScopeKey: input.currentScopeKey,
+          currentMemory: item,
+          refreshed: input.refreshed,
+        })
+      ) {
+        return item
+      }
+      const merged = mergeRefreshedMemoryMedia(item, input.refreshed)
       if (merged !== item) pageChanged = true
       return merged
     })
@@ -442,5 +460,5 @@ export function mergeMemoryIntoPages(
     return { ...page, items }
   })
 
-  return changed ? { ...data, pages } : data
+  return changed ? { ...input.data, pages } : input.data
 }

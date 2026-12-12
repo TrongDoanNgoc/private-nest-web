@@ -162,18 +162,20 @@ export function beginMediaRetry(input: {
   }
 }
 
-export function settleMediaRetry(input: {
+export function acceptMediaRetry(input: {
   request: MemoryMediaRetryRequest
-  latestAttempt: number
-  currentViewerScopeKey: string
+  isLatestAttempt: boolean
+  currentScopeKey: string | null
   currentMemory: MemoryMediaHolder | null
   refreshed: MemoryMediaHolder
 }): boolean {
+  if (!input.isLatestAttempt) return false
+  if (!input.currentScopeKey || input.currentScopeKey !== input.request.viewerScopeKey) {
+    return false
+  }
   if (input.refreshed.media.kind !== 'ready') return false
   if (input.refreshed.id !== input.request.memoryId) return false
   if (!hasSameMediaPaths(input.request.mediaPaths, input.refreshed)) return false
-  if (input.request.attempt !== input.latestAttempt) return false
-  if (input.request.viewerScopeKey !== input.currentViewerScopeKey) return false
   const current = input.currentMemory
   if (!current || current.id !== input.request.memoryId) return false
   return hasSameMediaPaths(input.request.mediaPaths, current)

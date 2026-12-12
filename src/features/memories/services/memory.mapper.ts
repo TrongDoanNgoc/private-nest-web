@@ -1,5 +1,6 @@
 import { resolveUserAvatarUrl } from '@/features/auth/services/userAvatar.service'
 import { resolveMemoryMedia } from '@/features/memories/media.logic'
+import { memoryMediaOverrides } from '@/features/memories/services/memory.mediaOverrides'
 import type { Memory, MemoryRow } from '@/features/memories/types'
 import {
   getMediaEpoch,
@@ -32,6 +33,7 @@ export type MemoryQueryContext = {
   viewerId?: string | null
   signal?: AbortSignal
   signer?: MemoryMediaSigner
+  applyOverrides?: boolean
 }
 
 function aborted(): Error {
@@ -188,18 +190,62 @@ export async function hydrateMemoryMedia(
 
   if (viewerKnown && !isMediaEpochCurrent(epoch)) {
     throwIfAborted(context.signal)
-    signed = null
+    return withoutSignedUrls(memories)
   }
   throwIfAborted(context.signal)
 
-  if (!signed) return withoutSignedUrls(memories)
+  const resolved = signed ? [...signed] : new Array<string | null>(paths.length).fill(null)
+  if (viewerKnown && context.applyOverrides !== false) {
+    const viewerId = context.viewerId ?? null
+    for (let index = 0; index < paths.length; index += 1) {
+      const path = paths[index]
+      if (!path || isDirectMediaUri(path)) continue
+      const override = memoryMediaOverrides.read({
+        bucket: MEMORIES_BUCKET,
+        path,
+        viewerId,
+        epoch,
+      })
+      if (override) resolved[index] = override
+    }
+  }
 
   return memories.map((memory, index) => {
     const base = index * 3
     return withSignedUrls(memory, {
-      imageUrl: signed[base] ?? null,
-      videoUrl: signed[base + 1] ?? null,
-      posterUrl: signed[base + 2] ?? null,
+      imageUrl: resolved[base] ?? null,
+      videoUrl: resolved[base + 1] ?? null,
+      posterUrl: resolved[base + 2] ?? null,
     })
   })
+}
+
+export function rememberFreshMemoryMedia(
+  memory: Memory,
+  viewerId: string | null | undefined,
+): void {
+  const resolvedViewerId = viewerId === undefined ? getVerifiedMediaViewer() : viewerId
+  const epoch = getMediaEpoch()
+  const entries: Array<{ path: string; url: string }> = []
+
+  if (memory.photoPath && memory.imageUrl) {
+    entries.push({ path: memory.photoPath, url: memory.imageUrl })
+  }
+  if (memory.videoPath && memory.videoUrl) {
+    entries.push({ path: memory.videoPath, url: memory.videoUrl })
+  }
+  if (memory.posterPath && memory.posterUrl) {
+    entries.push({ path: memory.posterPath, url: memory.posterUrl })
+  }
+
+  for (const entry of entries) {
+    if (isDirectMediaUri(entry.path)) continue
+    memoryMediaOverrides.remember({
+      bucket: MEMORIES_BUCKET,
+      path: entry.path,
+      url: entry.url,
+      viewerId: resolvedViewerId,
+      epoch,
+    })
+  }
 }

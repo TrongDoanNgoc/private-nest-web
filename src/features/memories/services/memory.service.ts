@@ -18,6 +18,7 @@ import {
   MEMORY_SELECT,
   type MemoryQueryContext,
   mapMemoryRow,
+  rememberFreshMemoryMedia,
   resolveFreshMemoryMediaUrls,
   throwIfAborted,
 } from '@/features/memories/services/memory.mapper'
@@ -127,8 +128,11 @@ export async function resignMemoryMedia(
   const [refreshed] = await hydrateMemoryMedia([memory], {
     ...context,
     signer: context.signer ?? resolveFreshMemoryMediaUrls,
+    applyOverrides: false,
   })
-  return refreshed ?? memory
+  if (!refreshed) return memory
+  rememberFreshMemoryMedia(refreshed, context.viewerId)
+  return refreshed
 }
 
 export async function getAccessibleMemory(

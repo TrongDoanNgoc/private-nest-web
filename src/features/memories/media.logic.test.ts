@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
+  acceptMediaRetry,
   beginMediaRetry,
   type MemoryMediaFields,
   type MemoryMediaLoadFailure,
@@ -8,7 +9,6 @@ import {
   mergeRefreshedMemoryMedia,
   resolveMemoryListPreview,
   resolveMemoryMedia,
-  settleMediaRetry,
   withMediaLoadFailure,
 } from '@/features/memories/media.logic'
 import type { Memory } from '@/features/memories/types'
@@ -408,30 +408,30 @@ test('a deferred retry settles only for its latest attempt and current scope', (
   })
 
   assert.equal(
-    settleMediaRetry({
+    acceptMediaRetry({
       request: requestA,
-      latestAttempt: requestB.attempt,
-      currentViewerScopeKey: 'viewer:memory-b',
+      isLatestAttempt: false,
+      currentScopeKey: 'viewer:memory-b',
       currentMemory: memoryB,
       refreshed: memoryB,
     }),
     false,
   )
   assert.equal(
-    settleMediaRetry({
+    acceptMediaRetry({
       request: requestA,
-      latestAttempt: requestA.attempt,
-      currentViewerScopeKey: 'viewer:memory-b',
+      isLatestAttempt: true,
+      currentScopeKey: 'viewer:memory-b',
       currentMemory: memoryB,
       refreshed: memoryA,
     }),
     false,
   )
   assert.equal(
-    settleMediaRetry({
+    acceptMediaRetry({
       request: requestB,
-      latestAttempt: requestB.attempt,
-      currentViewerScopeKey: 'viewer:memory-b',
+      isLatestAttempt: true,
+      currentScopeKey: 'viewer:memory-b',
       currentMemory: memoryB,
       refreshed: memoryB,
     }),
@@ -458,10 +458,10 @@ test('a retry that re-signs the same URL still commits for one remount', () => {
   })
 
   assert.equal(
-    settleMediaRetry({
+    acceptMediaRetry({
       request,
-      latestAttempt: request.attempt,
-      currentViewerScopeKey: 'viewer:memory-a',
+      isLatestAttempt: true,
+      currentScopeKey: 'viewer:memory-a',
       currentMemory: current,
       refreshed: memory({ ...current }),
     }),
@@ -477,12 +477,53 @@ test('a repeated signing failure keeps the failure state instead of committing',
     memory: current,
   })
   assert.equal(
-    settleMediaRetry({
+    acceptMediaRetry({
       request,
-      latestAttempt: request.attempt,
-      currentViewerScopeKey: 'viewer:memory-a',
+      isLatestAttempt: true,
+      currentScopeKey: 'viewer:memory-a',
       currentMemory: current,
       refreshed: memory({ ...current }),
+    }),
+    false,
+  )
+})
+
+test('a failed retry cannot overwrite a ready current view or recreate an absent one', () => {
+  const ready = memory({
+    id: 'memory-a',
+    photoPath: 'a.jpg',
+    imageUrl: 'https://signed/a.jpg',
+    media: {
+      kind: 'ready',
+      media: 'photo',
+      url: 'https://signed/a.jpg',
+      posterUrl: null,
+    },
+  })
+  const failed = memory({ ...ready, media: { kind: 'sign_failed', media: 'photo' } })
+  const request = beginMediaRetry({
+    attempt: 0,
+    viewerScopeKey: 'viewer:memory-a',
+    memory: ready,
+  })
+
+  assert.equal(
+    acceptMediaRetry({
+      request,
+      isLatestAttempt: true,
+      currentScopeKey: 'viewer:memory-a',
+      currentMemory: ready,
+      refreshed: failed,
+    }),
+    false,
+  )
+  assert.equal(
+    acceptMediaRetry({
+      request,
+      isLatestAttempt: true,
+      currentScopeKey: 'viewer:memory-a',
+      currentMemory: null,
+      refreshed: ready,
     }),
     false,
   )
@@ -518,10 +559,10 @@ test('a retry settles only while the same media identity is still current', () =
   })
 
   assert.equal(
-    settleMediaRetry({
+    acceptMediaRetry({
       request,
-      latestAttempt: request.attempt,
-      currentViewerScopeKey: 'viewer:memory-a',
+      isLatestAttempt: true,
+      currentScopeKey: 'viewer:memory-a',
       currentMemory: changed,
       refreshed: changed,
     }),
