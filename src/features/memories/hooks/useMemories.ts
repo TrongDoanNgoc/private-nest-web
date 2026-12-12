@@ -1,6 +1,7 @@
 'use client'
 
 import {
+  type InfiniteData,
   keepPreviousData,
   useInfiniteQuery,
   useMutation,
@@ -10,11 +11,13 @@ import {
 import { useCurrentUser } from '@/features/auth/context/CurrentUserContext'
 import { memoryKeys } from '@/features/memories/api/memoryKeys'
 import type {
+  MemoriesListPage,
   MemoriesListScope,
   MemoriesPageCursor,
 } from '@/features/memories/hooks/memoriesList.logic'
 import {
   isMemoriesListScopeEnabled,
+  readLegacyMemoriesListSeed,
   scopeToQueryKey,
 } from '@/features/memories/hooks/memoriesList.logic'
 import {
@@ -27,22 +30,37 @@ import {
   type MemoriesPage,
   updateMemory,
 } from '@/features/memories/services/memory.service'
-import type { MemoryUpdate } from '@/features/memories/types'
+import type { Memory, MemoryUpdate } from '@/features/memories/types'
 import { trackEvent } from '@/lib/analytics'
 import { isSupabaseConfigured } from '@/lib/env'
 
 export function useMemories(scope: MemoriesListScope) {
   const { userId } = useCurrentUser()
+  const queryClient = useQueryClient()
   const scopeKey = scopeToQueryKey(scope)
   const scopeEnabled = isMemoriesListScopeEnabled(scope)
+  const listQueryKey = memoryKeys.list(userId, scopeKey)
 
   return useInfiniteQuery({
-    queryKey: memoryKeys.list(userId, scopeKey),
+    queryKey: listQueryKey,
+    initialData: () => {
+      const scoped = queryClient.getQueryData<InfiniteData<MemoriesListPage>>(listQueryKey)
+      if (scoped) {
+        return scoped
+      }
+      const legacy = queryClient.getQueryData<InfiniteData<MemoriesListPage> | Memory[]>(
+        memoryKeys.list(userId, 'all'),
+      )
+      return readLegacyMemoriesListSeed(legacy, scope)
+    },
     queryFn: ({ pageParam, signal }) => {
       if (scope.kind === 'unavailable') {
         throw new Error('memories_list_scope_unavailable')
       }
-      return listAccessibleMemoriesPage({ cursor: pageParam, scope }, { viewerId: userId, signal })
+      return listAccessibleMemoriesPage(
+        { cursor: pageParam as MemoriesPageCursor | null, scope },
+        { viewerId: userId, signal },
+      )
     },
     initialPageParam: null as MemoriesPageCursor | null,
     getNextPageParam: (lastPage: MemoriesPage) => lastPage.nextCursor,

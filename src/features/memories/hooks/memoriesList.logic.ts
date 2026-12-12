@@ -1,4 +1,10 @@
+import type { InfiniteData } from '@tanstack/react-query'
 import type { Memory, MemoryRow } from '@/features/memories/types'
+
+export type MemoriesListPage = {
+  items: Memory[]
+  nextCursor: MemoriesPageCursor | null
+}
 
 export const MEMORIES_PAGE_SIZE = 18
 
@@ -171,6 +177,42 @@ export function partitionFetchedMemoryRows(
     rowItems,
     nextCursor: hasMore ? cursorFromMemoryRow(last) : null,
   }
+}
+
+export function filterMemoriesForScope(memories: Memory[], scope: MemoriesListScope): Memory[] {
+  switch (scope.kind) {
+    case 'all':
+      return memories
+    case 'mine':
+      return memories.filter((memory) => memory.userId === scope.userId)
+    case 'partner':
+      return memories.filter((memory) => memory.userId === scope.partnerId)
+    case 'unavailable':
+      return []
+    default: {
+      const _exhaustive: never = scope
+      return _exhaustive
+    }
+  }
+}
+
+export function readLegacyMemoriesListSeed(
+  cached: InfiniteData<MemoriesListPage> | Memory[] | undefined,
+  scope: MemoriesListScope,
+): InfiniteData<MemoriesListPage> | undefined {
+  if (!cached) {
+    return undefined
+  }
+  if (Array.isArray(cached)) {
+    return {
+      pages: [{ items: filterMemoriesForScope(cached, scope), nextCursor: null }],
+      pageParams: [null] as Array<MemoriesPageCursor | null>,
+    }
+  }
+  if (scope.kind === 'unavailable') {
+    return undefined
+  }
+  return cached
 }
 
 export function flattenMemoryPages(pages: ReadonlyArray<{ items: Memory[] }>): Memory[] {
