@@ -118,12 +118,10 @@ export function HomeView() {
       <div className="min-w-0 [&>div>div]:min-w-0 [&_h1]:[overflow-wrap:anywhere]">
         <PageHeader
           action={
-            hasPartner ? (
-              <Link className={buttonVariants({ variant: 'primary' })} href="/memories/new">
-                <Icon name="Plus" size="md" />
-                <span>{t('home.add_memory')}</span>
-              </Link>
-            ) : undefined
+            <Link className={buttonVariants({ variant: 'primary' })} href="/memories/new">
+              <Icon name="Plus" size="md" />
+              <span>{t('home.add_memory')}</span>
+            </Link>
           }
           description={t('home.subtitle')}
           eyebrow={t('landing.eyebrow')}
