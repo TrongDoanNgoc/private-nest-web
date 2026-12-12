@@ -5,10 +5,18 @@ import {
   type MemoryMediaSigner,
   mapMemoryRow,
 } from '@/features/memories/services/memory.mapper'
-import { memoryMediaOverrides } from '@/features/memories/services/memory.mediaOverrides'
+import {
+  createMemoryMediaOverrideStore,
+  memoryMediaOverrides,
+} from '@/features/memories/services/memory.mediaOverrides'
 import { resignMemoryMedia } from '@/features/memories/services/memory.service'
 import type { MemoryRow } from '@/features/memories/types'
-import { clearSignedMediaUrlCache, getMediaEpoch, setVerifiedMediaViewer } from '@/lib/media'
+import {
+  clearSignedMediaUrlCache,
+  getMediaEpoch,
+  SIGNED_MEDIA_URL_TTL_SEC,
+  setVerifiedMediaViewer,
+} from '@/lib/media'
 
 function row(partial: Partial<MemoryRow> & Pick<MemoryRow, 'id'>): MemoryRow {
   return {
@@ -290,4 +298,37 @@ test('a failed retry is not rescued by an earlier refreshed override', async () 
   })
 
   assert.deepEqual(failed.media, { kind: 'sign_failed', media: 'photo' })
+})
+
+test('a retry override stops masking a regular URL at the early-refresh threshold', async () => {
+  setVerifiedMediaViewer('viewer')
+  const clock = { value: 0 }
+  const overrides = createMemoryMediaOverrideStore({
+    limit: 64,
+    ttlMs: SIGNED_MEDIA_URL_TTL_SEC * 1000,
+    refreshBeforeMs: 5 * 60 * 1000,
+    now: () => clock.value,
+  })
+  const retryMemory = mapMemoryRow(row({ id: 'retry', photo_uri: 'viewer/retry.jpg' }))
+  await resignMemoryMedia(retryMemory, {
+    viewerId: 'viewer',
+    signer: signedFrom({ 'viewer/retry.jpg': 'https://signed/retry.jpg' }),
+    overrides,
+  })
+
+  clock.value = SIGNED_MEDIA_URL_TTL_SEC * 1000 - 5 * 60 * 1000 - 1
+  const [beforeThreshold] = await hydrateMemoryMedia([retryMemory], {
+    viewerId: 'viewer',
+    signer: signedFrom({ 'viewer/retry.jpg': 'https://signed/newer.jpg' }),
+    overrides,
+  })
+  assert.equal(beforeThreshold?.imageUrl, 'https://signed/retry.jpg')
+
+  clock.value = SIGNED_MEDIA_URL_TTL_SEC * 1000 - 5 * 60 * 1000
+  const [atThreshold] = await hydrateMemoryMedia([retryMemory], {
+    viewerId: 'viewer',
+    signer: signedFrom({ 'viewer/retry.jpg': 'https://signed/newer.jpg' }),
+    overrides,
+  })
+  assert.equal(atThreshold?.imageUrl, 'https://signed/newer.jpg')
 })

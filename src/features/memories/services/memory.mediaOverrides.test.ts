@@ -2,8 +2,13 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createMemoryMediaOverrideStore } from '@/features/memories/services/memory.mediaOverrides'
 
-function store(now: { value: number }, limit = 2, ttlMs = 1_000) {
-  return createMemoryMediaOverrideStore({ limit, ttlMs, now: () => now.value })
+function store(now: { value: number }, limit = 2, ttlMs = 1_000, refreshBeforeMs = 0) {
+  return createMemoryMediaOverrideStore({
+    limit,
+    ttlMs,
+    refreshBeforeMs,
+    now: () => now.value,
+  })
 }
 
 const key = {
@@ -44,6 +49,17 @@ test('the override store is bounded and evicts the oldest path', () => {
   assert.equal(overrides.read({ ...key, path: 'a.jpg', epoch: 1 }), null)
   assert.equal(overrides.read({ ...key, path: 'b.jpg', epoch: 1 }), 'https://signed/b.jpg')
   assert.equal(overrides.read({ ...key, path: 'c.jpg', epoch: 1 }), 'https://signed/c.jpg')
+})
+
+test('an override stops being preferred at the shared early-refresh threshold', () => {
+  const now = { value: 0 }
+  const overrides = store(now, 2, 1_000, 200)
+  overrides.remember({ ...key, url: 'https://signed/fresh.jpg', epoch: 1 })
+
+  now.value = 799
+  assert.equal(overrides.read({ ...key, epoch: 1 }), 'https://signed/fresh.jpg')
+  now.value = 800
+  assert.equal(overrides.read({ ...key, epoch: 1 }), null)
 })
 
 test('clear drops every override', () => {

@@ -18,9 +18,12 @@ export type MemoryMediaOverrideStore = {
   clear(): void
 }
 
+const EARLY_REFRESH_MS = 5 * 60 * 1000
+
 type MemoryMediaOverrideStoreOptions = {
   limit: number
   ttlMs: number
+  refreshBeforeMs: number
   now: () => number
 }
 
@@ -35,7 +38,7 @@ export function createMemoryMediaOverrideStore(
 
   function prune(now: number) {
     for (const [key, entry] of entries) {
-      if (entry.expiresAtMs <= now) entries.delete(key)
+      if (entry.expiresAtMs - options.refreshBeforeMs <= now) entries.delete(key)
     }
     while (entries.size > options.limit) {
       const oldest = entries.keys().next().value
@@ -62,7 +65,8 @@ export function createMemoryMediaOverrideStore(
       const key = keyOf(input)
       const entry = entries.get(key)
       if (!entry) return null
-      if (entry.epoch !== input.epoch || entry.expiresAtMs <= options.now()) {
+      const remainingMs = entry.expiresAtMs - options.now()
+      if (entry.epoch !== input.epoch || remainingMs <= options.refreshBeforeMs) {
         entries.delete(key)
         return null
       }
@@ -77,5 +81,6 @@ export function createMemoryMediaOverrideStore(
 export const memoryMediaOverrides = createMemoryMediaOverrideStore({
   limit: 64,
   ttlMs: SIGNED_MEDIA_URL_TTL_SEC * 1000,
+  refreshBeforeMs: EARLY_REFRESH_MS,
   now: () => Date.now(),
 })

@@ -131,7 +131,7 @@ export async function resignMemoryMedia(
     applyOverrides: false,
   })
   if (!refreshed) return memory
-  rememberFreshMemoryMedia(refreshed, context.viewerId)
+  rememberFreshMemoryMedia(refreshed, context.viewerId, context.overrides)
   return refreshed
 }
 

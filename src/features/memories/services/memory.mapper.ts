@@ -1,6 +1,9 @@
 import { resolveUserAvatarUrl } from '@/features/auth/services/userAvatar.service'
 import { resolveMemoryMedia } from '@/features/memories/media.logic'
-import { memoryMediaOverrides } from '@/features/memories/services/memory.mediaOverrides'
+import {
+  type MemoryMediaOverrideStore,
+  memoryMediaOverrides,
+} from '@/features/memories/services/memory.mediaOverrides'
 import type { Memory, MemoryRow } from '@/features/memories/types'
 import {
   getMediaEpoch,
@@ -34,6 +37,7 @@ export type MemoryQueryContext = {
   signal?: AbortSignal
   signer?: MemoryMediaSigner
   applyOverrides?: boolean
+  overrides?: MemoryMediaOverrideStore
 }
 
 function aborted(): Error {
@@ -195,12 +199,13 @@ export async function hydrateMemoryMedia(
   throwIfAborted(context.signal)
 
   const resolved = signed ? [...signed] : new Array<string | null>(paths.length).fill(null)
+  const overrides = context.overrides ?? memoryMediaOverrides
   if (viewerKnown && context.applyOverrides !== false) {
     const viewerId = context.viewerId ?? null
     for (let index = 0; index < paths.length; index += 1) {
       const path = paths[index]
       if (!path || isDirectMediaUri(path)) continue
-      const override = memoryMediaOverrides.read({
+      const override = overrides.read({
         bucket: MEMORIES_BUCKET,
         path,
         viewerId,
@@ -223,6 +228,7 @@ export async function hydrateMemoryMedia(
 export function rememberFreshMemoryMedia(
   memory: Memory,
   viewerId: string | null | undefined,
+  overrides: MemoryMediaOverrideStore = memoryMediaOverrides,
 ): void {
   const resolvedViewerId = viewerId === undefined ? getVerifiedMediaViewer() : viewerId
   const epoch = getMediaEpoch()
@@ -240,7 +246,7 @@ export function rememberFreshMemoryMedia(
 
   for (const entry of entries) {
     if (isDirectMediaUri(entry.path)) continue
-    memoryMediaOverrides.remember({
+    overrides.remember({
       bucket: MEMORIES_BUCKET,
       path: entry.path,
       url: entry.url,
