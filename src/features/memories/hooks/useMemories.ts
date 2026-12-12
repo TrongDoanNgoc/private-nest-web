@@ -1,6 +1,12 @@
 'use client'
 
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  keepPreviousData,
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query'
 import { useCurrentUser } from '@/features/auth/context/CurrentUserContext'
 import { memoryKeys } from '@/features/memories/api/memoryKeys'
 import type {
@@ -14,6 +20,7 @@ import {
 import {
   countAccessibleMemories,
   deleteMemory,
+  existsAccessibleMemories,
   getAccessibleMemory,
   listAccessibleMemories,
   listAccessibleMemoriesPage,
@@ -41,6 +48,19 @@ export function useMemories(scope: MemoriesListScope) {
     getNextPageParam: (lastPage: MemoriesPage) => lastPage.nextCursor,
     enabled: isSupabaseConfigured && Boolean(userId) && scopeEnabled,
     staleTime: 15_000,
+    placeholderData: keepPreviousData,
+  })
+}
+
+export function useScopedAlbumExistence(enabled: boolean) {
+  const { userId } = useCurrentUser()
+
+  return useQuery({
+    queryKey: memoryKeys.albumExists(userId),
+    queryFn: ({ signal }) => existsAccessibleMemories({ signal }),
+    enabled: isSupabaseConfigured && Boolean(userId) && enabled,
+    staleTime: 15_000,
+    placeholderData: keepPreviousData,
   })
 }
 

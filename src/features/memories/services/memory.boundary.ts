@@ -19,6 +19,7 @@ const memoryRowSchema = z.object({
 const memoryRowsSchema = z.array(memoryRowSchema)
 const memoryCountSchema = z.number().int().nonnegative()
 const deletedMemorySchema = z.object({ id: memoryIdSchema })
+const memoryIdRowsSchema = z.array(z.object({ id: memoryIdSchema }))
 
 export function parseMemoryRow(value: unknown): MemoryRow {
   return memoryRowSchema.parse(value)
@@ -34,4 +35,8 @@ export function parseMemoryCount(value: unknown): number {
 
 export function parseDeletedMemory(value: unknown): { id: string } {
   return deletedMemorySchema.parse(value)
+}
+
+export function parseAccessibleMemoriesExist(value: unknown): boolean {
+  return memoryIdRowsSchema.parse(value).length > 0
 }

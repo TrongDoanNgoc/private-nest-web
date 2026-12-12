@@ -28,9 +28,18 @@ export type MemoriesAlbumShell =
   | { kind: 'partner_unpaired' }
   | { kind: 'loading' }
   | { kind: 'initial_error' }
+  | { kind: 'existence_error' }
   | { kind: 'global_empty' }
   | { kind: 'filter_empty' }
   | { kind: 'album' }
+
+export type ScopedAlbumExistence =
+  | { kind: 'idle' }
+  | { kind: 'pending' }
+  | { kind: 'ready'; hasAny: boolean }
+  | { kind: 'error' }
+
+export type MemoriesAlbumRefetchState = 'idle' | 'refreshing' | 'error'
 
 export function cursorFromMemoryRow(row: MemoryRow): MemoriesPageCursor {
   return {
@@ -76,6 +85,44 @@ export function scopeToQueryKey(scope: MemoriesListScope): string {
 
 export function isMemoriesListScopeEnabled(scope: MemoriesListScope): boolean {
   return scope.kind !== 'unavailable'
+}
+
+export function shouldCheckScopedAlbumExistence(input: {
+  filter: MemoriesAlbumFilter
+  partnerId: string | null
+  hasLoadedPages: boolean
+  visibleCount: number
+  showInitialError: boolean
+}): boolean {
+  if (input.showInitialError || input.filter === 'all') {
+    return false
+  }
+  if (input.filter === 'partner' && !input.partnerId) {
+    return false
+  }
+  return input.hasLoadedPages && input.visibleCount === 0
+}
+
+export function resolveScopedAlbumExistence(input: {
+  enabled: boolean
+  isPending: boolean
+  isFetching: boolean
+  isError: boolean
+  data: boolean | undefined
+}): ScopedAlbumExistence {
+  if (!input.enabled) {
+    return { kind: 'idle' }
+  }
+  if (input.isError && input.data === undefined) {
+    return { kind: 'error' }
+  }
+  if (input.data !== undefined) {
+    return { kind: 'ready', hasAny: input.data }
+  }
+  if (input.isPending || input.isFetching) {
+    return { kind: 'pending' }
+  }
+  return { kind: 'pending' }
 }
 
 function quotePostgrestValue(value: string): string {
@@ -146,40 +193,80 @@ export function shouldShowMemoriesInitialError(input: {
   isFetchNextPageError: boolean
   hasLoadedPages: boolean
 }): boolean {
-  return input.isError && !input.isFetchNextPageError && !input.hasLoadedPages
+  if (input.hasLoadedPages) {
+    return false
+  }
+  return input.isError && !input.isFetchNextPageError
+}
+
+export function isMemoriesListEmptySettled(input: {
+  isLoading: boolean
+  isFetching: boolean
+  hasLoadedPages: boolean
+}): boolean {
+  if (input.isLoading) {
+    return false
+  }
+  if (!input.hasLoadedPages) {
+    return false
+  }
+  return !input.isFetching || input.hasLoadedPages
 }
 
 export function resolveMemoriesEmptyPanel(input: {
   filter: MemoriesAlbumFilter
   visibleCount: number
-  accessibleTotalCount: number | undefined
-  listSettled: boolean
+  listEmptySettled: boolean
+  albumExistence: ScopedAlbumExistence
 }): 'global_empty' | 'filter_empty' | null {
-  if (!input.listSettled || input.visibleCount > 0) {
+  if (!input.listEmptySettled || input.visibleCount > 0) {
     return null
   }
   if (input.filter === 'all') {
     return 'global_empty'
   }
-  if (input.accessibleTotalCount === undefined) {
-    return null
+  if (input.albumExistence.kind === 'ready') {
+    return input.albumExistence.hasAny ? 'filter_empty' : 'global_empty'
   }
-  if (input.accessibleTotalCount === 0) {
-    return 'global_empty'
+  return null
+}
+
+export function resolveMemoriesAlbumRefetchState(input: {
+  hasLoadedPages: boolean
+  isRefetchError: boolean
+  isRefetching: boolean
+  isFetchNextPageError: boolean
+}): MemoriesAlbumRefetchState {
+  if (!input.hasLoadedPages || input.isFetchNextPageError) {
+    return 'idle'
   }
-  return 'filter_empty'
+  if (input.isRefetching) {
+    return 'refreshing'
+  }
+  if (input.isRefetchError) {
+    return 'error'
+  }
+  return 'idle'
+}
+
+export function isMemoriesPaginationActionBlocked(input: {
+  isFetching: boolean
+  isFetchingNextPage: boolean
+  isRefetching: boolean
+}): boolean {
+  return input.isFetching || input.isFetchingNextPage || input.isRefetching
 }
 
 export function resolveMemoriesAlbumShell(input: {
   partnerFilterState: 'failed' | 'unpaired' | 'pending' | 'paired' | null
   filter: MemoriesAlbumFilter
   visibleCount: number
-  accessibleTotalCount: number | undefined
-  listSettled: boolean
+  listEmptySettled: boolean
   listLoading: boolean
   isError: boolean
   isFetchNextPageError: boolean
   hasLoadedPages: boolean
+  albumExistence: ScopedAlbumExistence
 }): MemoriesAlbumShell {
   if (input.partnerFilterState === 'failed') {
     return { kind: 'partner_failed' }
@@ -200,11 +287,20 @@ export function resolveMemoriesAlbumShell(input: {
     return { kind: 'initial_error' }
   }
 
+  if (
+    input.visibleCount === 0 &&
+    input.hasLoadedPages &&
+    input.filter !== 'all' &&
+    input.albumExistence.kind === 'error'
+  ) {
+    return { kind: 'existence_error' }
+  }
+
   const emptyPanel = resolveMemoriesEmptyPanel({
     filter: input.filter,
     visibleCount: input.visibleCount,
-    accessibleTotalCount: input.accessibleTotalCount,
-    listSettled: input.listSettled,
+    listEmptySettled: input.listEmptySettled,
+    albumExistence: input.albumExistence,
   })
   if (emptyPanel === 'global_empty') {
     return { kind: 'global_empty' }

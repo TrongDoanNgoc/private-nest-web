@@ -6,6 +6,7 @@ import {
   partitionFetchedMemoryRows,
 } from '@/features/memories/hooks/memoriesList.logic'
 import {
+  parseAccessibleMemoriesExist,
   parseDeletedMemory,
   parseMemoryCount,
   parseMemoryRow,
@@ -135,6 +136,16 @@ export async function getAccessibleMemory(
     context,
   )
   return memory ?? null
+}
+
+export async function existsAccessibleMemories(context: MemoryQueryContext = {}): Promise<boolean> {
+  throwIfAborted(context.signal)
+  const supabase = getSupabaseBrowserClient()
+  const { data, error } = await supabase.from(TABLE).select('id').limit(1)
+
+  if (error) throw error
+  throwIfAborted(context.signal)
+  return parseAccessibleMemoriesExist(data)
 }
 
 export async function countAccessibleMemories(context: MemoryQueryContext = {}): Promise<number> {

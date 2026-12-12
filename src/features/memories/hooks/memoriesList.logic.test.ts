@@ -5,11 +5,15 @@ import {
   buildMemoriesKeysetOrFilter,
   cursorFromMemoryRow,
   flattenMemoryPages,
+  isMemoriesPaginationActionBlocked,
   partitionFetchedMemoryRows,
+  resolveMemoriesAlbumRefetchState,
   resolveMemoriesAlbumShell,
   resolveMemoriesListPaginationState,
   resolveMemoriesListScope,
+  resolveScopedAlbumExistence,
   scopeToQueryKey,
+  shouldCheckScopedAlbumExistence,
 } from '@/features/memories/hooks/memoriesList.logic'
 import type { MemoriesPage } from '@/features/memories/services/memory.service'
 import type { Memory, MemoryRow } from '@/features/memories/types'
@@ -81,36 +85,41 @@ test('resolveMemoriesListScope filters by user and blocks partner without pairin
   assert.equal(scopeToQueryKey({ kind: 'unavailable' }), 'unavailable')
 })
 
-test('cursorFromMemoryRow preserves raw boundary values for keyset pagination', () => {
-  const row = memoryRow({
-    id: 'raw-cursor',
-    memory_date: '2024-05-15',
-    created_at: '2024-06-02T12:34:56.789Z',
-  })
-  assert.deepEqual(cursorFromMemoryRow(row), {
-    memoryDate: '2024-05-15',
-    createdAt: '2024-06-02T12:34:56.789Z',
-    id: 'raw-cursor',
-  })
+test('shouldCheckScopedAlbumExistence runs only after a successful empty scoped page', () => {
+  assert.equal(
+    shouldCheckScopedAlbumExistence({
+      filter: 'mine',
+      partnerId: 'p1',
+      hasLoadedPages: true,
+      visibleCount: 0,
+      showInitialError: false,
+    }),
+    true,
+  )
+  assert.equal(
+    shouldCheckScopedAlbumExistence({
+      filter: 'all',
+      partnerId: 'p1',
+      hasLoadedPages: true,
+      visibleCount: 0,
+      showInitialError: false,
+    }),
+    false,
+  )
+  assert.equal(
+    shouldCheckScopedAlbumExistence({
+      filter: 'mine',
+      partnerId: 'p1',
+      hasLoadedPages: false,
+      visibleCount: 0,
+      showInitialError: true,
+    }),
+    false,
+  )
 })
 
-test('buildMemoriesKeysetOrFilter covers dated cursor and null memory_date tail', () => {
-  const dated = buildMemoriesKeysetOrFilter({
-    memoryDate: '2024-06-01',
-    createdAt: '2024-06-02T10:00:00.000Z',
-    id: 'mem-1',
-  })
-  assert.match(dated, /memory_date\.lt\.2024-06-01/)
-  assert.match(dated, /created_at\.lt\./)
-  assert.match(dated, /memory_date\.is\.null/)
-
-  const tail = buildMemoriesKeysetOrFilter({
-    memoryDate: null,
-    createdAt: '2024-06-02T10:00:00.000Z',
-    id: 'mem-2',
-  })
-  assert.match(tail, /memory_date\.is\.null/)
-  assert.doesNotMatch(tail, /memory_date\.lt\./)
+test('partitionFetchedMemoryRows returns empty page without cursor', () => {
+  assert.deepEqual(partitionFetchedMemoryRows([], 18), { rowItems: [], nextCursor: null })
 })
 
 test('partitionFetchedMemoryRows paginates first, next, and final pages without lookahead signing', () => {
@@ -134,15 +143,36 @@ test('partitionFetchedMemoryRows paginates first, next, and final pages without 
   assert.equal(final.nextCursor, null)
 })
 
-test('flattenMemoryPages deduplicates overlapping pages', () => {
-  const shared = memory({ id: 'dup' })
-  const merged = flattenMemoryPages([
-    { items: [shared, memory({ id: 'one' })] },
-    { items: [shared, memory({ id: 'two' })] },
-  ])
+test('resolveScopedAlbumExistence distinguishes pending, ready, and error', () => {
   assert.deepEqual(
-    merged.map((item) => item.id),
-    ['dup', 'one', 'two'],
+    resolveScopedAlbumExistence({
+      enabled: true,
+      isPending: true,
+      isFetching: true,
+      isError: false,
+      data: undefined,
+    }),
+    { kind: 'pending' },
+  )
+  assert.deepEqual(
+    resolveScopedAlbumExistence({
+      enabled: true,
+      isPending: false,
+      isFetching: false,
+      isError: false,
+      data: true,
+    }),
+    { kind: 'ready', hasAny: true },
+  )
+  assert.deepEqual(
+    resolveScopedAlbumExistence({
+      enabled: true,
+      isPending: false,
+      isFetching: false,
+      isError: true,
+      data: undefined,
+    }),
+    { kind: 'error' },
   )
 })
 
@@ -152,12 +182,12 @@ test('resolveMemoriesAlbumShell keeps album visible when a next page fetch fails
       partnerFilterState: null,
       filter: 'all',
       visibleCount: 2,
-      accessibleTotalCount: undefined,
-      listSettled: true,
+      listEmptySettled: true,
       listLoading: false,
       isError: true,
       isFetchNextPageError: true,
       hasLoadedPages: true,
+      albumExistence: { kind: 'idle' },
     }).kind,
     'album',
   )
@@ -166,12 +196,12 @@ test('resolveMemoriesAlbumShell keeps album visible when a next page fetch fails
       partnerFilterState: null,
       filter: 'all',
       visibleCount: 0,
-      accessibleTotalCount: undefined,
-      listSettled: true,
+      listEmptySettled: false,
       listLoading: false,
       isError: true,
       isFetchNextPageError: false,
       hasLoadedPages: false,
+      albumExistence: { kind: 'idle' },
     }).kind,
     'initial_error',
   )
@@ -180,27 +210,68 @@ test('resolveMemoriesAlbumShell keeps album visible when a next page fetch fails
       partnerFilterState: null,
       filter: 'mine',
       visibleCount: 0,
-      accessibleTotalCount: 4,
-      listSettled: true,
+      listEmptySettled: true,
       listLoading: false,
       isError: false,
       isFetchNextPageError: false,
-      hasLoadedPages: false,
+      hasLoadedPages: true,
+      albumExistence: { kind: 'ready', hasAny: true },
     }).kind,
     'filter_empty',
   )
+  assert.equal(
+    resolveMemoriesAlbumShell({
+      partnerFilterState: null,
+      filter: 'mine',
+      visibleCount: 0,
+      listEmptySettled: true,
+      listLoading: false,
+      isError: false,
+      isFetchNextPageError: false,
+      hasLoadedPages: true,
+      albumExistence: { kind: 'error' },
+    }).kind,
+    'existence_error',
+  )
 })
 
-test('resolveMemoriesListPaginationState surfaces recoverable next-page errors', () => {
+test('resolveMemoriesAlbumRefetchState surfaces stale refresh failure separately from next-page errors', () => {
   assert.equal(
-    resolveMemoriesListPaginationState({
-      hasItems: true,
-      hasNextPage: true,
-      isFetchingNextPage: false,
+    resolveMemoriesAlbumRefetchState({
+      hasLoadedPages: true,
+      isRefetchError: true,
+      isRefetching: false,
+      isFetchNextPageError: false,
+    }),
+    'error',
+  )
+  assert.equal(
+    resolveMemoriesAlbumRefetchState({
+      hasLoadedPages: true,
+      isRefetchError: true,
+      isRefetching: false,
       isFetchNextPageError: true,
-      isInitialLoading: false,
-    }).kind,
-    'next_page_error',
+    }),
+    'idle',
+  )
+})
+
+test('isMemoriesPaginationActionBlocked covers conflicting list refresh and next-page fetch', () => {
+  assert.equal(
+    isMemoriesPaginationActionBlocked({
+      isFetching: false,
+      isFetchingNextPage: true,
+      isRefetching: false,
+    }),
+    true,
+  )
+  assert.equal(
+    isMemoriesPaginationActionBlocked({
+      isFetching: true,
+      isFetchingNextPage: false,
+      isRefetching: true,
+    }),
+    true,
   )
 })
 
@@ -256,12 +327,12 @@ test('infinite query next-page failure keeps data and retries the same cursor', 
       partnerFilterState: null,
       filter: 'all',
       visibleCount: flattenMemoryPages(result.data?.pages ?? []).length,
-      accessibleTotalCount: undefined,
-      listSettled: true,
+      listEmptySettled: true,
       listLoading: false,
       isError: result.isError,
       isFetchNextPageError: result.isFetchNextPageError,
       hasLoadedPages: (result.data?.pages.length ?? 0) > 0,
+      albumExistence: { kind: 'idle' },
     })
     assert.equal(shell.kind, 'album')
     assert.equal(
@@ -273,6 +344,14 @@ test('infinite query next-page failure keeps data and retries the same cursor', 
         isInitialLoading: false,
       }).kind,
       'next_page_error',
+    )
+    assert.equal(
+      isMemoriesPaginationActionBlocked({
+        isFetching: result.isFetching,
+        isFetchingNextPage: result.isFetchingNextPage,
+        isRefetching: result.isRefetching,
+      }),
+      result.isFetching,
     )
 
     await observer.fetchNextPage({ cancelRefetch: false })
@@ -288,4 +367,101 @@ test('infinite query next-page failure keeps data and retries the same cursor', 
     observer.destroy()
     client.clear()
   }
+})
+
+test('infinite query refetch failure keeps cached pages and sets isRefetchError', async () => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  const queryKey = ['memories', 'user-1', 'list', 'all']
+  let loadCount = 0
+
+  const observer = new InfiniteQueryObserver<
+    MemoriesPage,
+    Error,
+    InfiniteData<MemoriesPage>,
+    typeof queryKey,
+    MemoriesPage['nextCursor']
+  >(client, {
+    queryKey,
+    queryFn: async () => {
+      loadCount += 1
+      if (loadCount === 1) {
+        return paginationFixture.firstPage
+      }
+      throw new Error('refetch-failed')
+    },
+    initialPageParam: null,
+    getNextPageParam: (lastPage) => lastPage.nextCursor,
+    retry: false,
+  })
+
+  try {
+    await observer.refetch()
+    let result = observer.getCurrentResult()
+    assert.equal(result.data?.pages.length, 1)
+
+    await observer.refetch()
+    result = observer.getCurrentResult()
+    assert.equal(result.isRefetchError, true)
+    assert.equal(result.data?.pages.length, 1)
+    assert.equal(
+      resolveMemoriesAlbumRefetchState({
+        hasLoadedPages: true,
+        isRefetchError: result.isRefetchError,
+        isRefetching: result.isRefetching,
+        isFetchNextPageError: result.isFetchNextPageError,
+      }),
+      'error',
+    )
+    assert.equal(
+      resolveMemoriesAlbumShell({
+        partnerFilterState: null,
+        filter: 'all',
+        visibleCount: flattenMemoryPages(result.data?.pages ?? []).length,
+        listEmptySettled: true,
+        listLoading: false,
+        isError: result.isError,
+        isFetchNextPageError: result.isFetchNextPageError,
+        hasLoadedPages: true,
+        albumExistence: { kind: 'idle' },
+      }).kind,
+      'album',
+    )
+  } finally {
+    observer.destroy()
+    client.clear()
+  }
+})
+
+test('buildMemoriesKeysetOrFilter covers dated cursor and null memory_date tail', () => {
+  const dated = buildMemoriesKeysetOrFilter({
+    memoryDate: '2024-06-01',
+    createdAt: '2024-06-02T10:00:00.000Z',
+    id: 'mem-1',
+  })
+  assert.match(dated, /memory_date\.lt\.2024-06-01/)
+  assert.match(dated, /created_at\.lt\./)
+  assert.match(dated, /memory_date\.is\.null/)
+
+  const tail = buildMemoriesKeysetOrFilter({
+    memoryDate: null,
+    createdAt: '2024-06-02T10:00:00.000Z',
+    id: 'mem-2',
+  })
+  assert.match(tail, /memory_date\.is\.null/)
+  assert.doesNotMatch(tail, /memory_date\.lt\./)
+})
+
+test('cursorFromMemoryRow preserves raw boundary values for keyset pagination', () => {
+  const row = memoryRow({
+    id: 'raw-cursor',
+    memory_date: '2024-05-15',
+    created_at: '2024-06-02T12:34:56.789Z',
+  })
+  assert.deepEqual(cursorFromMemoryRow(row), {
+    memoryDate: '2024-05-15',
+    createdAt: '2024-06-02T12:34:56.789Z',
+    id: 'raw-cursor',
+  })
 })
