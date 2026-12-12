@@ -1,30 +1,37 @@
 import { resolveContinuation } from '@/lib/continuation'
+import {
+  formatPublicEnvError,
+  normalizePublicOrigin,
+  optionalModuleLoadFailure,
+  resolvePublicEnv,
+} from '@/lib/env.validate'
 
-const rawUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL ?? '').trim()
-const rawKey = (
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ??
-  process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ??
-  ''
-).trim()
 const rawAppUrl = (process.env.NEXT_PUBLIC_APP_URL ?? '').trim()
+const rawSupabaseUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL ?? '').trim()
+const rawSupabaseAnonKey = (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? '').trim()
+const rawSupabasePublishableKey = (process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ?? '').trim()
 
-export const supabaseUrl = rawUrl
-export const supabaseAnonKey = rawKey
-export const isSupabaseConfigured = Boolean(rawUrl && rawKey)
-export const missingSupabaseEnv = [
-  rawUrl ? null : 'NEXT_PUBLIC_SUPABASE_URL',
-  rawKey ? null : 'NEXT_PUBLIC_SUPABASE_ANON_KEY',
-].filter((name): name is string => Boolean(name))
+const publicEnvSnapshot = {
+  appUrl: rawAppUrl,
+  supabaseUrl: rawSupabaseUrl,
+  supabaseAnonKey: rawSupabaseAnonKey,
+  supabasePublishableKey: rawSupabasePublishableKey,
+}
+
+const publicEnvFailure = optionalModuleLoadFailure(publicEnvSnapshot)
+if (publicEnvFailure) {
+  throw new Error(formatPublicEnvError(publicEnvFailure))
+}
+
+const resolvedPublicEnv = resolvePublicEnv(publicEnvSnapshot)
+
+export const supabaseUrl = resolvedPublicEnv.supabaseUrl
+export const supabaseAnonKey = resolvedPublicEnv.supabaseAnonKey
+export const isSupabaseConfigured = resolvedPublicEnv.configured
+export const missingSupabaseEnv = resolvedPublicEnv.missingFields
 
 export function getSiteOrigin(): string {
-  const configured = (process.env.NEXT_PUBLIC_APP_URL ?? rawAppUrl).trim()
-  if (configured) {
-    try {
-      return new URL(configured).origin
-    } catch {
-      return configured.replace(/\/+$/, '')
-    }
-  }
+  if (normalizePublicOrigin(rawAppUrl)) return resolvedPublicEnv.siteOrigin
   if (typeof window !== 'undefined') return window.location.origin
   return 'http://localhost:3000'
 }
