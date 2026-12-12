@@ -1,6 +1,5 @@
 type HtmlRewriterElement = {
   getAttribute: (name: string) => string | null
-  onEndTag: (handler: () => void) => void
 }
 
 type HtmlRewriter = {
@@ -62,21 +61,8 @@ async function readFromHead(
   visit: (element: HtmlRewriterElement) => void,
 ): Promise<void> {
   const Rewriter = resolveHtmlRewriter()
-  let headDepth = 0
   const document = new Rewriter()
-    .on('head', {
-      element(element) {
-        headDepth += 1
-        element.onEndTag(() => {
-          headDepth -= 1
-        })
-      },
-    })
-    .on(selector, {
-      element(element) {
-        if (headDepth > 0) visit(element)
-      },
-    })
+    .on(`head > ${selector}`, { element: visit })
     .transform(new Response(html))
   await document.text()
 }

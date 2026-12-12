@@ -89,6 +89,16 @@ test('rejects the observed commented-meta false positive', async () => {
   )
 })
 
+test('rejects a redirect contained in an inert head template', async () => {
+  const templateMeta = headWrap(
+    '<template><meta id="__next-page-redirect" http-equiv="refresh" content="1;url=/login?next=/memories/new"></template>',
+  )
+  assert.equal(
+    await resolveProtectedRedirect(probeOrigin, '/memories/new', 200, null, templateMeta),
+    'streaming_body',
+  )
+})
+
 test('reports controlled failures for malformed and mismatched evidence', async () => {
   const cases: Array<[string, number, string | null, string | null, string]> = [
     ['/home', 302, '/login?next=/home', null, 'wrong_status'],
