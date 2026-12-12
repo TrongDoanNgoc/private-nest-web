@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  evaluateProtectedLoginRedirect,
   formatPublicEnvError,
   isValidPublicOrigin,
   isValidSupabasePublicKey,
-  parseNextStreamingLoginRedirect,
+  normalizePublicOrigin,
   resolvePublicEnv,
   resolveSupabaseAnonKey,
   validatePublicEnv,
@@ -14,7 +13,7 @@ import {
 const fakeJwt =
   'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJvbGUiOiJhbm9uIn0.c2lnbmF0dXJl'
 const serviceJwt =
-  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJvbGUiOiJzZXJ2aWNlX3JvbGUifQ.c2ln'
+  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJvbGUiOiJzZXJ2aWNlX3JvbGUifQ.c2lnbmF0dXJl'
 const fakePublishable = 'sb_publishable_verify_boot_probe_key'
 
 const empty = {
@@ -68,6 +67,20 @@ test('rejects origins WHATWG would silently repair or normalize', () => {
   assert.equal(isValidPublicOrigin('https://user:pass@private-nest.example'), false)
   assert.equal(isValidPublicOrigin('https://private-nest.example?x=1'), false)
   assert.equal(isValidPublicOrigin('https://private-nest.example#hash'), false)
+  assert.equal(isValidPublicOrigin('https://private-nest.example\\evil'), false)
+})
+
+test('normalizes equivalent public origins once', () => {
+  assert.equal(isValidPublicOrigin('https://PRIVATE-NEST.EXAMPLE:443'), true)
+  assert.equal(
+    normalizePublicOrigin('https://PRIVATE-NEST.EXAMPLE:443'),
+    'https://private-nest.example',
+  )
+  assert.equal(normalizePublicOrigin('http://127.0.0.1:4310/'), 'http://127.0.0.1:4310')
+  assert.equal(
+    normalizePublicOrigin('https://private-nest.example/'),
+    'https://private-nest.example',
+  )
 })
 
 test('partial Supabase config reports missing counterpart fields', () => {
@@ -102,6 +115,8 @@ test('malformed publishable alias and anon JWT rules', () => {
     reason: 'malformed',
   })
 
+  const missingSignature = `${fakeJwt.split('.').slice(0, 2).join('.')}.`
+  assert.equal(isValidSupabasePublicKey(missingSignature), false)
   assert.equal(isValidSupabasePublicKey(serviceJwt), false)
   assert.equal(isValidSupabasePublicKey(fakeJwt), true)
   const keyFailure = validatePublicEnv(badAnon, 'optional')
@@ -124,29 +139,6 @@ test('publishable alias works when anon is empty and anon wins when both set', (
     supabasePublishableKey: fakePublishable,
   }
   assert.equal(resolvePublicEnv(bothKeys).supabaseAnonKey, fakeJwt)
-})
-
-test('protected login redirect contract', () => {
-  const origin = 'http://127.0.0.1:3000'
-  const streamed = parseNextStreamingLoginRedirect(
-    'NEXT_REDIRECT;replace;/login?next=/home;307;"></template>',
-  )
-  assert.deepEqual(streamed, { location: '/login?next=/home', status: 307 })
-  assert.equal(evaluateProtectedLoginRedirect(origin, '/home', 307, '/login?next=%2Fhome'), null)
-  assert.equal(evaluateProtectedLoginRedirect(origin, '/home', 200, null), 'streaming_body')
-  assert.equal(evaluateProtectedLoginRedirect(origin, '/home', 404, null), 'wrong_status')
-  assert.equal(
-    evaluateProtectedLoginRedirect(origin, '/home', 307, 'https://other.example/login'),
-    'wrong_origin',
-  )
-  assert.equal(
-    evaluateProtectedLoginRedirect(origin, '/home', 307, '/register?next=%2Fhome'),
-    'wrong_path',
-  )
-  assert.equal(
-    evaluateProtectedLoginRedirect(origin, '/home', 307, '/login?next=%2Faccount'),
-    'wrong_next',
-  )
 })
 
 test('valid strict snapshot resolves site origin', () => {

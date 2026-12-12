@@ -28,17 +28,8 @@ export type ResolvedPublicEnv = {
   missingFields: PublicEnvField[]
 }
 
-export type ProtectedRedirectFailure =
-  | 'wrong_status'
-  | 'missing_location'
-  | 'wrong_origin'
-  | 'wrong_path'
-  | 'wrong_next'
-  | 'streaming_body'
-  | 'auth_unavailable_shell'
-
 const PUBLISHABLE_KEY = /^sb_publishable_[A-Za-z0-9_-]+$/
-const STREAMING_LOGIN_REDIRECT = /NEXT_REDIRECT;replace;([^;]+);(307|308);/
+const BASE64URL_SEGMENT = /^[A-Za-z0-9_-]+$/
 
 export function formatPublicEnvError(failure: PublicEnvValidationFailure): string {
   return `Invalid ${failure.field}: ${failure.reason}`
@@ -60,15 +51,24 @@ export function resolveSupabaseAnonKey(snapshot: PublicEnvSnapshot): string {
   return snapshot.supabasePublishableKey
 }
 
+function decodeBase64Url(segment: string): string | null {
+  if (!segment || !BASE64URL_SEGMENT.test(segment)) return null
+  try {
+    const padded = segment + '='.repeat((4 - (segment.length % 4)) % 4)
+    const binary = atob(padded.replace(/-/g, '+').replace(/_/g, '/'))
+    const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0))
+    return new TextDecoder().decode(bytes)
+  } catch {
+    return null
+  }
+}
+
 function parseJwtPayload(token: string): Record<string, unknown> | null {
   const parts = token.split('.')
   if (parts.length !== 3) return null
+  const json = decodeBase64Url(parts[1] ?? '')
+  if (!json) return null
   try {
-    const segment = parts[1] ?? ''
-    const padded = segment + '='.repeat((4 - (segment.length % 4)) % 4)
-    const json = Buffer.from(padded.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString(
-      'utf8',
-    )
     const data: unknown = JSON.parse(json)
     return typeof data === 'object' && data !== null ? (data as Record<string, unknown>) : null
   } catch {
@@ -80,30 +80,39 @@ function isValidJwtAnonKey(value: string): boolean {
   const parts = value.split('.')
   if (parts.length !== 3) return false
   if (!parts[0]?.startsWith('eyJ')) return false
+  if (!decodeBase64Url(parts[0]) || !decodeBase64Url(parts[2] ?? '')) return false
   const payload = parseJwtPayload(value)
   if (!payload) return false
   return payload.role === 'anon'
 }
 
-export function isValidPublicOrigin(value: string): boolean {
+export function normalizePublicOrigin(value: string): string | null {
   const trimmed = value.trim()
-  if (!trimmed || trimmed !== value) return false
-  if (!/^https?:\/\//i.test(trimmed)) return false
-  if (/[?#@]/.test(trimmed)) return false
+  if (!trimmed || trimmed !== value) return null
+  if (!/^https?:\/\//i.test(trimmed)) return null
+  if (/[?#@\\]/.test(trimmed)) return null
 
   let url: URL
   try {
     url = new URL(trimmed)
   } catch {
-    return false
+    return null
   }
 
-  if (url.protocol !== 'http:' && url.protocol !== 'https:') return false
-  if (url.username || url.password || url.search || url.hash) return false
-  if (url.pathname !== '' && url.pathname !== '/') return false
-  if (!url.hostname) return false
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return null
+  if (url.username || url.password || url.search || url.hash) return null
+  if (url.pathname !== '' && url.pathname !== '/') return null
+  if (!url.hostname) return null
 
-  return trimmed === url.origin || trimmed === `${url.origin}/`
+  const authority = trimmed.slice(trimmed.indexOf('://') + 3)
+  const slashIndex = authority.indexOf('/')
+  if (slashIndex !== -1 && authority.slice(slashIndex) !== '/') return null
+
+  return url.origin
+}
+
+export function isValidPublicOrigin(value: string): boolean {
+  return normalizePublicOrigin(value) !== null
 }
 
 export function isValidSupabasePublicKey(value: string): boolean {
@@ -206,51 +215,13 @@ export function resolvePublicEnv(snapshot: PublicEnvSnapshot): ResolvedPublicEnv
     )
   }
 
-  let siteOrigin = 'http://localhost:3000'
-  if (snapshot.appUrl && isValidPublicOrigin(snapshot.appUrl)) {
-    siteOrigin = new URL(snapshot.appUrl).origin
-  }
+  const normalizedApp = snapshot.appUrl ? normalizePublicOrigin(snapshot.appUrl) : null
 
   return {
     configured,
-    siteOrigin,
+    siteOrigin: normalizedApp ?? 'http://localhost:3000',
     supabaseUrl,
     supabaseAnonKey,
     missingFields,
   }
-}
-
-export function parseNextStreamingLoginRedirect(
-  body: string,
-): { location: string; status: number } | null {
-  const match = body.match(STREAMING_LOGIN_REDIRECT)
-  if (!match?.[1] || !match[2]) return null
-  return { location: match[1], status: Number(match[2]) }
-}
-
-export function evaluateProtectedLoginRedirect(
-  siteOrigin: string,
-  protectedPath: string,
-  status: number,
-  location: string | null,
-): ProtectedRedirectFailure | null {
-  if (status === 200) return 'streaming_body'
-  if (status !== 307 && status !== 308) return 'wrong_status'
-  if (!location) return 'missing_location'
-
-  let target: URL
-  try {
-    target = new URL(location, siteOrigin)
-  } catch {
-    return 'missing_location'
-  }
-
-  const expectedOrigin = new URL(siteOrigin).origin
-  if (target.origin !== expectedOrigin) return 'wrong_origin'
-  if (target.pathname !== '/login') return 'wrong_path'
-
-  const next = target.searchParams.get('next')
-  if (next !== protectedPath) return 'wrong_next'
-
-  return null
 }

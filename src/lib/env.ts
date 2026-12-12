@@ -1,7 +1,7 @@
 import { resolveContinuation } from '@/lib/continuation'
 import {
   formatPublicEnvError,
-  isValidPublicOrigin,
+  normalizePublicOrigin,
   resolvePublicEnv,
   validatePublicEnv,
 } from '@/lib/env.validate'
@@ -31,9 +31,8 @@ export const isSupabaseConfigured = resolvedPublicEnv.configured
 export const missingSupabaseEnv = resolvedPublicEnv.missingFields
 
 export function getSiteOrigin(): string {
-  if (rawAppUrl && isValidPublicOrigin(rawAppUrl)) {
-    return new URL(rawAppUrl).origin
-  }
+  const configured = normalizePublicOrigin(rawAppUrl)
+  if (configured) return configured
   if (typeof window !== 'undefined') return window.location.origin
   return 'http://localhost:3000'
 }
