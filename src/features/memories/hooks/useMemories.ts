@@ -1,25 +1,45 @@
 'use client'
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCurrentUser } from '@/features/auth/context/CurrentUserContext'
 import { memoryKeys } from '@/features/memories/api/memoryKeys'
+import type {
+  MemoriesListScope,
+  MemoriesPageCursor,
+} from '@/features/memories/hooks/memoriesList.logic'
+import {
+  isMemoriesListScopeEnabled,
+  scopeToQueryKey,
+} from '@/features/memories/hooks/memoriesList.logic'
 import {
   countAccessibleMemories,
   deleteMemory,
   getAccessibleMemory,
   listAccessibleMemories,
+  listAccessibleMemoriesPage,
+  type MemoriesPage,
   updateMemory,
 } from '@/features/memories/services/memory.service'
 import type { MemoryUpdate } from '@/features/memories/types'
 import { trackEvent } from '@/lib/analytics'
 import { isSupabaseConfigured } from '@/lib/env'
 
-export function useMemories() {
+export function useMemories(scope: MemoriesListScope) {
   const { userId } = useCurrentUser()
-  return useQuery({
-    queryKey: memoryKeys.list(userId),
-    queryFn: ({ signal }) => listAccessibleMemories(undefined, { viewerId: userId, signal }),
-    enabled: isSupabaseConfigured && Boolean(userId),
+  const scopeKey = scopeToQueryKey(scope)
+  const scopeEnabled = isMemoriesListScopeEnabled(scope)
+
+  return useInfiniteQuery({
+    queryKey: memoryKeys.list(userId, scopeKey),
+    queryFn: ({ pageParam, signal }) => {
+      if (scope.kind === 'unavailable') {
+        throw new Error('memories_list_scope_unavailable')
+      }
+      return listAccessibleMemoriesPage({ cursor: pageParam, scope }, { viewerId: userId, signal })
+    },
+    initialPageParam: null as MemoriesPageCursor | null,
+    getNextPageParam: (lastPage: MemoriesPage) => lastPage.nextCursor,
+    enabled: isSupabaseConfigured && Boolean(userId) && scopeEnabled,
     staleTime: 15_000,
   })
 }

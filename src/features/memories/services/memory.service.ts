@@ -1,4 +1,11 @@
 import {
+  buildMemoriesKeysetOrFilter,
+  MEMORIES_PAGE_SIZE,
+  type MemoriesListScope,
+  type MemoriesPageCursor,
+  partitionFetchedMemoryRows,
+} from '@/features/memories/hooks/memoriesList.logic'
+import {
   parseDeletedMemory,
   parseMemoryCount,
   parseMemoryRow,
@@ -16,19 +23,47 @@ import { getSupabaseBrowserClient } from '@/lib/supabase/client'
 
 const TABLE = 'memories'
 
+export type MemoriesPage = {
+  items: Memory[]
+  nextCursor: MemoriesPageCursor | null
+}
+
 function emptyToNull(value: string | null | undefined): string | null {
   const trimmed = value?.trim()
   return trimmed ? trimmed : null
 }
 
-async function fetchHydrated(limit?: number, context: MemoryQueryContext = {}): Promise<Memory[]> {
-  throwIfAborted(context.signal)
-  const supabase = getSupabaseBrowserClient()
-  let query = supabase
+function applyMemoriesListScope(
+  query: ReturnType<typeof orderedMemoriesSelect>,
+  scope: Exclude<MemoriesListScope, { kind: 'unavailable' }>,
+) {
+  switch (scope.kind) {
+    case 'all':
+      return query
+    case 'mine':
+      return query.eq('user_id', scope.userId)
+    case 'partner':
+      return query.eq('user_id', scope.partnerId)
+    default: {
+      const _exhaustive: never = scope
+      return _exhaustive
+    }
+  }
+}
+
+function orderedMemoriesSelect(supabase: ReturnType<typeof getSupabaseBrowserClient>) {
+  return supabase
     .from(TABLE)
     .select(MEMORY_SELECT)
     .order('memory_date', { ascending: false, nullsFirst: false })
     .order('created_at', { ascending: false })
+    .order('id', { ascending: false })
+}
+
+async function fetchHydrated(limit?: number, context: MemoryQueryContext = {}): Promise<Memory[]> {
+  throwIfAborted(context.signal)
+  const supabase = getSupabaseBrowserClient()
+  let query = orderedMemoriesSelect(supabase)
 
   if (limit) query = query.limit(limit)
 
@@ -40,6 +75,36 @@ async function fetchHydrated(limit?: number, context: MemoryQueryContext = {}): 
     parseMemoryRows(data satisfies MemoryRow[] | null).map(mapMemoryRow),
     context,
   )
+}
+
+export async function listAccessibleMemoriesPage(
+  input: {
+    cursor: MemoriesPageCursor | null
+    scope: Exclude<MemoriesListScope, { kind: 'unavailable' }>
+  },
+  context: MemoryQueryContext = {},
+): Promise<MemoriesPage> {
+  throwIfAborted(context.signal)
+
+  const supabase = getSupabaseBrowserClient()
+  let query = applyMemoriesListScope(orderedMemoriesSelect(supabase), input.scope)
+
+  if (input.cursor) {
+    query = query.or(buildMemoriesKeysetOrFilter(input.cursor))
+  }
+
+  const { data, error } = await query.limit(MEMORIES_PAGE_SIZE + 1)
+  if (error) throw error
+  throwIfAborted(context.signal)
+
+  const parsedRows = parseMemoryRows(data satisfies MemoryRow[] | null)
+  const { rowItems, nextCursor } = partitionFetchedMemoryRows(parsedRows, MEMORIES_PAGE_SIZE)
+  const items = rowItems.map(mapMemoryRow)
+
+  return {
+    items: await hydrateMemoryMedia(items, context),
+    nextCursor,
+  }
 }
 
 export async function listAccessibleMemories(

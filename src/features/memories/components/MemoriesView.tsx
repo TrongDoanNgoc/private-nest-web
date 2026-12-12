@@ -1,6 +1,6 @@
 'use client'
 
-import { Button, ToggleButton, ToggleButtonGroup } from '@heroui/react'
+import { Button, Spinner, ToggleButton, ToggleButtonGroup } from '@heroui/react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useEffect } from 'react'
 import { Icon } from '@/components/ui/Icon'
@@ -10,7 +10,13 @@ import { StatePanel } from '@/components/ui/StatePanel'
 import { useCurrentUser } from '@/features/auth/context/CurrentUserContext'
 import { useRelationship } from '@/features/auth/hooks/useProfile'
 import { resolveRelationshipState } from '@/features/auth/relationship.logic'
-import { useMemories } from '@/features/memories/hooks/useMemories'
+import {
+  flattenMemoryPages,
+  resolveMemoriesAlbumShell,
+  resolveMemoriesListPaginationState,
+  resolveMemoriesListScope,
+} from '@/features/memories/hooks/memoriesList.logic'
+import { useMemories, useMemoryCount } from '@/features/memories/hooks/useMemories'
 import { t } from '@/lib/i18n'
 
 type Filter = 'all' | 'mine' | 'partner'
@@ -30,11 +36,13 @@ export function MemoriesView({ initialFilter }: { initialFilter?: string }) {
   const { userId } = useCurrentUser()
   const relationship = useRelationship(userId)
   const relationshipState = resolveRelationshipState(relationship)
-  const memories = useMemories()
 
   const queryFilter = searchParams ? searchParams.get('filter') : (initialFilter ?? null)
   const filter = parseFilter(queryFilter)
   const partnerId = relationshipState.kind === 'paired' ? relationshipState.partnerId : null
+  const listScope = resolveMemoriesListScope({ filter, userId, partnerId })
+  const memories = useMemories(listScope)
+  const memoryCount = useMemoryCount()
   const partnerFilterState = filter === 'partner' ? relationshipState.kind : null
 
   useEffect(() => {
@@ -47,13 +55,32 @@ export function MemoriesView({ initialFilter }: { initialFilter?: string }) {
     router.replace(filterHref(next), { scroll: false })
   }
 
-  const all = memories.data ?? []
-  const visible =
-    filter === 'mine'
-      ? all.filter((memory) => memory.userId === userId)
-      : filter === 'partner'
-        ? all.filter((memory) => memory.userId === partnerId)
-        : all
+  const visible = flattenMemoryPages(memories.data?.pages ?? [])
+  const hasLoadedPages = (memories.data?.pages.length ?? 0) > 0
+  const listSettled = !memories.isLoading && !memories.isFetching
+  const awaitingAlbumTotal =
+    filter !== 'all' && visible.length === 0 && listSettled && memoryCount.isLoading
+  const listLoading = memories.isLoading || awaitingAlbumTotal
+
+  const shell = resolveMemoriesAlbumShell({
+    partnerFilterState,
+    filter,
+    visibleCount: visible.length,
+    accessibleTotalCount: filter === 'all' ? undefined : memoryCount.data,
+    listSettled,
+    listLoading,
+    isError: memories.isError,
+    isFetchNextPageError: memories.isFetchNextPageError,
+    hasLoadedPages,
+  })
+
+  const paginationState = resolveMemoriesListPaginationState({
+    hasItems: visible.length > 0,
+    hasNextPage: memories.hasNextPage,
+    isFetchingNextPage: memories.isFetchingNextPage,
+    isFetchNextPageError: memories.isFetchNextPageError,
+    isInitialLoading: memories.isLoading,
+  })
 
   const filters: Array<{ id: Filter; label: string }> = [
     { id: 'all', label: t('memories.filter_all') },
@@ -106,23 +133,23 @@ export function MemoriesView({ initialFilter }: { initialFilter?: string }) {
         ))}
       </ToggleButtonGroup>
 
-      {partnerFilterState === 'failed' ? (
+      {shell.kind === 'partner_failed' ? (
         <StatePanel
           description={t('errors.generic_body')}
           onRetry={() => void relationship.refetch()}
           status="error"
         />
-      ) : partnerFilterState === 'unpaired' ? (
+      ) : shell.kind === 'partner_unpaired' ? (
         <StatePanel status="empty" title={t('home.partner_empty')} />
-      ) : partnerFilterState === 'pending' || memories.isLoading ? (
+      ) : shell.kind === 'loading' ? (
         <StatePanel status="loading" />
-      ) : memories.isError ? (
+      ) : shell.kind === 'initial_error' ? (
         <StatePanel
           description={t('errors.generic_body')}
           onRetry={() => void memories.refetch()}
           status="error"
         />
-      ) : all.length === 0 ? (
+      ) : shell.kind === 'global_empty' ? (
         <StatePanel
           action={
             <Button onPress={() => router.push('/memories/new')} size="sm">
@@ -134,7 +161,7 @@ export function MemoriesView({ initialFilter }: { initialFilter?: string }) {
           status="empty"
           title={t('memories.empty_title')}
         />
-      ) : visible.length === 0 ? (
+      ) : shell.kind === 'filter_empty' ? (
         <StatePanel
           action={
             <Button onPress={() => selectFilter('all')} size="sm" variant="secondary">
@@ -151,20 +178,58 @@ export function MemoriesView({ initialFilter }: { initialFilter?: string }) {
           title={t('memories.filter_empty_title')}
         />
       ) : (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {visible.map((memory) => (
-            <MemoryCard
-              currentUserId={userId}
-              href={
-                filter === 'all'
-                  ? `/memories/${memory.id}`
-                  : `/memories/${memory.id}?filter=${filter}`
+        <div className="flex flex-col gap-6">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {visible.map((memory) => (
+              <MemoryCard
+                currentUserId={userId}
+                href={
+                  filter === 'all'
+                    ? `/memories/${memory.id}`
+                    : `/memories/${memory.id}?filter=${filter}`
+                }
+                key={memory.id}
+                memory={memory}
+                partnerId={partnerId}
+              />
+            ))}
+          </div>
+
+          {paginationState.kind === 'loading_more' ? (
+            <div className="flex items-center justify-center gap-2 py-2 text-sm text-muted">
+              <Spinner size="sm" />
+              {t('common.loading')}
+            </div>
+          ) : null}
+
+          {paginationState.kind === 'next_page_error' ? (
+            <StatePanel
+              description={t('errors.generic_body')}
+              onRetry={() =>
+                void memories.fetchNextPage({
+                  cancelRefetch: false,
+                })
               }
-              key={memory.id}
-              memory={memory}
-              partnerId={partnerId}
+              status="error"
             />
-          ))}
+          ) : null}
+
+          {paginationState.kind === 'can_load_more' ? (
+            <div className="flex justify-center">
+              <Button
+                isDisabled={memories.isFetchingNextPage}
+                onPress={() =>
+                  void memories.fetchNextPage({
+                    cancelRefetch: false,
+                  })
+                }
+                size="sm"
+                variant="secondary"
+              >
+                {t('common.see_more')}
+              </Button>
+            </div>
+          ) : null}
         </div>
       )}
     </div>
