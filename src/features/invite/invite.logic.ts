@@ -3,6 +3,8 @@ import type { AppErrorCode } from '@/lib/errors'
 
 export type RoleGate = 'none' | 'self' | 'partner'
 
+export type InviteAuthStatus = 'loading' | 'error' | 'guest' | 'signed-in'
+
 type TerminalStatus = 'invalid' | 'expired' | 'used'
 
 type InviteBody =
@@ -14,6 +16,7 @@ type InviteBody =
         | 'accepted'
         | 'self-invite'
         | 'auth-loading'
+        | 'auth-error'
         | 'guest'
         | 'relationship-loading'
         | 'relationship-error'
@@ -28,8 +31,7 @@ export function resolveInviteBody({
   previewLoading,
   previewError,
   accepted,
-  authLoading,
-  signedIn,
+  authStatus,
   relationshipLoading,
   relationshipError,
   partnered,
@@ -40,14 +42,14 @@ export function resolveInviteBody({
   previewLoading: boolean
   previewError: boolean
   accepted: boolean
-  authLoading: boolean
-  signedIn: boolean
+  authStatus: InviteAuthStatus
   relationshipLoading: boolean
   relationshipError: boolean
   partnered: boolean
   roleGate: RoleGate
   ownInvite?: boolean
 }): InviteBody {
+  if (authStatus === 'error') return { kind: 'auth-error' }
   if (previewLoading) return { kind: 'preview-loading' }
   if (previewError) return { kind: 'preview-error' }
   if (accepted) return { kind: 'accepted' }
@@ -61,12 +63,12 @@ export function resolveInviteBody({
     return {
       kind: 'terminal',
       status,
-      canRetryUsed: status === 'used' && !ownInvite && !authLoading && signedIn,
+      canRetryUsed: status === 'used' && !ownInvite && authStatus === 'signed-in',
     }
   }
   if (status === 'self_invite') return { kind: 'self-invite' }
-  if (authLoading) return { kind: 'auth-loading' }
-  if (!signedIn) return { kind: 'guest' }
+  if (authStatus === 'loading') return { kind: 'auth-loading' }
+  if (authStatus === 'guest') return { kind: 'guest' }
   if (relationshipLoading) return { kind: 'relationship-loading' }
   if (relationshipError) return { kind: 'relationship-error' }
   if (partnered) return { kind: 'partnered' }

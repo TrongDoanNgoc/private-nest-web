@@ -2,6 +2,7 @@
 
 import { useQuery } from '@tanstack/react-query'
 import { authKeys } from '@/features/auth/api/authKeys'
+import { verifiedUserOrGuest } from '@/features/auth/authVerification.logic'
 import { isSupabaseConfigured } from '@/lib/env'
 import { setVerifiedMediaViewer } from '@/lib/media'
 import { getSupabaseBrowserClient } from '@/lib/supabase/client'
@@ -15,23 +16,19 @@ export type AuthUser = {
 async function fetchCurrentUser(): Promise<AuthUser | null> {
   if (!isSupabaseConfigured) return null
   const supabase = getSupabaseBrowserClient()
-  const { data, error } = await supabase.auth.getUser()
-  if (error) return null
-  if (!data.user) {
-    setVerifiedMediaViewer(null)
-    return null
-  }
+  const user = verifiedUserOrGuest(await supabase.auth.getUser())
+  setVerifiedMediaViewer(user?.id ?? null)
+  if (!user) return null
 
-  setVerifiedMediaViewer(data.user.id)
-  const metadata = data.user.user_metadata as { full_name?: unknown } | null
+  const metadata = user.user_metadata
   const fullName =
     typeof metadata?.full_name === 'string' && metadata.full_name.trim()
       ? metadata.full_name.trim()
       : null
 
   return {
-    userId: data.user.id,
-    email: data.user.email ?? null,
+    userId: user.id,
+    email: user.email ?? null,
     fullName,
   }
 }
