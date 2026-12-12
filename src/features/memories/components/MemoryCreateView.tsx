@@ -227,7 +227,15 @@ export function MemoryCreateView() {
       setFormError(t('memories.no_photo_selected'))
       return
     }
-    if (create.saved || create.isRunning || create.isReconciling || isSelecting) return
+    if (
+      create.saved ||
+      create.isRunning ||
+      create.isReconciling ||
+      create.isClearing ||
+      isSelecting
+    ) {
+      return
+    }
     setFormError('')
     await create.save(values, {
       resolveIsFirstMemory: () =>
@@ -333,8 +341,13 @@ export function MemoryCreateView() {
     journalStage: draft?.journalStage ?? null,
     lookupFailedWithStoredPath: Boolean(draft?.lookupFailedWithStoredPath),
     cleanupFailed: create.cleanupFailed,
+    needsStatusCheck: Boolean(draft?.needsStatusCheck),
+    journalReadFailed: create.journalReadFailed,
+    journalMountIssue: create.journalMountIssue,
+    isClearing: create.isClearing,
   })
-  const pickerDisabled = create.isRunning || create.saved || !create.canReplace || isSelecting
+  const pickerDisabled =
+    create.isRunning || create.isClearing || create.saved || !create.canReplace || isSelecting
   const canSave = formActions.canSave
   const canCheckSaveStatus = formActions.canCheckSaveStatus && !create.isCheckingStatus
   const isRetryState =
@@ -558,6 +571,50 @@ export function MemoryCreateView() {
             </Alert>
           ) : null}
 
+          {formActions.alert.kind === 'journal_read_failed' ? (
+            <Alert role="alert" status="warning">
+              <Alert.Indicator>
+                <Icon name="CircleAlert" size="sm" />
+              </Alert.Indicator>
+              <Alert.Content>
+                <Alert.Title>{memoryCreateUILabels.journalReadFailed}</Alert.Title>
+                <Alert.Description>
+                  <Button
+                    onPress={() => {
+                      create.retryLoadPendingJournal()
+                    }}
+                    size="sm"
+                    variant="secondary"
+                  >
+                    {t('memories.retry_save')}
+                  </Button>
+                </Alert.Description>
+              </Alert.Content>
+            </Alert>
+          ) : null}
+
+          {formActions.alert.kind === 'journal_expired' ? (
+            <Alert role="alert" status="warning">
+              <Alert.Indicator>
+                <Icon name="CircleAlert" size="sm" />
+              </Alert.Indicator>
+              <Alert.Content>
+                <Alert.Description>{memoryCreateUILabels.journalExpired}</Alert.Description>
+              </Alert.Content>
+            </Alert>
+          ) : null}
+
+          {formActions.alert.kind === 'journal_invalid' ? (
+            <Alert role="alert" status="warning">
+              <Alert.Indicator>
+                <Icon name="CircleAlert" size="sm" />
+              </Alert.Indicator>
+              <Alert.Content>
+                <Alert.Description>{memoryCreateUILabels.journalInvalid}</Alert.Description>
+              </Alert.Content>
+            </Alert>
+          ) : null}
+
           {formActions.alert.kind === 'journal' ? (
             <Alert role="alert" status="warning">
               <Alert.Indicator>
@@ -635,7 +692,7 @@ export function MemoryCreateView() {
 
             {canCheckSaveStatus ? (
               <Button
-                isDisabled={create.isRunning || create.isReconciling}
+                isDisabled={create.isRunning || create.isReconciling || create.isClearing}
                 isPending={create.isCheckingStatus}
                 onPress={() => {
                   void create.checkSaveStatus()

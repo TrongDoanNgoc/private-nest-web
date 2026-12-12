@@ -20,6 +20,7 @@ test('save stays gated without a file or uploaded path', () => {
     isRunning: false,
     isReconciling: false,
     isCheckingStatus: false,
+    isClearing: false,
     saved: false,
     isSelecting: false,
     isSubmitting: false,
@@ -29,6 +30,9 @@ test('save stays gated without a file or uploaded path', () => {
     journalStage: null,
     lookupFailedWithStoredPath: false,
     cleanupFailed: false,
+    needsStatusCheck: true,
+    journalReadFailed: false,
+    journalMountIssue: null,
   })
   assert.equal(actions.canSave, false)
   assert.equal(actions.canCheckSaveStatus, true)
@@ -44,6 +48,8 @@ test('lookup failure with stored path blocks photo replace', () => {
       hasUploadedPath: true,
       rowWriteAttempted: false,
       lookupFailedWithStoredPath: true,
+      isClearing: false,
+      needsStatusCheck: true,
     }),
     false,
   )
@@ -70,6 +76,10 @@ test('journal post-upload error keeps retry save and hides check', () => {
     journalStage: 'post_upload',
     lookupFailedWithStoredPath: false,
     cleanupFailed: false,
+    needsStatusCheck: false,
+    journalReadFailed: false,
+    journalMountIssue: null,
+    isClearing: false,
   })
   assert.equal(actions.canSave, true)
   assert.equal(actions.canCheckSaveStatus, false)
@@ -95,6 +105,10 @@ test('unknown outcome enables check and disables save', () => {
     journalStage: null,
     lookupFailedWithStoredPath: false,
     cleanupFailed: false,
+    needsStatusCheck: true,
+    journalReadFailed: false,
+    journalMountIssue: null,
+    isClearing: false,
   })
   assert.equal(actions.canSave, false)
   assert.equal(actions.canCheckSaveStatus, true)
@@ -124,4 +138,5 @@ test('recovery missing keeps active upload path', () => {
   })
   assert.equal(transition.kind, 'missing_retryable')
   assert.equal(transition.path, 'uploads/fresh.jpg')
+  assert.equal(transition.needsStatusCheck, false)
 })

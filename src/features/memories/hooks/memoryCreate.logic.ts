@@ -27,6 +27,10 @@ export const memoryCreateUILabels = {
     'Ảnh sẵn sàng lưu nhưng bản nháp trình duyệt chưa ghi được. Bạn thử lưu lại nhé.',
   draftCleanupFailed:
     'Đã lưu kỷ niệm nhưng chưa dọn được bản nháp trên trình duyệt. Bạn có thể bỏ qua.',
+  journalReadFailed:
+    'Không đọc được bản nháp lưu trên trình duyệt. Bạn thử tải lại bản nháp trước khi lưu tiếp.',
+  journalExpired: 'Bản nháp lưu đã hết hạn. Bạn chọn ảnh và lưu lại nhé.',
+  journalInvalid: 'Bản nháp lưu bị hỏng. Bạn thử tải lại hoặc chọn ảnh mới.',
 } as const
 
 export type CreateMemoryAlert =
@@ -34,6 +38,9 @@ export type CreateMemoryAlert =
   | { kind: 'outcome_unknown' }
   | { kind: 'journal'; stage: DraftJournalStage }
   | { kind: 'cleanup_failed' }
+  | { kind: 'journal_read_failed' }
+  | { kind: 'journal_expired' }
+  | { kind: 'journal_invalid' }
 
 export type CreateMemoryFormGate = {
   hasDraft: boolean
@@ -53,6 +60,10 @@ export type CreateMemoryFormGate = {
   journalStage: DraftJournalStage | null
   lookupFailedWithStoredPath: boolean
   cleanupFailed: boolean
+  needsStatusCheck: boolean
+  journalReadFailed: boolean
+  journalMountIssue: 'read_failed' | 'expired' | 'invalid' | null
+  isClearing: boolean
 }
 
 export type CreateMemoryFormActions = {
@@ -116,24 +127,63 @@ export function canReplaceSelectedPhoto(gate: {
   isRunning: boolean
   isReconciling: boolean
   isCheckingStatus: boolean
+  isClearing: boolean
   outcomeUnknown: boolean
   hasUploadedPath: boolean
   rowWriteAttempted: boolean
   lookupFailedWithStoredPath: boolean
+  needsStatusCheck: boolean
 }): boolean {
-  if (gate.isRunning || gate.isReconciling || gate.isCheckingStatus || gate.outcomeUnknown) {
+  if (
+    gate.isRunning ||
+    gate.isReconciling ||
+    gate.isCheckingStatus ||
+    gate.isClearing ||
+    gate.outcomeUnknown
+  ) {
     return false
   }
-  if (gate.hasUploadedPath && (gate.rowWriteAttempted || gate.lookupFailedWithStoredPath)) {
+  if (
+    gate.hasUploadedPath &&
+    (gate.rowWriteAttempted || gate.lookupFailedWithStoredPath || gate.needsStatusCheck)
+  ) {
     return false
   }
   return true
 }
 
+export function shouldRecommendStatusCheck(input: {
+  needsStatusCheck: boolean
+  outcomeUnknown: boolean
+  lookupFailedWithStoredPath: boolean
+  journalReadFailed: boolean
+}): boolean {
+  return (
+    input.needsStatusCheck ||
+    input.outcomeUnknown ||
+    input.lookupFailedWithStoredPath ||
+    input.journalReadFailed
+  )
+}
+
+export function shouldAbortStaleClear(input: {
+  startedMemoryId: string | null
+  currentMemoryId: string | null
+  activityToken: number
+  currentActivityToken: number
+  stillOwner: boolean
+}): boolean {
+  if (!input.stillOwner) return true
+  if (input.activityToken !== input.currentActivityToken) return true
+  if (input.startedMemoryId === null) return false
+  if (input.currentMemoryId === null) return true
+  return input.startedMemoryId !== input.currentMemoryId
+}
+
 export function resolveCreateMemoryFormActions(
   gate: CreateMemoryFormGate,
 ): CreateMemoryFormActions {
-  if (gate.isRunning || gate.isCheckingStatus) {
+  if (gate.isRunning || gate.isCheckingStatus || gate.isClearing) {
     return {
       canSave: false,
       canCheckSaveStatus: false,
@@ -180,14 +230,15 @@ export function resolveCreateMemoryFormActions(
     }
   }
 
+  const recommendCheck = shouldRecommendStatusCheck({
+    needsStatusCheck: gate.needsStatusCheck,
+    outcomeUnknown: gate.outcomeUnknown,
+    lookupFailedWithStoredPath: gate.lookupFailedWithStoredPath,
+    journalReadFailed: gate.journalReadFailed,
+  })
+
   const canCheckSaveStatus =
-    gate.hasDraft &&
-    !gate.isReconciling &&
-    !gate.saved &&
-    !gate.isSelecting &&
-    (gate.hasRecoverySnapshot ||
-      gate.hasPendingJournal ||
-      (gate.rowWriteAttempted && gate.hasUploadedPath))
+    gate.hasDraft && !gate.isReconciling && !gate.saved && !gate.isSelecting && recommendCheck
 
   const canSave =
     gate.hasDraft &&
@@ -199,7 +250,8 @@ export function resolveCreateMemoryFormActions(
     !gate.saved &&
     !gate.isSelecting &&
     !gate.isSubmitting &&
-    !canCheckSaveStatus
+    !gate.journalReadFailed &&
+    !recommendCheck
 
   let primarySaveKind: CreateMemoryFormActions['primarySaveKind'] = 'save'
   if (gate.status === 'error') {
@@ -210,6 +262,11 @@ export function resolveCreateMemoryFormActions(
 }
 
 function alertFromGate(gate: CreateMemoryFormGate): CreateMemoryAlert {
+  if (gate.journalMountIssue === 'expired') return { kind: 'journal_expired' }
+  if (gate.journalMountIssue === 'invalid') return { kind: 'journal_invalid' }
+  if (gate.journalReadFailed || gate.journalMountIssue === 'read_failed') {
+    return { kind: 'journal_read_failed' }
+  }
   if (gate.cleanupFailed) return { kind: 'cleanup_failed' }
   if (gate.outcomeUnknown) return { kind: 'outcome_unknown' }
   if (gate.journalStage) return { kind: 'journal', stage: gate.journalStage }
@@ -227,6 +284,7 @@ export type ResumedDraftSnapshot = {
   outcomeUnknown: boolean
   rowWriteAttempted: boolean
   lookupFailedWithStoredPath: boolean
+  needsStatusCheck: boolean
 }
 
 export function resumeDraftAfterInitialLookup(
@@ -239,7 +297,12 @@ export function resumeDraftAfterInitialLookup(
     outcomeUnknown: false,
     rowWriteAttempted: uploaded,
     lookupFailedWithStoredPath: lookup === 'lookup_failed' && uploaded,
+    needsStatusCheck: lookup === 'lookup_failed' || uploaded || !pendingPath,
   }
+}
+
+export function needsStatusCheckAfterPendingSave(): boolean {
+  return true
 }
 
 export type RecoveryTransitionInput = {
@@ -256,6 +319,7 @@ export type RecoveryTransitionResult =
       rowWriteAttempted: false
       outcomeUnknown: false
       lookupFailedWithStoredPath: false
+      needsStatusCheck: false
     }
   | {
       kind: 'conflict'
@@ -263,6 +327,7 @@ export type RecoveryTransitionResult =
       rowWriteAttempted: false
       outcomeUnknown: false
       lookupFailedWithStoredPath: false
+      needsStatusCheck: false
     }
   | {
       kind: 'still_pending'
@@ -270,6 +335,7 @@ export type RecoveryTransitionResult =
       rowWriteAttempted: true
       outcomeUnknown: true
       lookupFailedWithStoredPath: false
+      needsStatusCheck: true
     }
   | {
       kind: 'missing_retryable'
@@ -277,6 +343,7 @@ export type RecoveryTransitionResult =
       rowWriteAttempted: boolean
       outcomeUnknown: false
       lookupFailedWithStoredPath: false
+      needsStatusCheck: false
     }
 
 export function transitionAfterRecoveryCheck(
@@ -291,6 +358,7 @@ export function transitionAfterRecoveryCheck(
         rowWriteAttempted: false,
         outcomeUnknown: false,
         lookupFailedWithStoredPath: false,
+        needsStatusCheck: false,
       }
     case 'conflict':
       return {
@@ -299,6 +367,7 @@ export function transitionAfterRecoveryCheck(
         rowWriteAttempted: false,
         outcomeUnknown: false,
         lookupFailedWithStoredPath: false,
+        needsStatusCheck: false,
       }
     case 'pending':
       return {
@@ -307,6 +376,7 @@ export function transitionAfterRecoveryCheck(
         rowWriteAttempted: true,
         outcomeUnknown: true,
         lookupFailedWithStoredPath: false,
+        needsStatusCheck: true,
       }
     case 'missing':
       return {
@@ -315,6 +385,7 @@ export function transitionAfterRecoveryCheck(
         rowWriteAttempted: input.rowWriteAttempted && Boolean(path),
         outcomeUnknown: false,
         lookupFailedWithStoredPath: false,
+        needsStatusCheck: false,
       }
     default: {
       const _exhaustive: never = input.outcome
@@ -326,6 +397,7 @@ export function transitionAfterRecoveryCheck(
 export function applyAttemptSaveToDraft(result: AttemptMemoryDraftSaveResult): {
   journalStage: DraftJournalStage | null
   outcomeUnknown: boolean
+  needsStatusCheck: boolean
   rowWriteAttempted: boolean
   status: PhotoSaveStatus
   stage: PhotoSaveStage
@@ -337,6 +409,7 @@ export function applyAttemptSaveToDraft(result: AttemptMemoryDraftSaveResult): {
       return {
         journalStage: null,
         outcomeUnknown: false,
+        needsStatusCheck: false,
         rowWriteAttempted: false,
         status: 'saved',
         stage: null,
@@ -347,6 +420,7 @@ export function applyAttemptSaveToDraft(result: AttemptMemoryDraftSaveResult): {
       return {
         journalStage: result.journalStage,
         outcomeUnknown: false,
+        needsStatusCheck: false,
         rowWriteAttempted: false,
         status: 'error',
         stage:
@@ -362,6 +436,7 @@ export function applyAttemptSaveToDraft(result: AttemptMemoryDraftSaveResult): {
       return {
         journalStage: null,
         outcomeUnknown: false,
+        needsStatusCheck: false,
         rowWriteAttempted: false,
         status: 'error',
         stage: 'upload',
@@ -373,6 +448,7 @@ export function applyAttemptSaveToDraft(result: AttemptMemoryDraftSaveResult): {
       return {
         journalStage: null,
         outcomeUnknown: false,
+        needsStatusCheck: false,
         rowWriteAttempted: false,
         status: 'error',
         stage: 'save',
@@ -383,6 +459,7 @@ export function applyAttemptSaveToDraft(result: AttemptMemoryDraftSaveResult): {
       return {
         journalStage: null,
         outcomeUnknown: true,
+        needsStatusCheck: true,
         rowWriteAttempted: result.rowWriteAttempted,
         status: 'error',
         stage: 'save',

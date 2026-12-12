@@ -12,6 +12,7 @@ import {
   mergeRecoveryPath,
   type PhotoSaveStatus,
   resumeDraftAfterInitialLookup,
+  shouldAbortStaleClear,
   snapshotFromPending,
   transitionAfterRecoveryCheck,
 } from '@/features/memories/hooks/memoryCreate.logic'
@@ -51,7 +52,10 @@ export type PhotoDraft = {
   definitiveFailure: boolean
   journalStage: DraftJournalStage | null
   lookupFailedWithStoredPath: boolean
+  needsStatusCheck: boolean
 }
+
+export type JournalMountIssue = 'read_failed' | 'expired' | 'invalid' | null
 
 type CreatorSnapshot = {
   fullName: string | null
@@ -90,6 +94,7 @@ function createDraft(
     definitiveFailure: false,
     journalStage: null,
     lookupFailedWithStoredPath: false,
+    needsStatusCheck: false,
   }
 }
 
@@ -109,6 +114,7 @@ function resumedDraft(pending: PendingMemoryDraft, status: PhotoSaveStatus): Pho
     definitiveFailure: false,
     journalStage: null,
     lookupFailedWithStoredPath: false,
+    needsStatusCheck: Boolean(pending.path) || pending.path === null,
   }
 }
 
@@ -127,6 +133,9 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
   const [isCheckingStatus, setIsCheckingStatus] = useState(false)
   const [cleanupFailed, setCleanupFailed] = useState(false)
   const [hasRecoverySnapshot, setHasRecoverySnapshot] = useState(false)
+  const [journalReadFailed, setJournalReadFailed] = useState(false)
+  const [journalMountIssue, setJournalMountIssue] = useState<JournalMountIssue>(null)
+  const [isClearing, setIsClearing] = useState(false)
   const [saved, setSaved] = useState(false)
   const operationLock = useRef(createOperationLock())
   const previewUrlRef = useRef<string | null>(null)
@@ -187,9 +196,22 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
     setIsCheckingStatus(false)
     setCleanupFailed(false)
     setHasRecoverySnapshot(false)
+    setJournalReadFailed(false)
+    setJournalMountIssue(null)
+    setIsClearing(false)
 
     const stored = readPendingMemoryDraft(userId)
-    if (!stored.ok) return
+    if (!stored.ok) {
+      if (stored.reason === 'storage_unavailable') {
+        setJournalReadFailed(true)
+        setJournalMountIssue('read_failed')
+      } else if (stored.reason === 'expired') {
+        setJournalMountIssue('expired')
+      } else if (stored.reason === 'invalid') {
+        setJournalMountIssue('invalid')
+      }
+      return
+    }
 
     const pending = stored.draft
     memoryIdRef.current = pending.memoryId
@@ -236,6 +258,7 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
           outcomeUnknown: resumed.outcomeUnknown,
           rowWriteAttempted: resumed.rowWriteAttempted,
           lookupFailedWithStoredPath: resumed.lookupFailedWithStoredPath,
+          needsStatusCheck: resumed.needsStatusCheck,
         })
       })
       .catch(() => {
@@ -248,6 +271,7 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
           outcomeUnknown: resumed.outcomeUnknown,
           rowWriteAttempted: resumed.rowWriteAttempted,
           lookupFailedWithStoredPath: resumed.lookupFailedWithStoredPath,
+          needsStatusCheck: resumed.needsStatusCheck,
         })
       })
 
@@ -256,17 +280,56 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
     }
   }, [userId])
 
+  function seedFromStoredJournal() {
+    const stored = readPendingMemoryDraft(userId)
+    if (!stored.ok) {
+      if (stored.reason === 'storage_unavailable') {
+        setJournalReadFailed(true)
+        setJournalMountIssue('read_failed')
+      } else if (stored.reason === 'expired') {
+        setJournalMountIssue('expired')
+      } else if (stored.reason === 'invalid') {
+        setJournalMountIssue('invalid')
+      }
+      return false
+    }
+    const pending = stored.draft
+    setJournalReadFailed(false)
+    setJournalMountIssue(null)
+    memoryIdRef.current = pending.memoryId
+    setFormSeed(pending)
+    attemptRef.current = snapshotFromPending(pending)
+    setHasRecoverySnapshot(true)
+    const resumed = resumeDraftAfterInitialLookup(pending.path, 'row_missing')
+    setDraft({
+      ...resumedDraft(pending, resumed.status),
+      needsStatusCheck: resumed.needsStatusCheck,
+    })
+    return true
+  }
+
   function replaceGate() {
     const current = draft
     return canReplaceSelectedPhoto({
       isRunning,
       isReconciling,
       isCheckingStatus,
+      isClearing,
       outcomeUnknown: Boolean(current?.outcomeUnknown),
       hasUploadedPath: Boolean(current?.path),
       rowWriteAttempted: Boolean(current?.rowWriteAttempted),
       lookupFailedWithStoredPath: Boolean(current?.lookupFailedWithStoredPath),
+      needsStatusCheck: Boolean(current?.needsStatusCheck),
     })
+  }
+
+  function journalBlocksSave(): boolean {
+    if (journalReadFailed) return true
+    const stored = readPendingMemoryDraft(userId)
+    if (!stored.ok && stored.reason === 'storage_unavailable') {
+      return Boolean(attemptRef.current ?? formSeed)
+    }
+    return false
   }
 
   function selectFile(file: File | null | undefined, options?: { prepared?: boolean }): boolean {
@@ -283,7 +346,10 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
       : (memoryIdRef.current ?? crypto.randomUUID())
     memoryIdRef.current = memoryId
 
-    const next = createDraft(memoryId, file, options?.prepared === true, null)
+    const next = {
+      ...createDraft(memoryId, file, options?.prepared === true, null),
+      needsStatusCheck: retainMemoryId ? false : (draft?.needsStatusCheck ?? false),
+    }
     previewUrlRef.current = next.previewUrl
     if (!retainMemoryId) {
       storeAttempt(null)
@@ -300,35 +366,76 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
   }
 
   async function clearDraft(): Promise<boolean> {
-    if (!replaceGate()) return false
+    const lock = operationLock.current
+    if (!replaceGate() || !lock.tryAcquire()) return false
 
-    activityRef.current += 1
-    const reconcileTarget = buildReconcileDraft(userId, readStoredDraft(), attemptRef.current)
-    if (reconcileTarget) {
-      const outcome = await queryMemoryDraftReconcile(reconcileTarget, (memoryId) =>
-        getAccessibleMemory(memoryId, { viewerId: userId }),
-      )
-      if (userIdRef.current !== userId) return false
-      if (outcome === 'saved') {
-        clearJournalIfMatched(userId, reconcileTarget.memoryId)
-        storeAttempt(null)
-        memoryIdRef.current = null
-        setFormSeed(null)
-        setSaved(true)
+    const ownerId = userId
+    const clearToken = activityRef.current + 1
+    activityRef.current = clearToken
+    const startedMemoryId = memoryIdRef.current
+    const stillOwner = () => mountedRef.current && userIdRef.current === ownerId
+
+    setIsClearing(true)
+    try {
+      const reconcileTarget = buildReconcileDraft(ownerId, readStoredDraft(), attemptRef.current)
+      if (reconcileTarget) {
+        const outcome = await queryMemoryDraftReconcile(reconcileTarget, (memoryId) =>
+          getAccessibleMemory(memoryId, { viewerId: ownerId }),
+        )
+        if (
+          shouldAbortStaleClear({
+            startedMemoryId,
+            currentMemoryId: memoryIdRef.current,
+            activityToken: clearToken,
+            currentActivityToken: activityRef.current,
+            stillOwner: stillOwner(),
+          })
+        ) {
+          return false
+        }
+        if (outcome === 'saved') {
+          if (memoryIdRef.current === reconcileTarget.memoryId) {
+            clearJournalIfMatched(ownerId, reconcileTarget.memoryId)
+          }
+          storeAttempt(null)
+          memoryIdRef.current = null
+          setFormSeed(null)
+          setSaved(true)
+          return false
+        }
+        if (outcome === 'pending') return false
+        if (
+          memoryIdRef.current === reconcileTarget.memoryId &&
+          startedMemoryId === reconcileTarget.memoryId
+        ) {
+          clearJournalIfMatched(ownerId, reconcileTarget.memoryId)
+        }
+      }
+
+      if (
+        shouldAbortStaleClear({
+          startedMemoryId,
+          currentMemoryId: memoryIdRef.current,
+          activityToken: clearToken,
+          currentActivityToken: activityRef.current,
+          stillOwner: stillOwner(),
+        })
+      ) {
         return false
       }
-      if (outcome === 'pending') return false
-      clearJournalIfMatched(userId, reconcileTarget.memoryId)
-    }
 
-    if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current)
-    previewUrlRef.current = null
-    storeAttempt(null)
-    memoryIdRef.current = null
-    setFormSeed(null)
-    setDraft(null)
-    setSaved(false)
-    return true
+      if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current)
+      previewUrlRef.current = null
+      storeAttempt(null)
+      memoryIdRef.current = null
+      setFormSeed(null)
+      setDraft(null)
+      setSaved(false)
+      return true
+    } finally {
+      lock.release()
+      if (stillOwner()) setIsClearing(false)
+    }
   }
 
   async function save(
@@ -336,7 +443,7 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
     options: { resolveIsFirstMemory: () => Promise<boolean | null> },
   ) {
     const lock = operationLock.current
-    if (!draft || !lock.tryAcquire()) return
+    if (!draft || journalBlocksSave() || !lock.tryAcquire()) return
 
     const ownerId = userId
     const memoryId = memoryIdRef.current ?? draft.memoryId
@@ -463,6 +570,12 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
     const ownerId = userId
     const stillOwner = () => mountedRef.current && userIdRef.current === ownerId
     const stored = readPendingMemoryDraft(ownerId)
+    if (!stored.ok && stored.reason === 'storage_unavailable') {
+      setJournalReadFailed(true)
+      setJournalMountIssue('read_failed')
+      lock.release()
+      return
+    }
     const storedDraft = stored.ok ? stored.draft : null
     const attempt = attemptRef.current ?? (formSeed ? snapshotFromPending(formSeed) : null)
     const reconcileTarget = buildReconcileDraft(ownerId, storedDraft, attempt)
@@ -505,6 +618,7 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
               rowWriteAttempted: false,
               journalStage: null,
               lookupFailedWithStoredPath: false,
+              needsStatusCheck: false,
             }
           })
           setSaved(true)
@@ -531,11 +645,13 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
               rowWriteAttempted: false,
               journalStage: null,
               lookupFailedWithStoredPath: false,
+              needsStatusCheck: false,
             }
           })
           break
         }
         case 'still_pending':
+          setJournalReadFailed(false)
           setDraft((previous) => {
             if (!previous || previous.memoryId !== reconcileTarget.memoryId) return previous
             return {
@@ -548,11 +664,13 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
               definitiveFailure: false,
               journalStage: null,
               lookupFailedWithStoredPath: false,
+              needsStatusCheck: transition.needsStatusCheck,
             }
           })
           break
         case 'missing_retryable':
           memoryIdRef.current = reconcileTarget.memoryId
+          setJournalReadFailed(false)
           setDraft((previous) => {
             if (!previous || previous.memoryId !== reconcileTarget.memoryId) return previous
             return {
@@ -565,6 +683,7 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
               definitiveFailure: false,
               journalStage: null,
               lookupFailedWithStoredPath: false,
+              needsStatusCheck: transition.needsStatusCheck,
             }
           })
           break
@@ -585,15 +704,23 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
     isRunning,
     isReconciling,
     isCheckingStatus,
+    isClearing,
     cleanupFailed,
     hasRecoverySnapshot,
+    journalReadFailed,
+    journalMountIssue,
     saved,
     isFieldsLocked:
-      isRunning || isReconciling || isCheckingStatus || draft?.outcomeUnknown === true,
+      isRunning ||
+      isReconciling ||
+      isCheckingStatus ||
+      isClearing ||
+      draft?.outcomeUnknown === true,
     canReplace: replaceGate(),
     selectFile,
     clearDraft,
     save,
     checkSaveStatus,
+    retryLoadPendingJournal: seedFromStoredJournal,
   }
 }
