@@ -2,6 +2,7 @@ import {
   buildStaticImageDecodeOptions,
   computePreparedImageSize,
   isDecodedImageWithinBounds,
+  isSourceWithinBudget,
   parseImageMetadata,
   planImageDecode,
   shouldPrepareImageForUpload,
@@ -37,6 +38,7 @@ export async function prepareStaticImage(file: File): Promise<File> {
     source = null
   }
   if (!source) throw new Error('image_decode_failed')
+  if (!isSourceWithinBudget(source)) throw new Error('image_too_large_to_process')
 
   const plan = planImageDecode(source)
   let bitmap: ImageBitmap

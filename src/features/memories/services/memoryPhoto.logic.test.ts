@@ -4,8 +4,11 @@ import {
   buildStaticImageDecodeOptions,
   computePreparedImageSize,
   isDecodedImageWithinBounds,
+  isSourceWithinBudget,
   MAX_DECODED_EDGE,
   MAX_PREPARED_EDGE,
+  MAX_SOURCE_EDGE,
+  MAX_SOURCE_PIXELS,
   parseImageMetadata,
   planImageDecode,
   STATIC_IMAGE_DECODE_OPTIONS,
@@ -124,12 +127,57 @@ function isoBox(type: string, payload: Uint8Array): Uint8Array {
   return concatBytes(u32be(payload.length + 8), ascii(type), payload)
 }
 
-function heifText(width: number, height: number, rotation = 0): Uint8Array {
-  const ispe = isoBox('ispe', concatBytes(u32be(0), u32be(width), u32be(height)))
-  const irot = isoBox('irot', Uint8Array.of(0, 0, 0, 0, rotation))
-  const ipco = isoBox('ipco', concatBytes(ispe, irot))
-  const iprp = isoBox('iprp', ipco)
-  const meta = isoBox('meta', concatBytes(u32be(0), iprp))
+function ispeBox(width: number, height: number): Uint8Array {
+  return isoBox('ispe', concatBytes(u32be(0), u32be(width), u32be(height)))
+}
+
+function ipmaEntry(
+  itemId: number,
+  indices: number[],
+  version: 0 | 1,
+  largeIndices: boolean,
+): Uint8Array {
+  const encodedIndices = indices.map((index) =>
+    largeIndices ? u16be(index) : Uint8Array.of(index),
+  )
+  return concatBytes(
+    version === 0 ? u16be(itemId) : u32be(itemId),
+    Uint8Array.of(indices.length),
+    ...encodedIndices,
+  )
+}
+
+function heifText(
+  width: number,
+  height: number,
+  rotation = 0,
+  auxiliary?: { width: number; height: number },
+  options: { version?: 0 | 1; largeIndices?: boolean } = {},
+): Uint8Array {
+  const version = options.version ?? 0
+  const largeIndices = options.largeIndices ?? false
+  const irot = isoBox('irot', Uint8Array.of(rotation))
+  const properties = auxiliary
+    ? concatBytes(ispeBox(auxiliary.width, auxiliary.height), ispeBox(width, height), irot)
+    : concatBytes(ispeBox(width, height), irot)
+  const primaryIndices = auxiliary ? [2, 3] : [1, 2]
+  const entries = auxiliary
+    ? concatBytes(
+        ipmaEntry(1, primaryIndices, version, largeIndices),
+        ipmaEntry(2, [1], version, largeIndices),
+      )
+    : ipmaEntry(1, primaryIndices, version, largeIndices)
+  const entryCount = auxiliary ? 2 : 1
+  const ipma = isoBox(
+    'ipma',
+    concatBytes(Uint8Array.of(version, 0, 0, largeIndices ? 1 : 0), u32be(entryCount), entries),
+  )
+  const iprp = isoBox('iprp', concatBytes(isoBox('ipco', properties), ipma))
+  const pitm = isoBox(
+    'pitm',
+    concatBytes(Uint8Array.of(version, 0, 0, 0), version === 0 ? u16be(1) : u32be(1)),
+  )
+  const meta = isoBox('meta', concatBytes(Uint8Array.of(0, 0, 0, 0), pitm, iprp))
   const ftyp = isoBox('ftyp', concatBytes(ascii('heic'), u32be(0), ascii('mif1')))
   return concatBytes(ftyp, meta)
 }
@@ -170,6 +218,23 @@ test('PNG, WebP, and HEIF metadata expose source dimensions', () => {
   })
 })
 
+test('HEIF uses the primary item properties, not a larger auxiliary image', () => {
+  assert.deepEqual(
+    parseImageMetadata(heifText(4032, 3024, 1, { width: 5000, height: 5000 }), 'image/heic'),
+    { width: 4032, height: 3024, orientation: 6 },
+  )
+})
+
+test('HEIF version 1 associations and 15-bit property indices resolve the primary item', () => {
+  assert.deepEqual(
+    parseImageMetadata(
+      heifText(4032, 3024, 1, { width: 5000, height: 5000 }, { version: 1, largeIndices: true }),
+      'image/heic',
+    ),
+    { width: 4032, height: 3024, orientation: 6 },
+  )
+})
+
 test('malformed or unsupported metadata is rejected before decode', () => {
   assert.equal(parseImageMetadata(new Uint8Array([1, 2, 3]), 'image/jpeg'), null)
   assert.equal(parseImageMetadata(ascii('not an image'), 'image/png'), null)
@@ -199,12 +264,12 @@ test('photos inside the decode budget skip the resize request', () => {
   })
 })
 
-test('decode options keep EXIF orientation and the one-axis resize request', () => {
+test('decode options use the orientation default and the one-axis resize request', () => {
   const landscape = buildStaticImageDecodeOptions({
     oriented: { width: 4000, height: 3000 },
     resizeWidth: MAX_DECODED_EDGE,
   })
-  assert.equal(landscape.imageOrientation, 'from-image')
+  assert.equal('imageOrientation' in landscape, false)
   assert.equal(landscape.resizeWidth, MAX_DECODED_EDGE)
   assert.equal(landscape.resizeHeight, undefined)
 
@@ -214,7 +279,7 @@ test('decode options keep EXIF orientation and the one-axis resize request', () 
   })
   assert.equal(portrait.resizeWidth, undefined)
   assert.equal(portrait.resizeHeight, MAX_DECODED_EDGE)
-  assert.equal(STATIC_IMAGE_DECODE_OPTIONS.imageOrientation, 'from-image')
+  assert.equal('imageOrientation' in STATIC_IMAGE_DECODE_OPTIONS, false)
 })
 
 test('landscape photos are capped at a 2,048 px long edge', () => {
@@ -266,6 +331,17 @@ test('invalid decoded dimensions are rejected instead of producing an empty canv
   ]) {
     assert.throws(() => computePreparedImageSize(size), /image_decode_failed/)
   }
+})
+
+test('the source budget rejects oversized frames before the native decoder', () => {
+  assert.equal(MAX_SOURCE_EDGE, 12000)
+  assert.equal(MAX_SOURCE_PIXELS, 80_000_000)
+  assert.equal(isSourceWithinBudget({ width: 4032, height: 3024, orientation: 1 }), true)
+  assert.equal(isSourceWithinBudget({ width: 9248, height: 6936, orientation: 1 }), true)
+  assert.equal(isSourceWithinBudget({ width: 12000, height: 6000, orientation: 1 }), true)
+  assert.equal(isSourceWithinBudget({ width: 12001, height: 100, orientation: 1 }), false)
+  assert.equal(isSourceWithinBudget({ width: 12000, height: 10000, orientation: 1 }), false)
+  assert.equal(isSourceWithinBudget({ width: 0, height: 100, orientation: 1 }), false)
 })
 
 test('the hard decode bound is independent from the prepared output bound', () => {

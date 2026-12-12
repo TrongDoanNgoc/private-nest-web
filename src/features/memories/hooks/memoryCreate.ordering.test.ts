@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
+  beginPhotoSelectionEpoch,
   buildRecoveryFormGate,
   canReplaceSelectedPhoto,
   conflictDiscardPatch,
+  createPhotoSelectionId,
   decideJournalRecovery,
   interpretPendingJournalRead,
+  isPhotoSelectionCurrent,
   isSelectionAttemptCurrent,
   mergeReseedFromStoredJournal,
   resolveCreateMemoryFormActions,
@@ -68,6 +71,16 @@ function installStorage() {
 
 function localPhoto(): File {
   return new File(['photo-b-bytes'], 'photo-b.jpg', { type: 'image/jpeg' })
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (error: unknown) => void
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise
+    reject = rejectPromise
+  })
+  return { promise, resolve, reject }
 }
 
 function selectionGate(input: { journalReady: boolean }) {
@@ -385,4 +398,162 @@ test('conflict discard drops the journal and retries the local photo under a fre
   assert.equal(retry.outcome, 'saved')
   assert.deepEqual(uploaded, [file])
   assert.deepEqual(inserts, [{ memoryId: localPhotoId, path: localPath }])
+})
+
+test('a replacement selection gets a fresh id and a late upload cannot clobber its journal', async () => {
+  const overlapUserId = 'user-ownership-overlap'
+  installStorage()
+
+  const firstEpoch = beginPhotoSelectionEpoch(overlapUserId)
+  const firstId = createPhotoSelectionId()
+  const firstUpload = deferred<string>()
+  const firstInserts: string[] = []
+  const firstSave = attemptMemoryDraftSave({
+    userId: overlapUserId,
+    memoryId: firstId,
+    file: localPhoto(),
+    path: null,
+    rowWriteAttempted: false,
+    payload: null,
+    firstMemory: false,
+    values,
+    upload: () => firstUpload.promise,
+    createRow: async ({ path }) => {
+      firstInserts.push(path)
+      return { photoPath: path }
+    },
+    getRow: async () => null,
+    resolveFirstMemory: async () => false,
+    isCurrent: () => isPhotoSelectionCurrent(overlapUserId, firstEpoch),
+  })
+
+  const recovered = readPendingMemoryDraft(overlapUserId)
+  assert.equal(recovered.ok, true)
+  if (!recovered.ok) return
+  assert.equal(recovered.draft.memoryId, firstId)
+  assert.equal(recovered.draft.path, null)
+
+  beginPhotoSelectionEpoch(overlapUserId)
+  const replacementEpoch = beginPhotoSelectionEpoch(overlapUserId)
+  const replacementId = createPhotoSelectionId()
+  assert.notEqual(replacementId, recovered.draft.memoryId)
+
+  const replacementUpload = deferred<string>()
+  const replacementInserts: string[] = []
+  const replacementSave = attemptMemoryDraftSave({
+    userId: overlapUserId,
+    memoryId: replacementId,
+    file: localPhoto(),
+    path: null,
+    rowWriteAttempted: false,
+    payload: null,
+    firstMemory: false,
+    values,
+    upload: () => replacementUpload.promise,
+    createRow: async ({ path }) => {
+      replacementInserts.push(path)
+      return { photoPath: path }
+    },
+    getRow: async () => null,
+    resolveFirstMemory: async () => false,
+    isCurrent: () => isPhotoSelectionCurrent(overlapUserId, replacementEpoch),
+  })
+
+  const owned = readPendingMemoryDraft(overlapUserId)
+  assert.equal(owned.ok, true)
+  if (!owned.ok) return
+  assert.equal(owned.draft.memoryId, replacementId)
+  assert.equal(owned.draft.path, null)
+
+  const firstPath = `user-ownership/${firstId}.jpg`
+  firstUpload.resolve(firstPath)
+  const firstResult = await firstSave
+  const afterLateFirst = readPendingMemoryDraft(overlapUserId)
+  assert.equal(afterLateFirst.ok, true)
+  if (!afterLateFirst.ok) return
+  assert.equal(afterLateFirst.draft.memoryId, replacementId)
+  assert.equal(afterLateFirst.draft.path, null)
+  assert.deepEqual(firstInserts, [])
+  assert.equal(firstResult.outcome, 'superseded')
+
+  const replacementPath = `user-ownership/${replacementId}.jpg`
+  replacementUpload.resolve(replacementPath)
+  const replacementResult = await replacementSave
+  assert.equal(replacementResult.outcome, 'saved')
+  assert.equal(replacementResult.path, replacementPath)
+  assert.deepEqual(replacementInserts, [replacementPath])
+  assert.equal(readPendingMemoryDraft(overlapUserId).ok, false)
+  assert.notEqual(firstPath, replacementPath)
+})
+
+test('a stale row lookup cannot reclaim the journal after a replacement selection', async () => {
+  const overlapUserId = 'user-ownership-lookup'
+  installStorage()
+
+  const firstEpoch = beginPhotoSelectionEpoch(overlapUserId)
+  const firstId = createPhotoSelectionId()
+  const firstLookup = deferred<Memory | null>()
+  const firstInserts: string[] = []
+  const firstSave = attemptMemoryDraftSave({
+    userId: overlapUserId,
+    memoryId: firstId,
+    file: null,
+    path: null,
+    rowWriteAttempted: true,
+    payload: values,
+    firstMemory: false,
+    values,
+    upload: async () => 'user-ownership/unused.jpg',
+    createRow: async ({ path }) => {
+      firstInserts.push(path)
+      return { photoPath: path }
+    },
+    getRow: () => firstLookup.promise,
+    resolveFirstMemory: async () => false,
+    isCurrent: () => isPhotoSelectionCurrent(overlapUserId, firstEpoch),
+  })
+  assert.equal(readPendingMemoryDraft(overlapUserId).ok, false)
+
+  beginPhotoSelectionEpoch(overlapUserId)
+  const replacementEpoch = beginPhotoSelectionEpoch(overlapUserId)
+  const replacementId = createPhotoSelectionId()
+  const replacementUpload = deferred<string>()
+  const replacementInserts: string[] = []
+  const replacementSave = attemptMemoryDraftSave({
+    userId: overlapUserId,
+    memoryId: replacementId,
+    file: localPhoto(),
+    path: null,
+    rowWriteAttempted: false,
+    payload: null,
+    firstMemory: false,
+    values,
+    upload: () => replacementUpload.promise,
+    createRow: async ({ path }) => {
+      replacementInserts.push(path)
+      return { photoPath: path }
+    },
+    getRow: async () => null,
+    resolveFirstMemory: async () => false,
+    isCurrent: () => isPhotoSelectionCurrent(overlapUserId, replacementEpoch),
+  })
+  const owned = readPendingMemoryDraft(overlapUserId)
+  assert.equal(owned.ok, true)
+  if (!owned.ok) return
+  assert.equal(owned.draft.memoryId, replacementId)
+
+  firstLookup.resolve(null)
+  const firstResult = await firstSave
+  assert.equal(firstResult.outcome, 'superseded')
+  const afterLookup = readPendingMemoryDraft(overlapUserId)
+  assert.equal(afterLookup.ok, true)
+  if (!afterLookup.ok) return
+  assert.equal(afterLookup.draft.memoryId, replacementId)
+  assert.deepEqual(firstInserts, [])
+
+  const replacementPath = `user-ownership/${replacementId}.jpg`
+  replacementUpload.resolve(replacementPath)
+  const replacementResult = await replacementSave
+  assert.equal(replacementResult.outcome, 'saved')
+  assert.deepEqual(replacementInserts, [replacementPath])
 })

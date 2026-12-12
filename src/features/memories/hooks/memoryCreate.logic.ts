@@ -228,6 +228,26 @@ export function isSelectionAttemptCurrent(expected: number, current: number): bo
   return expected === current
 }
 
+const photoSelectionEpochs = new Map<string, number>()
+
+export function beginPhotoSelectionEpoch(userId: string): number {
+  const next = (photoSelectionEpochs.get(userId) ?? 0) + 1
+  photoSelectionEpochs.set(userId, next)
+  return next
+}
+
+export function currentPhotoSelectionEpoch(userId: string): number {
+  return photoSelectionEpochs.get(userId) ?? 0
+}
+
+export function isPhotoSelectionCurrent(userId: string, epoch: number): boolean {
+  return currentPhotoSelectionEpoch(userId) === epoch
+}
+
+export function createPhotoSelectionId(): string {
+  return crypto.randomUUID()
+}
+
 export function buildRecoveryFormGate(input: {
   hasFile: boolean
   path: string | null
@@ -680,6 +700,17 @@ export function applyAttemptSaveToDraft(result: AttemptMemoryDraftSaveResult): {
         rowWriteAttempted: result.rowWriteAttempted,
         status: 'error',
         stage: 'save',
+        definitiveFailure: false,
+        path: result.path,
+      }
+    case 'superseded':
+      return {
+        journalStage: null,
+        outcomeUnknown: false,
+        needsStatusCheck: false,
+        rowWriteAttempted: false,
+        status: 'idle',
+        stage: null,
         definitiveFailure: false,
         path: result.path,
       }

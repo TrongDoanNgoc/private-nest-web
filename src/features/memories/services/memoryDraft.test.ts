@@ -8,6 +8,7 @@ import type { MemoryFormValues } from '@/features/memories/schema'
 import {
   attemptMemoryDraftSave,
   type PendingMemoryDraft,
+  readPendingMemoryDraft,
   removePendingMemoryDraft,
   writePendingMemoryDraft,
 } from '@/features/memories/services/memoryDraft'
@@ -209,4 +210,112 @@ test('remove pending draft refuses mismatched memory ids', () => {
   })
   assert.equal(removePendingMemoryDraft(userId, 'memory-b').ok, false)
   assert.equal(removePendingMemoryDraft(userId, 'memory-a').ok, true)
+})
+
+function pendingDraft(overrides: Partial<PendingMemoryDraft> = {}): PendingMemoryDraft {
+  return {
+    version: 1,
+    userId,
+    memoryId,
+    path: null,
+    title: values.title,
+    caption: values.caption,
+    memoryDate: values.memoryDate,
+    firstMemory: null,
+    createdAt: Date.now(),
+    ...overrides,
+  }
+}
+
+test('a claim takes the journal for a replacement selection', () => {
+  installStorage()
+  assert.equal(writePendingMemoryDraft(pendingDraft({ memoryId: 'memory-a' })).ok, true)
+  assert.equal(writePendingMemoryDraft(pendingDraft({ memoryId: 'memory-b' })).ok, true)
+  const stored = readPendingMemoryDraft(userId)
+  assert.equal(stored.ok, true)
+  if (!stored.ok) return
+  assert.equal(stored.draft.memoryId, 'memory-b')
+})
+
+test('a continuation cannot overwrite another memory journal', () => {
+  installStorage()
+  assert.equal(writePendingMemoryDraft(pendingDraft({ memoryId: 'memory-b' })).ok, true)
+  assert.deepEqual(writePendingMemoryDraft(pendingDraft({ memoryId: 'memory-a' }), 'continue'), {
+    ok: false,
+    error: 'superseded',
+  })
+  const stored = readPendingMemoryDraft(userId)
+  assert.equal(stored.ok, true)
+  if (!stored.ok) return
+  assert.equal(stored.draft.memoryId, 'memory-b')
+})
+
+test('a continuation with unreadable journal data refuses to clobber it', () => {
+  const store = installStorage()
+  store.set(`pn_memory_pending_draft:${userId}`, '{not-json')
+  assert.deepEqual(writePendingMemoryDraft(pendingDraft(), 'continue'), {
+    ok: false,
+    error: 'superseded',
+  })
+  assert.equal(store.get(`pn_memory_pending_draft:${userId}`), '{not-json')
+})
+
+test('a continuation storage read failure stays an explicit storage error', () => {
+  Object.defineProperty(globalThis, 'window', {
+    value: {
+      sessionStorage: {
+        getItem() {
+          throw new Error('storage_read_failed')
+        },
+        setItem() {},
+        removeItem() {},
+      },
+    },
+    configurable: true,
+    writable: true,
+  })
+  assert.deepEqual(writePendingMemoryDraft(pendingDraft(), 'continue'), {
+    ok: false,
+    error: 'storage_unavailable',
+  })
+})
+
+test('a superseded save stops before upload and insert', async () => {
+  installStorage()
+  const uploadSpy = mock.fn(async () => 'uploads/photo.jpg')
+  const insertSpy = mock.fn(async () => ({ photoPath: 'uploads/photo.jpg' }))
+
+  const result = await attemptMemoryDraftSave({
+    ...baseInput(),
+    upload: uploadSpy,
+    createRow: insertSpy,
+    isCurrent: () => false,
+  })
+
+  assert.equal(result.outcome, 'superseded')
+  assert.equal(uploadSpy.mock.callCount(), 0)
+  assert.equal(insertSpy.mock.callCount(), 0)
+})
+
+test('a save superseded during upload ends without a journal or row write', async () => {
+  installStorage()
+  let current = true
+  const insertSpy = mock.fn(async () => ({ photoPath: 'uploads/photo.jpg' }))
+
+  const result = await attemptMemoryDraftSave({
+    ...baseInput(),
+    upload: async () => {
+      current = false
+      return 'uploads/photo.jpg'
+    },
+    createRow: insertSpy,
+    isCurrent: () => current,
+  })
+
+  assert.equal(result.outcome, 'superseded')
+  assert.equal(insertSpy.mock.callCount(), 0)
+  const stored = readPendingMemoryDraft(userId)
+  assert.equal(stored.ok, true)
+  if (!stored.ok) return
+  assert.equal(stored.draft.path, null)
 })

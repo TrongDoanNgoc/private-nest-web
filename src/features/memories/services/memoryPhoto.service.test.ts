@@ -41,6 +41,27 @@ function u32le(value: number): Uint8Array<ArrayBuffer> {
   )
 }
 
+function u32be(value: number): Uint8Array<ArrayBuffer> {
+  return Uint8Array.of(
+    (value >>> 24) & 0xff,
+    (value >>> 16) & 0xff,
+    (value >>> 8) & 0xff,
+    value & 0xff,
+  )
+}
+
+function pngBytes(width: number, height: number): Uint8Array<ArrayBuffer> {
+  return concatBytes(
+    Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a),
+    u32be(13),
+    ascii('IHDR'),
+    u32be(width),
+    u32be(height),
+    Uint8Array.of(8, 6, 0, 0, 0),
+    Uint8Array.of(0, 0, 0, 0),
+  )
+}
+
 function jpegBytes(width: number, height: number, orientation = 1): Uint8Array<ArrayBuffer> {
   const tiff = concatBytes(
     ascii('II'),
@@ -132,7 +153,7 @@ test('landscape preparation asks for a bounded decode and emits 2,048 px JPEG by
       new File([inputBytes], 'photo.jpg', { type: 'image/jpeg' }),
     )
     assert.equal(bitmap.calls.length, 1)
-    assert.equal(bitmap.calls[0]?.imageOrientation, 'from-image')
+    assert.equal('imageOrientation' in (bitmap.calls[0] ?? {}), false)
     assert.equal(bitmap.calls[0]?.resizeWidth, MAX_DECODED_EDGE)
     assert.equal(bitmap.calls[0]?.resizeHeight, undefined)
     assert.equal(bitmap.closed.value, true)
@@ -173,6 +194,55 @@ test('unreadable source metadata is rejected before any bitmap allocation', asyn
       /image_decode_failed/,
     )
     assert.equal(bitmap.calls.length, 0)
+  } finally {
+    restoreGlobals()
+  }
+})
+
+test('an oversized compressed PNG is rejected before the native decoder is called', async () => {
+  const bitmap = installBitmapMock({ width: 100, height: 100 })
+  installCanvasMock(Uint8Array.of(1))
+
+  try {
+    await assert.rejects(
+      prepareStaticImage(new File([pngBytes(12000, 10000)], 'huge.png', { type: 'image/png' })),
+      /image_too_large_to_process/,
+    )
+    assert.equal(bitmap.calls.length, 0)
+  } finally {
+    restoreGlobals()
+  }
+})
+
+test('an ignored resize request fails closed instead of returning a full-size bitmap', async () => {
+  const bitmap = installBitmapMock({ width: 4000, height: 3000 })
+  installCanvasMock(Uint8Array.of(1))
+
+  try {
+    await assert.rejects(
+      prepareStaticImage(new File([jpegBytes(4000, 3000)], 'photo.jpg', { type: 'image/jpeg' })),
+      /image_too_large_to_process/,
+    )
+    assert.equal(bitmap.closed.value, true)
+  } finally {
+    restoreGlobals()
+  }
+})
+
+test('unsupported resize options fail closed at decode', async () => {
+  Object.defineProperty(globalThis, 'createImageBitmap', {
+    configurable: true,
+    value: async () => {
+      throw new TypeError('resize options unsupported')
+    },
+  })
+  installCanvasMock(Uint8Array.of(1))
+
+  try {
+    await assert.rejects(
+      prepareStaticImage(new File([jpegBytes(4000, 3000)], 'photo.jpg', { type: 'image/jpeg' })),
+      /image_decode_failed/,
+    )
   } finally {
     restoreGlobals()
   }

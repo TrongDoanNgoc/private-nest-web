@@ -7,11 +7,15 @@ import {
   acquireExclusiveOperation,
   applyAttemptSaveToDraft,
   attemptSnapshotFromSaveResult,
+  beginPhotoSelectionEpoch,
   buildReconcileDraft,
   canReplaceSelectedPhoto,
   conflictDiscardPatch,
+  createPhotoSelectionId,
+  currentPhotoSelectionEpoch,
   decideJournalRecovery,
   interpretPendingJournalRead,
+  isPhotoSelectionCurrent,
   isSelectionAttemptCurrent,
   type JournalMountIssue,
   type MemoryAttemptSnapshot,
@@ -194,6 +198,7 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
     let cancelled = false
     activityRef.current += 1
     const token = activityRef.current
+    beginPhotoSelectionEpoch(userId)
 
     userIdRef.current = userId
     if (previewUrlRef.current) {
@@ -409,23 +414,15 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
     if (!replaceGate()) return false
 
     activityRef.current += 1
+    beginPhotoSelectionEpoch(userId)
     if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current)
 
-    const retainMemoryId =
-      Boolean(attemptRef.current) && !draft?.path && memoryIdRef.current !== null
-    const memoryId = retainMemoryId
-      ? (memoryIdRef.current as string)
-      : (memoryIdRef.current ?? crypto.randomUUID())
+    const memoryId = createPhotoSelectionId()
     memoryIdRef.current = memoryId
 
-    const next = {
-      ...createDraft(memoryId, file, options?.prepared === true, null),
-      needsStatusCheck: retainMemoryId ? false : (draft?.needsStatusCheck ?? false),
-    }
+    const next = createDraft(memoryId, file, options?.prepared === true, null)
     previewUrlRef.current = next.previewUrl
-    if (!retainMemoryId) {
-      storeAttempt(null)
-    }
+    storeAttempt(null)
     setDraft(next)
     setSaved(false)
     setCleanupFailed(false)
@@ -441,6 +438,7 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
     const lock = operationLock.current
     if (!replaceGate() || !acquireExclusiveOperation(lock)) return false
 
+    beginPhotoSelectionEpoch(userId)
     const ownerId = userId
     const clearToken = activityRef.current + 1
     activityRef.current = clearToken
@@ -537,6 +535,7 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
 
     const ownerId = userId
     let memoryId = memoryIdRef.current ?? draft.memoryId
+    const selectionEpoch = currentPhotoSelectionEpoch(ownerId)
     const stillOwner = () => mountedRef.current && userIdRef.current === ownerId
 
     activityRef.current += 1
@@ -625,6 +624,7 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
         },
         getRow: (rowId) => getAccessibleMemory(rowId, { viewerId: ownerId }),
         resolveFirstMemory: options.resolveIsFirstMemory,
+        isCurrent: () => isPhotoSelectionCurrent(ownerId, selectionEpoch),
         onState: (state) => {
           if (!stillOwner()) return
           setDraft((previous) => {

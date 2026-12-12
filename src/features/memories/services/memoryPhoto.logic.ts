@@ -20,12 +20,18 @@ export type DecodePlan = {
 /** Long edge of the JPEG that is uploaded and shown in the local preview. */
 export const MAX_PREPARED_EDGE = 2048
 
-/** Decode budget for the ImageBitmap, independent of the prepared output bound. */
+/** Retained ImageBitmap budget, independent of the prepared output bound. */
 export const MAX_DECODED_EDGE = 2560
 
-export const STATIC_IMAGE_DECODE_OPTIONS: ImageBitmapOptions = {
-  imageOrientation: 'from-image',
-}
+/** Source bounds enforced from headers before the native decoder is called. */
+export const MAX_SOURCE_EDGE = 12000
+export const MAX_SOURCE_PIXELS = 80_000_000
+
+/**
+ * Rely on the spec default `imageOrientation: 'from-image'`; passing it
+ * explicitly threw on Firefox 110.
+ */
+export const STATIC_IMAGE_DECODE_OPTIONS: ImageBitmapOptions = {}
 
 export function isValidImageSize(size: ImageSize): boolean {
   return (
@@ -64,6 +70,17 @@ export function isDecodedImageWithinBounds(
 ): boolean {
   if (!isValidImageSize(size)) return false
   return Math.max(size.width, size.height) <= maxEdge
+}
+
+export function isSourceWithinBudget(
+  source: SourceImageInfo,
+  maxEdge: number = MAX_SOURCE_EDGE,
+  maxPixels: number = MAX_SOURCE_PIXELS,
+): boolean {
+  if (!isValidImageSize(source)) return false
+  return (
+    Math.max(source.width, source.height) <= maxEdge && source.width * source.height <= maxPixels
+  )
 }
 
 export function shouldPrepareImageForUpload(input: { prepared: boolean; type: string }): boolean {
@@ -333,34 +350,135 @@ function walkIsoBoxes(
   }
 }
 
+type IsoProperty = {
+  type: string
+  start: number
+  end: number
+}
+
+function parsePitm(bytes: Uint8Array, start: number, end: number): number | null {
+  if (end - start < 6) return null
+  const version = bytes[start] ?? 0
+  return version === 0 ? readU16BE(bytes, start + 4) : readU32BE(bytes, start + 4)
+}
+
+function parseIpcoProperties(bytes: Uint8Array, start: number, end: number): IsoProperty[] {
+  const properties: IsoProperty[] = []
+  walkIsoBoxes(
+    bytes,
+    start,
+    end,
+    (type, propertyStart, propertyEnd) => {
+      properties.push({ type, start: propertyStart, end: propertyEnd })
+    },
+    0,
+  )
+  return properties
+}
+
+function parseIpma(bytes: Uint8Array, start: number, end: number): Map<number, number[]> | null {
+  if (end - start < 8) return null
+  const version = bytes[start] ?? 0
+  const flags =
+    ((bytes[start + 1] ?? 0) << 16) | ((bytes[start + 2] ?? 0) << 8) | (bytes[start + 3] ?? 0)
+  const largeIndex = (flags & 1) !== 0
+  const itemIdBytes = version === 0 ? 2 : 4
+  const entryCount = readU32BE(bytes, start + 4)
+  if (entryCount === null) return null
+
+  const associations = new Map<number, number[]>()
+  let offset = start + 8
+  for (let entry = 0; entry < entryCount; entry += 1) {
+    const itemId = itemIdBytes === 2 ? readU16BE(bytes, offset) : readU32BE(bytes, offset)
+    if (itemId === null) return null
+    offset += itemIdBytes
+
+    const associationCount = byteAt(bytes, offset)
+    if (associationCount === null) return null
+    offset += 1
+
+    const indices: number[] = []
+    for (let index = 0; index < associationCount; index += 1) {
+      if (largeIndex) {
+        const value = readU16BE(bytes, offset)
+        if (value === null) return null
+        indices.push(value & 0x7fff)
+        offset += 2
+      } else {
+        const value = byteAt(bytes, offset)
+        if (value === null) return null
+        indices.push(value & 0x7f)
+        offset += 1
+      }
+    }
+    associations.set(itemId, indices)
+  }
+  return associations
+}
+
+function readIsoExtent(bytes: Uint8Array, property: IsoProperty): ImageSize | null {
+  if (property.end - property.start < 12) return null
+  const width = readU32BE(bytes, property.start + 4)
+  const height = readU32BE(bytes, property.start + 8)
+  if (!width || !height) return null
+  return { width, height }
+}
+
+function readIsoRotation(bytes: Uint8Array, property: IsoProperty): number {
+  if (property.end - property.start < 1) return 0
+  return (bytes[property.start] ?? 0) & 3
+}
+
 function parseIsoBmffMetadata(bytes: Uint8Array): SourceImageInfo | null {
   if (readAscii(bytes, 4, 4) !== 'ftyp') return null
 
-  const found: { best: ImageSize | null; rotation: number } = { best: null, rotation: 0 }
+  const found: {
+    primaryItemId: number | null
+    properties: IsoProperty[]
+    associations: Map<number, number[]>
+  } = { primaryItemId: null, properties: [], associations: new Map() }
+
   walkIsoBoxes(
     bytes,
     0,
     bytes.length,
     (type, start, end) => {
-      if (type === 'ispe' && end - start >= 12) {
-        const width = readU32BE(bytes, start + 4)
-        const height = readU32BE(bytes, start + 8)
-        const best = found.best
-        if (width && height && (!best || width * height > best.width * best.height)) {
-          found.best = { width, height }
+      if (type === 'pitm') found.primaryItemId = parsePitm(bytes, start, end) ?? found.primaryItemId
+      if (type === 'ipco') found.properties = parseIpcoProperties(bytes, start, end)
+      if (type === 'ipma') {
+        const parsed = parseIpma(bytes, start, end)
+        if (parsed) {
+          for (const [itemId, indices] of parsed) found.associations.set(itemId, indices)
         }
-      }
-      if (type === 'irot' && end - start >= 5) {
-        found.rotation = (bytes[start + 4] ?? 0) & 3
       }
     },
     0,
   )
 
-  const best = found.best
-  if (!best) return null
-  const orientation: ExifOrientation = found.rotation === 1 || found.rotation === 3 ? 6 : 1
-  return { width: best.width, height: best.height, orientation }
+  const primaryIndices =
+    found.primaryItemId === null ? null : found.associations.get(found.primaryItemId)
+  let extent: ImageSize | null = null
+  let rotation = 0
+
+  if (primaryIndices) {
+    for (const index of primaryIndices) {
+      const property = found.properties[index - 1]
+      if (!property) continue
+      if (property.type === 'ispe') extent = extent ?? readIsoExtent(bytes, property)
+      if (property.type === 'irot') rotation = readIsoRotation(bytes, property)
+    }
+  } else {
+    const extents = found.properties.filter((property) => property.type === 'ispe')
+    const rotations = found.properties.filter((property) => property.type === 'irot')
+    if (extents.length === 1) {
+      extent = readIsoExtent(bytes, extents[0])
+      if (rotations.length === 1) rotation = readIsoRotation(bytes, rotations[0])
+    }
+  }
+
+  if (!extent) return null
+  const orientation: ExifOrientation = rotation === 1 || rotation === 3 ? 6 : 1
+  return { width: extent.width, height: extent.height, orientation }
 }
 
 export function parseImageMetadata(bytes: Uint8Array, mime: string): SourceImageInfo | null {

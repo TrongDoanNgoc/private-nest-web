@@ -22,9 +22,12 @@ export type DraftOutcome =
   | 'failed'
   | 'upload_error'
   | 'journal_error'
+  | 'superseded'
 export type DraftSaveState = 'uploading' | 'uploaded' | 'saving'
 export type DraftStorageError = 'storage_unavailable'
-export type DraftJournalWriteResult = { ok: true } | { ok: false; error: DraftStorageError }
+export type DraftJournalWriteError = DraftStorageError | 'superseded'
+export type DraftJournalWriteMode = 'claim' | 'continue'
+export type DraftJournalWriteResult = { ok: true } | { ok: false; error: DraftJournalWriteError }
 
 export type LoadPendingDraftResult =
   | { ok: true; draft: PendingMemoryDraft }
@@ -67,9 +70,44 @@ function isPendingDraft(value: unknown): value is PendingMemoryDraft {
   )
 }
 
-export function writePendingMemoryDraft(draft: PendingMemoryDraft): DraftJournalWriteResult {
+type StoredDraftOwner =
+  | { status: 'missing' }
+  | { status: 'invalid' }
+  | { status: 'ok'; memoryId: string }
+
+function readStoredDraftOwner(storage: Storage, userId: string): StoredDraftOwner {
+  const raw = storage.getItem(storageKey(userId))
+  if (!raw) return { status: 'missing' }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return { status: 'invalid' }
+  }
+  if (!isPendingDraft(parsed)) return { status: 'invalid' }
+  return { status: 'ok', memoryId: parsed.memoryId }
+}
+
+export function writePendingMemoryDraft(
+  draft: PendingMemoryDraft,
+  mode: DraftJournalWriteMode = 'claim',
+): DraftJournalWriteResult {
   const storage = getStorage()
   if (!storage) return { ok: false, error: 'storage_unavailable' }
+
+  if (mode === 'continue') {
+    let stored: StoredDraftOwner
+    try {
+      stored = readStoredDraftOwner(storage, draft.userId)
+    } catch {
+      return { ok: false, error: 'storage_unavailable' }
+    }
+    if (stored.status === 'invalid') return { ok: false, error: 'superseded' }
+    if (stored.status === 'ok' && stored.memoryId !== draft.memoryId) {
+      return { ok: false, error: 'superseded' }
+    }
+  }
+
   try {
     storage.setItem(storageKey(draft.userId), JSON.stringify(draft))
     return { ok: true }
@@ -183,7 +221,8 @@ export type AttemptMemoryDraftSaveInput = {
   getRow: (memoryId: string) => Promise<Memory | null>
   resolveFirstMemory: () => Promise<boolean | null>
   onState?: (state: DraftSaveState) => void
-  writeJournal?: (draft: PendingMemoryDraft) => DraftJournalWriteResult
+  writeJournal?: (draft: PendingMemoryDraft, mode: DraftJournalWriteMode) => DraftJournalWriteResult
+  isCurrent?: () => boolean
 }
 
 export type AttemptMemoryDraftSaveResult = {
@@ -218,11 +257,25 @@ function draftFromInput(
 function journalBlocked(
   base: Omit<AttemptMemoryDraftSaveResult, 'outcome' | 'journalStage'>,
   stage: DraftJournalStage,
+  error: DraftJournalWriteError,
 ): AttemptMemoryDraftSaveResult {
   return {
     ...base,
-    outcome: 'journal_error',
-    journalStage: stage,
+    outcome: error === 'superseded' ? 'superseded' : 'journal_error',
+    journalStage: error === 'superseded' ? null : stage,
+    rowWriteAttempted: false,
+  }
+}
+
+function superseded(
+  base: Omit<AttemptMemoryDraftSaveResult, 'outcome' | 'journalStage'>,
+  overrides: Partial<AttemptMemoryDraftSaveResult> = {},
+): AttemptMemoryDraftSaveResult {
+  return {
+    ...base,
+    ...overrides,
+    outcome: 'superseded',
+    journalStage: null,
     rowWriteAttempted: false,
   }
 }
@@ -231,6 +284,7 @@ export async function attemptMemoryDraftSave(
   input: AttemptMemoryDraftSaveInput,
 ): Promise<AttemptMemoryDraftSaveResult> {
   const persistJournal = input.writeJournal ?? writePendingMemoryDraft
+  const isSuperseded = () => input.isCurrent !== undefined && !input.isCurrent()
   const base = {
     journalStage: null as DraftJournalStage | null,
     memoryId: input.memoryId,
@@ -240,11 +294,14 @@ export async function attemptMemoryDraftSave(
     rowWriteAttempted: input.rowWriteAttempted,
   }
 
+  if (isSuperseded()) return superseded(base)
+
   if (input.rowWriteAttempted) {
     let existing: Memory | null | undefined
     try {
       existing = await input.getRow(input.memoryId)
     } catch {
+      if (isSuperseded()) return superseded(base)
       return { ...base, outcome: 'pending', rowWriteAttempted: true }
     }
     if (existing) {
@@ -252,18 +309,21 @@ export async function attemptMemoryDraftSave(
         rowMatchesDraft(existing, {
           ...draftFromInput(input, input.path, input.values, input.firstMemory),
         }) && rowMatchesPayload(existing, input.payload ?? input.values)
+      if (isSuperseded()) return superseded(base, { rowWriteAttempted: true })
       removePendingMemoryDraft(input.userId, input.memoryId)
       return { ...base, outcome: matches ? 'saved' : 'conflict', rowWriteAttempted: false }
     }
   }
+  if (isSuperseded()) return superseded(base, { rowWriteAttempted: true })
 
   const payload = { ...input.values }
   base.payload = payload
   const initialJournal = persistJournal(
     draftFromInput(input, input.path, payload, input.firstMemory),
+    'claim',
   )
   if (!initialJournal.ok) {
-    return journalBlocked({ ...base, payload }, 'initial')
+    return journalBlocked({ ...base, payload }, 'initial', initialJournal.error)
   }
 
   let path = input.path
@@ -275,11 +335,14 @@ export async function attemptMemoryDraftSave(
     try {
       path = await input.upload(input.file)
     } catch {
+      if (isSuperseded()) return superseded(base, { path, payload })
       return { ...base, outcome: 'upload_error' }
     }
     input.onState?.('uploaded')
+    if (isSuperseded()) return superseded(base, { path, payload })
     const postUploadJournal = persistJournal(
       draftFromInput(input, path, payload, input.firstMemory),
+      'continue',
     )
     if (!postUploadJournal.ok) {
       return journalBlocked(
@@ -290,6 +353,7 @@ export async function attemptMemoryDraftSave(
           firstMemory: input.firstMemory,
         },
         'post_upload',
+        postUploadJournal.error,
       )
     }
   }
@@ -302,8 +366,12 @@ export async function attemptMemoryDraftSave(
       firstMemory = null
     }
   }
+  if (isSuperseded()) return superseded(base, { path, payload, firstMemory })
 
-  const preInsertJournal = persistJournal(draftFromInput(input, path, payload, firstMemory))
+  const preInsertJournal = persistJournal(
+    draftFromInput(input, path, payload, firstMemory),
+    'continue',
+  )
   if (!preInsertJournal.ok) {
     return journalBlocked(
       {
@@ -313,9 +381,11 @@ export async function attemptMemoryDraftSave(
         firstMemory,
       },
       'pre_insert',
+      preInsertJournal.error,
     )
   }
   input.onState?.('saving')
+  if (isSuperseded()) return superseded(base, { path, payload, firstMemory })
 
   try {
     const row = await input.createRow({ memoryId: input.memoryId, path, values: payload })
@@ -333,6 +403,9 @@ export async function attemptMemoryDraftSave(
       rowWriteAttempted: false,
     }
   } catch (error) {
+    if (isSuperseded()) {
+      return superseded(base, { path, payload, firstMemory, rowWriteAttempted: true })
+    }
     if (!isDefinitiveWriteError(error)) {
       return {
         outcome: 'pending',
@@ -350,6 +423,9 @@ export async function attemptMemoryDraftSave(
       existing = await input.getRow(input.memoryId)
     } catch {
       existing = undefined
+    }
+    if (isSuperseded()) {
+      return superseded(base, { path, payload, firstMemory, rowWriteAttempted: true })
     }
 
     if (existing === undefined) {
