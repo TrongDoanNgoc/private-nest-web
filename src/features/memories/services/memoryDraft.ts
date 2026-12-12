@@ -72,12 +72,17 @@ function isPendingDraft(value: unknown): value is PendingMemoryDraft {
   )
 }
 
-type StoredDraftOwner =
+export type DraftJournalOwner = {
+  memoryId: string
+  attemptId?: string
+}
+
+type StoredDraft =
   | { status: 'missing' }
   | { status: 'invalid' }
-  | { status: 'ok'; memoryId: string; attemptId?: string }
+  | { status: 'ok'; draft: PendingMemoryDraft }
 
-function readStoredDraftOwner(storage: Storage, userId: string): StoredDraftOwner {
+function readStoredDraft(storage: Storage, userId: string): StoredDraft {
   const raw = storage.getItem(storageKey(userId))
   if (!raw) return { status: 'missing' }
   let parsed: unknown
@@ -86,8 +91,49 @@ function readStoredDraftOwner(storage: Storage, userId: string): StoredDraftOwne
   } catch {
     return { status: 'invalid' }
   }
-  if (!isPendingDraft(parsed)) return { status: 'invalid' }
-  return { status: 'ok', memoryId: parsed.memoryId, attemptId: parsed.attemptId }
+  if (!isPendingDraft(parsed) || parsed.userId !== userId) return { status: 'invalid' }
+  return { status: 'ok', draft: parsed }
+}
+
+type StoredDraftOwner =
+  | { status: 'missing' }
+  | { status: 'invalid' }
+  | { status: 'ok'; memoryId: string; attemptId?: string }
+
+function ownerOfDraft(draft: PendingMemoryDraft): DraftJournalOwner {
+  return { memoryId: draft.memoryId, attemptId: draft.attemptId }
+}
+
+function sameJournalOwner(a: DraftJournalOwner, b: DraftJournalOwner): boolean {
+  return a.memoryId === b.memoryId && a.attemptId === b.attemptId
+}
+
+function readStoredDraftOwner(storage: Storage, userId: string): StoredDraftOwner {
+  const stored = readStoredDraft(storage, userId)
+  if (stored.status !== 'ok') return stored
+  return { status: 'ok', ...ownerOfDraft(stored.draft) }
+}
+
+type ObservedDraft =
+  | { status: 'ok'; draft: PendingMemoryDraft }
+  | { status: 'missing' }
+  | { status: 'invalid' }
+  | { status: 'storage_unavailable' }
+
+function observeJournalDraft(userId: string): ObservedDraft {
+  const storage = getStorage()
+  if (!storage) return { status: 'storage_unavailable' }
+  try {
+    const stored = readStoredDraft(storage, userId)
+    return stored.status === 'ok' ? { status: 'ok', draft: stored.draft } : stored
+  } catch {
+    return { status: 'storage_unavailable' }
+  }
+}
+
+function observedOwnerFor(observed: ObservedDraft, memoryId: string): DraftJournalOwner | null {
+  if (observed.status !== 'ok' || observed.draft.memoryId !== memoryId) return null
+  return ownerOfDraft(observed.draft)
 }
 
 export function writePendingMemoryDraft(
@@ -104,13 +150,11 @@ export function writePendingMemoryDraft(
     } catch {
       return { ok: false, error: 'storage_unavailable' }
     }
-    if (stored.status === 'invalid') return { ok: false, error: 'superseded' }
-    if (stored.status === 'ok') {
-      if (stored.memoryId !== draft.memoryId) return { ok: false, error: 'superseded' }
-      if (stored.attemptId !== undefined && stored.attemptId !== draft.attemptId) {
-        return { ok: false, error: 'superseded' }
-      }
-    }
+    // A continuation only extends a journal that is still present and still
+    // owned by this exact attempt. Absence is not a lease to recreate it.
+    if (stored.status !== 'ok') return { ok: false, error: 'superseded' }
+    if (stored.memoryId !== draft.memoryId) return { ok: false, error: 'superseded' }
+    if (stored.attemptId !== draft.attemptId) return { ok: false, error: 'superseded' }
   }
 
   try {
@@ -124,28 +168,18 @@ export function writePendingMemoryDraft(
 export function readPendingMemoryDraft(userId: string): LoadPendingDraftResult {
   const storage = getStorage()
   if (!storage) return { ok: false, reason: 'storage_unavailable' }
-  let raw: string | null = null
+  let stored: StoredDraft
   try {
-    raw = storage.getItem(storageKey(userId))
+    stored = readStoredDraft(storage, userId)
   } catch {
     return { ok: false, reason: 'storage_unavailable' }
   }
-  if (!raw) return { ok: false, reason: 'missing' }
-
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(raw)
-  } catch {
-    return { ok: false, reason: 'invalid' }
+  if (stored.status === 'missing') return { ok: false, reason: 'missing' }
+  if (stored.status === 'invalid') return { ok: false, reason: 'invalid' }
+  if (Date.now() - stored.draft.createdAt > MAX_AGE_MS) {
+    return { ok: false, reason: 'expired', draft: stored.draft }
   }
-
-  if (!isPendingDraft(parsed) || parsed.userId !== userId) {
-    return { ok: false, reason: 'invalid' }
-  }
-  if (Date.now() - parsed.createdAt > MAX_AGE_MS) {
-    return { ok: false, reason: 'expired', draft: parsed }
-  }
-  return { ok: true, draft: parsed }
+  return { ok: true, draft: stored.draft }
 }
 
 export function removePendingMemoryDraft(
@@ -172,7 +206,8 @@ export function removePendingMemoryDraft(
   if (!isPendingDraft(parsed) || parsed.memoryId !== expectedMemoryId) {
     return { ok: false, error: 'mismatch' }
   }
-  if (parsed.attemptId !== undefined && parsed.attemptId !== expectedAttemptId) {
+  // Exact owner match: tagged and legacy owners may not clear each other.
+  if (parsed.attemptId !== expectedAttemptId) {
     return { ok: false, error: 'mismatch' }
   }
   try {
@@ -240,6 +275,9 @@ export type AttemptMemoryDraftSaveResult = {
   journalStage: DraftJournalStage | null
   memoryId: string
   attemptId: string
+  // The exact journal owner this attempt observed before its first await, or the
+  // owner it claimed with its own new attempt. Callers may clear only this owner.
+  journalOwner: DraftJournalOwner | null
   path: string | null
   payload: MemoryFormValues | null
   firstMemory: boolean | null
@@ -293,28 +331,41 @@ function superseded(
   }
 }
 
-function removeJournalForConflictedAttempt(
+function removeJournalOwnedBy(
   input: AttemptMemoryDraftSaveInput,
-  attemptId: string,
+  owner: DraftJournalOwner | null,
 ): void {
-  const stored = readPendingMemoryDraft(input.userId)
-  if (!stored.ok || stored.draft.memoryId !== input.memoryId) return
-  const pending = stored.draft
-  if (pending.attemptId !== undefined && pending.attemptId !== attemptId) return
-  removePendingMemoryDraft(input.userId, input.memoryId, pending.attemptId)
+  if (!owner || owner.memoryId !== input.memoryId) return
+  removePendingMemoryDraft(input.userId, owner.memoryId, owner.attemptId)
 }
 
-function removeVerifiedSavedJournal(input: AttemptMemoryDraftSaveInput, row: Memory): void {
-  const stored = readPendingMemoryDraft(input.userId)
-  if (!stored.ok || stored.draft.memoryId !== input.memoryId) return
-  const pending = stored.draft
+function removeVerifiedSavedJournal(
+  input: AttemptMemoryDraftSaveInput,
+  row: Memory,
+  owner: DraftJournalOwner | null,
+): void {
+  if (!owner || owner.memoryId !== input.memoryId) return
+  const observed = observeJournalDraft(input.userId)
+  if (observed.status !== 'ok') return
+  const pending = observed.draft
+  if (!sameJournalOwner(ownerOfDraft(pending), owner)) return
   const pendingValues: MemoryFormValues = {
     title: pending.title,
     caption: pending.caption,
     memoryDate: pending.memoryDate,
   }
   if (!rowMatchesDraft(row, pending) || !rowMatchesPayload(row, pendingValues)) return
-  removePendingMemoryDraft(input.userId, input.memoryId, pending.attemptId)
+  removePendingMemoryDraft(input.userId, pending.memoryId, pending.attemptId)
+}
+
+function recoveryLeaseHeld(
+  observed: ObservedDraft,
+  current: ObservedDraft,
+  memoryId: string,
+): boolean {
+  if (observed.status !== 'ok' || current.status !== 'ok') return false
+  if (observed.draft.memoryId !== memoryId) return false
+  return sameJournalOwner(ownerOfDraft(observed.draft), ownerOfDraft(current.draft))
 }
 
 export async function attemptMemoryDraftSave(
@@ -323,10 +374,15 @@ export async function attemptMemoryDraftSave(
   const persistJournal = input.writeJournal ?? writePendingMemoryDraft
   const isSuperseded = () => input.isCurrent !== undefined && !input.isCurrent()
   const attemptId = input.attemptId ?? crypto.randomUUID()
+  // Captured before the first await: the only owner this attempt may clean up.
+  const observedJournal = observeJournalDraft(input.userId)
+  const observedOwner = observedOwnerFor(observedJournal, input.memoryId)
+  const claimedOwner: DraftJournalOwner = { memoryId: input.memoryId, attemptId }
   const base = {
     journalStage: null as DraftJournalStage | null,
     memoryId: input.memoryId,
     attemptId,
+    journalOwner: observedOwner,
     path: input.path,
     payload: input.payload,
     firstMemory: input.firstMemory,
@@ -350,9 +406,9 @@ export async function attemptMemoryDraftSave(
         }) && rowMatchesPayload(existing, input.payload ?? input.values)
       if (isSuperseded()) return superseded(base, { rowWriteAttempted: true })
       if (matches) {
-        removeVerifiedSavedJournal(input, existing)
+        removeVerifiedSavedJournal(input, existing, observedOwner)
       } else {
-        removeJournalForConflictedAttempt(input, attemptId)
+        removeJournalOwnedBy(input, observedOwner)
       }
       return { ...base, outcome: matches ? 'saved' : 'conflict', rowWriteAttempted: false }
     }
@@ -361,6 +417,17 @@ export async function attemptMemoryDraftSave(
 
   const payload = { ...input.values }
   base.payload = payload
+  if (input.rowWriteAttempted) {
+    const currentJournal = observeJournalDraft(input.userId)
+    if (currentJournal.status === 'storage_unavailable') {
+      return journalBlocked({ ...base, payload }, 'initial', 'storage_unavailable')
+    }
+    // A resumed save may only claim the journal it observed. If that journal is
+    // gone, a newer attempt already finished and absence is not a lease.
+    if (!recoveryLeaseHeld(observedJournal, currentJournal, input.memoryId)) {
+      return superseded({ ...base, payload })
+    }
+  }
   const initialJournal = persistJournal(
     draftFromInput(input, attemptId, input.path, payload, input.firstMemory),
     'claim',
@@ -368,6 +435,7 @@ export async function attemptMemoryDraftSave(
   if (!initialJournal.ok) {
     return journalBlocked({ ...base, payload }, 'initial', initialJournal.error)
   }
+  base.journalOwner = claimedOwner
 
   let path = input.path
   if (!path) {
@@ -441,6 +509,7 @@ export async function attemptMemoryDraftSave(
       journalStage: null,
       memoryId: input.memoryId,
       attemptId,
+      journalOwner: claimedOwner,
       path,
       payload,
       firstMemory,
@@ -456,6 +525,7 @@ export async function attemptMemoryDraftSave(
         journalStage: null,
         memoryId: input.memoryId,
         attemptId,
+        journalOwner: claimedOwner,
         path,
         payload,
         firstMemory,
@@ -479,6 +549,7 @@ export async function attemptMemoryDraftSave(
         journalStage: null,
         memoryId: input.memoryId,
         attemptId,
+        journalOwner: claimedOwner,
         path,
         payload,
         firstMemory,
@@ -489,15 +560,16 @@ export async function attemptMemoryDraftSave(
     if (existing) {
       const matches = existing.photoPath === path && rowMatchesPayload(existing, payload)
       if (matches) {
-        removeVerifiedSavedJournal(input, existing)
+        removeVerifiedSavedJournal(input, existing, claimedOwner)
       } else {
-        removeJournalForConflictedAttempt(input, attemptId)
+        removeJournalOwnedBy(input, claimedOwner)
       }
       return {
         outcome: matches ? 'saved' : 'conflict',
         journalStage: null,
         memoryId: input.memoryId,
         attemptId,
+        journalOwner: claimedOwner,
         path,
         payload,
         firstMemory,
@@ -510,6 +582,7 @@ export async function attemptMemoryDraftSave(
       journalStage: null,
       memoryId: input.memoryId,
       attemptId,
+      journalOwner: claimedOwner,
       path,
       payload,
       firstMemory,

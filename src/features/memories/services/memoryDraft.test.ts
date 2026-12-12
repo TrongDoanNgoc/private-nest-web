@@ -270,6 +270,51 @@ test('a same-id continuation from another attempt is superseded', () => {
   assert.equal(stored.draft.attemptId, 'attempt-a')
 })
 
+test('a continuation refuses to recreate an absent journal', () => {
+  const store = installStorage()
+  assert.deepEqual(writePendingMemoryDraft(pendingDraft({ attemptId: 'attempt-a' }), 'continue'), {
+    ok: false,
+    error: 'superseded',
+  })
+  assert.equal(store.size, 0)
+})
+
+test('a legacy untagged journal can still be continued by an untagged draft', () => {
+  installStorage()
+  assert.equal(writePendingMemoryDraft(pendingDraft()).ok, true)
+  assert.deepEqual(
+    writePendingMemoryDraft(pendingDraft({ path: 'uploads/legacy.jpg' }), 'continue'),
+    { ok: true },
+  )
+  const stored = readPendingMemoryDraft(userId)
+  assert.equal(stored.ok, true)
+  if (!stored.ok) return
+  assert.equal(stored.draft.path, 'uploads/legacy.jpg')
+})
+
+test('a tagged journal cannot be continued without its attempt owner', () => {
+  installStorage()
+  assert.equal(writePendingMemoryDraft(pendingDraft({ attemptId: 'attempt-a' })).ok, true)
+  assert.deepEqual(writePendingMemoryDraft(pendingDraft(), 'continue'), {
+    ok: false,
+    error: 'superseded',
+  })
+  const stored = readPendingMemoryDraft(userId)
+  assert.equal(stored.ok, true)
+  if (!stored.ok) return
+  assert.equal(stored.draft.attemptId, 'attempt-a')
+})
+
+test('an untagged journal is not cleared by a tagged attempt owner', () => {
+  installStorage()
+  assert.equal(writePendingMemoryDraft(pendingDraft()).ok, true)
+  assert.deepEqual(removePendingMemoryDraft(userId, memoryId, 'attempt-a'), {
+    ok: false,
+    error: 'mismatch',
+  })
+  assert.equal(readPendingMemoryDraft(userId).ok, true)
+})
+
 test('a tagged journal is only cleared by its attempt owner', () => {
   installStorage()
   assert.equal(writePendingMemoryDraft(pendingDraft({ attemptId: 'attempt-a' })).ok, true)

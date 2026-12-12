@@ -74,6 +74,27 @@ function localPhoto(): File {
   return new File(['photo-b-bytes'], 'photo-b.jpg', { type: 'image/jpeg' })
 }
 
+function memoryRow(input: { memoryId: string; path: string | null }): Memory {
+  return {
+    id: input.memoryId,
+    userId,
+    title: values.title,
+    caption: values.caption.trim() || null,
+    photoPath: input.path,
+    imageUrl: null,
+    videoPath: null,
+    videoUrl: null,
+    posterPath: null,
+    posterUrl: null,
+    media: { kind: 'none' as const },
+    memoryDate: values.memoryDate,
+    creatorDisplayName: null,
+    creatorAvatarUrl: null,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  }
+}
+
 function deferred<T>() {
   let resolve!: (value: T) => void
   let reject!: (error: unknown) => void
@@ -606,6 +627,279 @@ test('a stale row lookup cannot reclaim the journal after a replacement selectio
   const replacementResult = await replacementSave
   assert.equal(replacementResult.outcome, 'saved')
   assert.deepEqual(replacementInserts, [replacementPath])
+})
+
+test('a tagged conflict retry clears the journal it observed before the row lookup', async () => {
+  const conflictUser = 'user-tagged-conflict'
+  const conflictMemoryId = 'memory-tagged-conflict'
+  const observedAttemptId = 'attempt-observed'
+  const conflictPath = `user-tagged-conflict/${conflictMemoryId}.jpg`
+  const storage = installStorage()
+
+  assert.equal(
+    writePendingMemoryDraft({
+      version: 1,
+      userId: conflictUser,
+      memoryId: conflictMemoryId,
+      attemptId: observedAttemptId,
+      path: conflictPath,
+      title: values.title,
+      caption: values.caption,
+      memoryDate: values.memoryDate,
+      firstMemory: false,
+      createdAt: Date.now(),
+    }).ok,
+    true,
+  )
+
+  const result = await attemptMemoryDraftSave({
+    userId: conflictUser,
+    memoryId: conflictMemoryId,
+    file: null,
+    path: conflictPath,
+    rowWriteAttempted: true,
+    payload: values,
+    firstMemory: false,
+    values,
+    upload: async () => conflictPath,
+    createRow: async ({ path }) => ({ photoPath: path }),
+    getRow: async () =>
+      memoryRow({ memoryId: conflictMemoryId, path: 'user-tagged-conflict/other.jpg' }),
+    resolveFirstMemory: async () => false,
+  })
+
+  assert.equal(result.outcome, 'conflict')
+  assert.equal(readPendingMemoryDraft(conflictUser).ok, false)
+  assert.equal(storage.store.has(`pn_memory_pending_draft:${conflictUser}`), false)
+
+  const patch = conflictDiscardPatch()
+  const actions = resolveCreateMemoryFormActions(
+    buildRecoveryFormGate({
+      hasFile: false,
+      path: patch.path,
+      status: patch.status,
+      outcomeUnknown: patch.outcomeUnknown,
+      needsStatusCheck: patch.needsStatusCheck,
+      rowWriteAttempted: patch.rowWriteAttempted,
+      lookupFailedWithStoredPath: patch.lookupFailedWithStoredPath,
+      hasRecoverySnapshot: false,
+      hasPendingJournal: false,
+    }),
+  )
+  assert.equal(actions.canSave, false)
+  assert.equal(actions.canCheckSaveStatus, false)
+  assert.equal(actions.alert.kind, 'none')
+})
+
+test('a conflict cleanup keeps a newer legacy journal that appeared during the lookup', async () => {
+  const ownerUser = 'user-conflict-legacy-owner'
+  const memoryId = 'memory-conflict-legacy'
+  const path = `user-conflict-legacy/${memoryId}.jpg`
+  const storage = installStorage()
+
+  assert.equal(
+    writePendingMemoryDraft({
+      version: 1,
+      userId: ownerUser,
+      memoryId,
+      attemptId: 'attempt-observed',
+      path,
+      title: values.title,
+      caption: values.caption,
+      memoryDate: values.memoryDate,
+      firstMemory: false,
+      createdAt: Date.now(),
+    }).ok,
+    true,
+  )
+
+  const lookupStarted = deferred<void>()
+  const lookup = deferred<Memory | null>()
+  const save = attemptMemoryDraftSave({
+    userId: ownerUser,
+    memoryId,
+    file: null,
+    path,
+    rowWriteAttempted: true,
+    payload: values,
+    firstMemory: false,
+    values,
+    upload: async () => path,
+    createRow: async ({ path: insertedPath }) => ({ photoPath: insertedPath }),
+    getRow: () => {
+      lookupStarted.resolve()
+      return lookup.promise
+    },
+    resolveFirstMemory: async () => false,
+  })
+  await lookupStarted.promise
+
+  writePendingMemoryDraft({
+    version: 1,
+    userId: ownerUser,
+    memoryId,
+    path,
+    title: values.title,
+    caption: values.caption,
+    memoryDate: values.memoryDate,
+    firstMemory: false,
+    createdAt: Date.now(),
+  })
+  lookup.resolve(memoryRow({ memoryId, path: 'user-conflict-legacy/other.jpg' }))
+
+  const result = await save
+  assert.equal(result.outcome, 'conflict')
+  const survived = readPendingMemoryDraft(ownerUser)
+  assert.equal(survived.ok, true)
+  assert.equal(storage.store.has(`pn_memory_pending_draft:${ownerUser}`), true)
+})
+
+test('a same-id retry that finishes first supersedes an older first-memory lookup', async () => {
+  const retryUser = 'user-late-first-memory'
+  installStorage()
+  const authority = beginPhotoSelectionEpoch(retryUser)
+  const memoryId = createPhotoSelectionId()
+  const path = `user-late-first-memory/${memoryId}.jpg`
+  const firstLookupStarted = deferred<void>()
+  const firstLookup = deferred<boolean | null>()
+  const oldInserts: string[] = []
+
+  const oldSave = attemptMemoryDraftSave({
+    userId: retryUser,
+    memoryId,
+    file: localPhoto(),
+    path: null,
+    rowWriteAttempted: false,
+    payload: null,
+    firstMemory: null,
+    values,
+    upload: async () => path,
+    createRow: async ({ path: insertedPath }) => {
+      oldInserts.push(insertedPath)
+      return { photoPath: insertedPath }
+    },
+    getRow: async () => null,
+    resolveFirstMemory: () => {
+      firstLookupStarted.resolve()
+      return firstLookup.promise
+    },
+    isCurrent: () => isPhotoSelectionCurrent(retryUser, authority),
+  })
+
+  await firstLookupStarted.promise
+  const paused = readPendingMemoryDraft(retryUser)
+  assert.equal(paused.ok, true)
+  if (!paused.ok) return
+  assert.equal(paused.draft.memoryId, memoryId)
+  assert.equal(paused.draft.path, path)
+
+  const retryInserts: string[] = []
+  const retry = await attemptMemoryDraftSave({
+    userId: retryUser,
+    memoryId,
+    file: null,
+    path,
+    rowWriteAttempted: true,
+    payload: values,
+    firstMemory: false,
+    values,
+    upload: async () => path,
+    createRow: async ({ path: insertedPath }) => {
+      retryInserts.push(insertedPath)
+      return { photoPath: insertedPath }
+    },
+    getRow: async () => null,
+    resolveFirstMemory: async () => false,
+    isCurrent: () => isPhotoSelectionCurrent(retryUser, authority),
+  })
+  assert.equal(retry.outcome, 'saved')
+  assert.deepEqual(retryInserts, [path])
+  assert.equal(readPendingMemoryDraft(retryUser).ok, false)
+
+  firstLookup.resolve(false)
+  const oldResult = await oldSave
+  assert.equal(oldResult.outcome, 'superseded')
+  assert.deepEqual(oldInserts, [])
+  assert.equal(readPendingMemoryDraft(retryUser).ok, false)
+})
+
+test('a stale recovery claim cannot recreate a journal a same-id retry cleared', async () => {
+  const retryUser = 'user-late-recovery-claim'
+  installStorage()
+  const authority = beginPhotoSelectionEpoch(retryUser)
+  const memoryId = createPhotoSelectionId()
+  const path = `user-late-recovery-claim/${memoryId}.jpg`
+
+  assert.equal(
+    writePendingMemoryDraft({
+      version: 1,
+      userId: retryUser,
+      memoryId,
+      attemptId: 'attempt-observed',
+      path,
+      title: values.title,
+      caption: values.caption,
+      memoryDate: values.memoryDate,
+      firstMemory: false,
+      createdAt: Date.now(),
+    }).ok,
+    true,
+  )
+
+  const oldLookupStarted = deferred<void>()
+  const oldLookup = deferred<Memory | null>()
+  const oldInserts: string[] = []
+  const oldSave = attemptMemoryDraftSave({
+    userId: retryUser,
+    memoryId,
+    file: null,
+    path,
+    rowWriteAttempted: true,
+    payload: values,
+    firstMemory: false,
+    values,
+    upload: async () => path,
+    createRow: async ({ path: insertedPath }) => {
+      oldInserts.push(insertedPath)
+      return { photoPath: insertedPath }
+    },
+    getRow: () => {
+      oldLookupStarted.resolve()
+      return oldLookup.promise
+    },
+    resolveFirstMemory: async () => false,
+    isCurrent: () => isPhotoSelectionCurrent(retryUser, authority),
+  })
+  await oldLookupStarted.promise
+
+  const retryInserts: string[] = []
+  const retry = await attemptMemoryDraftSave({
+    userId: retryUser,
+    memoryId,
+    file: null,
+    path,
+    rowWriteAttempted: true,
+    payload: values,
+    firstMemory: false,
+    values,
+    upload: async () => path,
+    createRow: async ({ path: insertedPath }) => {
+      retryInserts.push(insertedPath)
+      return { photoPath: insertedPath }
+    },
+    getRow: async () => null,
+    resolveFirstMemory: async () => false,
+    isCurrent: () => isPhotoSelectionCurrent(retryUser, authority),
+  })
+  assert.equal(retry.outcome, 'saved')
+  assert.deepEqual(retryInserts, [path])
+  assert.equal(readPendingMemoryDraft(retryUser).ok, false)
+
+  oldLookup.resolve(null)
+  const oldResult = await oldSave
+  assert.equal(oldResult.outcome, 'superseded')
+  assert.deepEqual(oldInserts, [])
+  assert.equal(readPendingMemoryDraft(retryUser).ok, false)
 })
 
 test('an old successful insert cannot clear a newer same-id attempt journal', async () => {

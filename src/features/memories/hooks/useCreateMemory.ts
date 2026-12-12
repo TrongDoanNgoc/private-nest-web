@@ -31,6 +31,7 @@ import {
 import type { MemoryFormValues } from '@/features/memories/schema'
 import { createMemory, getAccessibleMemory } from '@/features/memories/services/memory.service'
 import {
+  type AttemptMemoryDraftSaveResult,
   attemptMemoryDraftSave,
   type DraftJournalStage,
   type DraftSaveState,
@@ -73,6 +74,8 @@ type CreatorSnapshot = {
   fullName: string | null
   avatarUrl: string | null
 }
+
+type ObservedJournalOwner = { known: false } | { known: true; attemptId?: string }
 
 function markFirstMemorySaved(userId: string): boolean {
   try {
@@ -195,11 +198,28 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
     return false
   }
 
+  // A stored journal only names an owner for the memory being reconciled.
   function journalAttemptFor(
     memoryId: string,
     stored: PendingMemoryDraft | null,
-  ): string | undefined {
-    return stored?.memoryId === memoryId ? stored.attemptId : undefined
+  ): ObservedJournalOwner {
+    if (!stored || stored.memoryId !== memoryId) return { known: false }
+    return { known: true, attemptId: stored.attemptId }
+  }
+
+  function clearObservedJournal(
+    ownerId: string,
+    memoryId: string,
+    observed: ObservedJournalOwner,
+  ): boolean {
+    if (!observed.known) return false
+    return clearJournalIfMatched(ownerId, memoryId, observed.attemptId)
+  }
+
+  function clearResultJournal(ownerId: string, result: AttemptMemoryDraftSaveResult): void {
+    const owner = result.journalOwner
+    if (!owner || owner.memoryId !== result.memoryId) return
+    clearJournalIfMatched(ownerId, owner.memoryId, owner.attemptId)
   }
 
   useEffect(() => {
@@ -473,7 +493,7 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
         const journalOwnerId = draft?.memoryId ?? memoryIdRef.current
         const stored = readStoredDraft()
         if (journalOwnerId) {
-          clearJournalIfMatched(ownerId, journalOwnerId, journalAttemptFor(journalOwnerId, stored))
+          clearObservedJournal(ownerId, journalOwnerId, journalAttemptFor(journalOwnerId, stored))
         }
         if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current)
         previewUrlRef.current = null
@@ -487,9 +507,9 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
 
       const storedDraft = readStoredDraft()
       const reconcileTarget = buildReconcileDraft(ownerId, storedDraft, attemptRef.current)
-      const targetAttemptId =
+      const targetOwner: ObservedJournalOwner =
         reconcileTarget === null
-          ? undefined
+          ? { known: false }
           : journalAttemptFor(reconcileTarget.memoryId, storedDraft)
       if (reconcileTarget) {
         const outcome = await queryMemoryDraftReconcile(reconcileTarget, (memoryId) =>
@@ -508,7 +528,7 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
         }
         if (outcome === 'saved') {
           if (memoryIdRef.current === reconcileTarget.memoryId) {
-            clearJournalIfMatched(ownerId, reconcileTarget.memoryId, targetAttemptId)
+            clearObservedJournal(ownerId, reconcileTarget.memoryId, targetOwner)
             storeAttempt(null)
             memoryIdRef.current = null
             setFormSeed(null)
@@ -517,14 +537,14 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
           }
           // The journal belongs to another memory that is already saved. Drop it
           // and keep clearing the photo the viewer is actually looking at.
-          clearJournalIfMatched(ownerId, reconcileTarget.memoryId, targetAttemptId)
+          clearObservedJournal(ownerId, reconcileTarget.memoryId, targetOwner)
         }
         if (outcome === 'pending') return false
         if (
           memoryIdRef.current === reconcileTarget.memoryId &&
           startedMemoryId === reconcileTarget.memoryId
         ) {
-          clearJournalIfMatched(ownerId, reconcileTarget.memoryId, targetAttemptId)
+          clearObservedJournal(ownerId, reconcileTarget.memoryId, targetOwner)
         }
       }
 
@@ -674,7 +694,7 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
         result.outcome === 'saved' || result.outcome === 'conflict' ? null : result.memoryId
 
       if (result.outcome === 'saved') {
-        clearJournalIfMatched(ownerId, result.memoryId, result.attemptId)
+        clearResultJournal(ownerId, result)
         storeAttempt(null)
         setFormSeed(null)
         setJournalMountIssue(null)
@@ -700,7 +720,7 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
       }
 
       if (result.outcome === 'conflict') {
-        clearJournalIfMatched(ownerId, result.memoryId, result.attemptId)
+        clearResultJournal(ownerId, result)
         storeAttempt(null)
         setFormSeed(null)
         setJournalMountIssue(null)
@@ -767,7 +787,7 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
       lock.release()
       return
     }
-    const targetAttemptId = journalAttemptFor(reconcileTarget.memoryId, observedJournal)
+    const targetOwner = journalAttemptFor(reconcileTarget.memoryId, observedJournal)
 
     setIsCheckingStatus(true)
     setCleanupFailed(false)
@@ -788,7 +808,7 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
 
       switch (transition.kind) {
         case 'saved':
-          clearJournalIfMatched(ownerId, reconcileTarget.memoryId, targetAttemptId)
+          clearObservedJournal(ownerId, reconcileTarget.memoryId, targetOwner)
           storeAttempt(null)
           memoryIdRef.current = null
           setFormSeed(null)
@@ -813,7 +833,7 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
           })
           break
         case 'conflict': {
-          clearJournalIfMatched(ownerId, reconcileTarget.memoryId, targetAttemptId)
+          clearObservedJournal(ownerId, reconcileTarget.memoryId, targetOwner)
           storeAttempt(null)
           setFormSeed(null)
           const nextId = crypto.randomUUID()

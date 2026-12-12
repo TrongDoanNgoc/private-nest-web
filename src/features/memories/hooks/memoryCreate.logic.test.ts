@@ -122,6 +122,7 @@ test('post-upload journal failure maps to stage-aware draft state without unknow
     journalStage: 'post_upload',
     memoryId: 'm1',
     attemptId: 'attempt-1',
+    journalOwner: null,
     path: 'uploads/a.jpg',
     payload: null,
     firstMemory: null,

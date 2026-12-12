@@ -693,6 +693,7 @@ test('loaded failed save keeps its unknown outcome mapped', () => {
     journalStage: null,
     memoryId: stableId,
     attemptId: 'attempt-1',
+    journalOwner: null,
     path: photoPath,
     payload: values,
     firstMemory: false,
