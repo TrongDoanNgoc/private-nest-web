@@ -1,17 +1,6 @@
-export type MemoryRow = {
-  id: string
-  user_id: string
-  title: string
-  caption: string | null
-  photo_uri: string | null
-  video_uri: string | null
-  poster_uri: string | null
-  memory_date: string | null
-  creator_display_name: string | null
-  creator_avatar_url: string | null
-  created_at: string
-  updated_at: string
-}
+import type { Database } from '@/lib/supabase/database'
+
+export type MemoryRow = Database['public']['Tables']['memories']['Row']
 
 export type Memory = {
   id: string

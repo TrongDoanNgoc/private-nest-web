@@ -2,6 +2,7 @@ import { createServerClient } from '@supabase/ssr'
 import { cookies } from 'next/headers'
 import { isSupabaseConfigured, supabaseAnonKey, supabaseUrl } from '@/lib/env'
 import { verifyClaims } from '@/lib/supabase/claims'
+import type { Database } from '@/lib/supabase/database'
 
 export async function createSupabaseServerClient() {
   if (!isSupabaseConfigured) {
@@ -9,7 +10,7 @@ export async function createSupabaseServerClient() {
   }
   const cookieStore = await cookies()
 
-  return createServerClient(supabaseUrl, supabaseAnonKey, {
+  return createServerClient<Database>(supabaseUrl, supabaseAnonKey, {
     cookies: {
       getAll() {
         return cookieStore.getAll()

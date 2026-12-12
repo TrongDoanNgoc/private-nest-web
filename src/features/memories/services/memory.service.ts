@@ -1,4 +1,10 @@
 import {
+  parseDeletedMemory,
+  parseMemoryCount,
+  parseMemoryRow,
+  parseMemoryRows,
+} from '@/features/memories/services/memory.boundary'
+import {
   hydrateMemoryMedia,
   MEMORY_SELECT,
   type MemoryQueryContext,
@@ -30,7 +36,10 @@ async function fetchHydrated(limit?: number, context: MemoryQueryContext = {}): 
   if (error) throw error
   throwIfAborted(context.signal)
 
-  return hydrateMemoryMedia(((data ?? []) as MemoryRow[]).map(mapMemoryRow), context)
+  return hydrateMemoryMedia(
+    parseMemoryRows(data satisfies MemoryRow[] | null).map(mapMemoryRow),
+    context,
+  )
 }
 
 export async function listAccessibleMemories(
@@ -54,9 +63,12 @@ export async function getAccessibleMemory(
 
   if (error) throw error
   throwIfAborted(context.signal)
-  if (!data) return null
+  if (data === null) return null
 
-  const [memory] = await hydrateMemoryMedia([mapMemoryRow(data as MemoryRow)], context)
+  const [memory] = await hydrateMemoryMedia(
+    [mapMemoryRow(parseMemoryRow(data satisfies MemoryRow | null))],
+    context,
+  )
   return memory ?? null
 }
 
@@ -67,7 +79,7 @@ export async function countAccessibleMemories(context: MemoryQueryContext = {}):
 
   if (error) throw error
   throwIfAborted(context.signal)
-  return count ?? 0
+  return parseMemoryCount(count)
 }
 
 export async function countOwnMemories(
@@ -83,7 +95,7 @@ export async function countOwnMemories(
 
   if (error) throw error
   throwIfAborted(context.signal)
-  return count ?? 0
+  return parseMemoryCount(count)
 }
 
 export async function createMemory(
@@ -125,7 +137,10 @@ export async function createMemory(
     throw error
   }
 
-  const [memory] = await hydrateMemoryMedia([mapMemoryRow(data as MemoryRow)], context)
+  const [memory] = await hydrateMemoryMedia(
+    [mapMemoryRow(parseMemoryRow(data satisfies MemoryRow | null))],
+    context,
+  )
   if (!memory) throw new Error('memory_insert_missing_row')
   return memory
 }
@@ -151,7 +166,10 @@ export async function updateMemory(
   if (error) throw error
   throwIfAborted(context.signal)
 
-  const [memory] = await hydrateMemoryMedia([mapMemoryRow(data as MemoryRow)], context)
+  const [memory] = await hydrateMemoryMedia(
+    [mapMemoryRow(parseMemoryRow(data satisfies MemoryRow | null))],
+    context,
+  )
   if (!memory) throw new Error('memory_update_missing_row')
   return memory
 }
@@ -167,5 +185,6 @@ export async function deleteMemory(userId: string, memoryId: string): Promise<vo
     .maybeSingle()
 
   if (error) throw error
-  if (!data) throw new Error('memory_not_found_or_forbidden')
+  if (data === null) throw new Error('memory_not_found_or_forbidden')
+  parseDeletedMemory(data satisfies { id: string })
 }
