@@ -6,9 +6,11 @@ import { AuthOutcomeTracker } from '@/features/auth/components/AuthOutcomeTracke
 import { AuthSessionWatcher } from '@/features/auth/components/AuthSessionWatcher'
 
 export function Providers({
+  authUnavailable,
   children,
   oauthCompleted,
 }: {
+  authUnavailable: boolean
   children: ReactNode
   oauthCompleted: boolean
 }) {
@@ -27,8 +29,12 @@ export function Providers({
 
   return (
     <QueryClientProvider client={queryClient}>
-      <AuthOutcomeTracker oauthCompleted={oauthCompleted} />
-      <AuthSessionWatcher />
+      {authUnavailable ? null : (
+        <>
+          <AuthOutcomeTracker oauthCompleted={oauthCompleted} />
+          <AuthSessionWatcher />
+        </>
+      )}
       {children}
     </QueryClientProvider>
   )

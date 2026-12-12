@@ -267,6 +267,7 @@ const vi = {
   'auth.name_required': 'Bạn nhập tên hiển thị giúp mình nhé.',
   'auth.oauth_error': 'Đăng nhập bằng nhà cung cấp chưa hoàn tất. Bạn thử lại nhé.',
   'auth.session_expired': 'Phiên đăng nhập đã hết hạn. Bạn đăng nhập lại nhé.',
+  'auth.verification_unavailable': 'Chưa xác minh được phiên đăng nhập',
   'auth.reset_expired_title': 'Liên kết đặt lại đã hết hạn',
   'auth.reset_expired_body': 'Mở lại trang quên mật khẩu để nhận liên kết mới.',
   'auth.recovery_required_title': 'Cần mở liên kết đặt lại',

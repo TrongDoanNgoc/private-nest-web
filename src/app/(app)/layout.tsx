@@ -1,20 +1,28 @@
+import { headers } from 'next/headers'
 import { redirect } from 'next/navigation'
 import type { ReactNode } from 'react'
 import { AppFooter } from '@/components/ui/AppFooter'
 import { AppHeader } from '@/components/ui/AppHeader'
+import { AuthVerificationRetry } from '@/features/auth/components/AuthVerificationRetry'
 import { ProfileBootstrap } from '@/features/auth/components/ProfileBootstrap'
 import { CurrentUserProvider } from '@/features/auth/context/CurrentUserContext'
-import { getVerifiedClaims } from '@/lib/supabase/server'
+import { REQUEST_CONTINUATION_HEADER } from '@/lib/continuation'
+import { safeNextPath } from '@/lib/navigation'
+import { serializeAuthNext } from '@/lib/searchParams'
+import { getVerifiedAuth } from '@/lib/supabase/server'
 
 export default async function AppLayout({ children }: { children: ReactNode }) {
-  const claims = await getVerifiedClaims()
-  const userId = typeof claims?.sub === 'string' ? claims.sub : ''
-  if (!userId) redirect('/login?next=/home')
+  const auth = await getVerifiedAuth()
+  if (auth.status === 'unavailable') return <AuthVerificationRetry />
+  if (auth.status === 'signed-out') {
+    const next = safeNextPath((await headers()).get(REQUEST_CONTINUATION_HEADER))
+    redirect(serializeAuthNext('/login', { next }))
+  }
 
-  const email = typeof claims?.email === 'string' ? claims.email : null
+  const { sub: userId, email } = auth.claims
 
   return (
-    <CurrentUserProvider value={{ userId, email }}>
+    <CurrentUserProvider value={{ userId, email: typeof email === 'string' ? email : null }}>
       <ProfileBootstrap />
       <div className="flex min-h-dvh flex-col">
         <AppHeader />

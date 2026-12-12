@@ -1,6 +1,8 @@
 const INVITE_TOKEN = /^[a-f0-9]{48}$/i
 const MEMORY_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
+export const REQUEST_CONTINUATION_HEADER = 'x-pn-continuation'
+
 function isSupportedPath(pathname: string): boolean {
   if (pathname === '/' || pathname === '/home' || pathname === '/memories') return true
   if (pathname === '/memories/new' || pathname === '/account' || pathname === '/reset-password') {
@@ -20,7 +22,7 @@ export function resolveContinuation(
   trustedOrigin: string,
   fallback = '/home',
 ): string {
-  if (!value) return fallback
+  if (!value || /^[/\\]{2}/.test(value.trimStart())) return fallback
 
   let trusted: URL
   try {
