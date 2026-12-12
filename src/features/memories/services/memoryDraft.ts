@@ -28,7 +28,8 @@ export type DraftJournalWriteResult = { ok: true } | { ok: false; error: DraftSt
 
 export type LoadPendingDraftResult =
   | { ok: true; draft: PendingMemoryDraft }
-  | { ok: false; reason: 'missing' | 'invalid' | 'expired' | DraftStorageError }
+  | { ok: false; reason: 'expired'; draft: PendingMemoryDraft }
+  | { ok: false; reason: 'missing' | 'invalid' | DraftStorageError }
 
 export type RemovePendingDraftResult =
   | { ok: true }
@@ -99,7 +100,7 @@ export function readPendingMemoryDraft(userId: string): LoadPendingDraftResult {
     return { ok: false, reason: 'invalid' }
   }
   if (Date.now() - parsed.createdAt > MAX_AGE_MS) {
-    return { ok: false, reason: 'expired' }
+    return { ok: false, reason: 'expired', draft: parsed }
   }
   return { ok: true, draft: parsed }
 }
@@ -256,7 +257,8 @@ export async function attemptMemoryDraftSave(
     }
   }
 
-  const payload = input.rowWriteAttempted && input.payload ? input.payload : { ...input.values }
+  const payload = { ...input.values }
+  base.payload = payload
   const initialJournal = persistJournal(
     draftFromInput(input, input.path, payload, input.firstMemory),
   )

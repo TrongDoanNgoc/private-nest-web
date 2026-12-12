@@ -586,7 +586,7 @@ export function MemoryCreateView() {
                     size="sm"
                     variant="secondary"
                   >
-                    {t('memories.retry_save')}
+                    {memoryCreateUILabels.reloadJournal}
                   </Button>
                 </Alert.Description>
               </Alert.Content>

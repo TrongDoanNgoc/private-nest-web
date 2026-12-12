@@ -30,9 +30,10 @@ export const memoryCreateUILabels = {
   draftCleanupFailed:
     'Đã lưu kỷ niệm nhưng chưa dọn được bản nháp trên trình duyệt. Bạn có thể bỏ qua.',
   journalReadFailed:
-    'Không đọc được bản nháp lưu trên trình duyệt. Bạn thử tải lại bản nháp trước khi lưu tiếp.',
-  journalExpired: 'Bản nháp lưu đã hết hạn. Bạn chọn ảnh và lưu lại nhé.',
-  journalInvalid: 'Bản nháp lưu bị hỏng. Bạn thử tải lại hoặc chọn ảnh mới.',
+    'Không đọc được bản nháp lưu trên trình duyệt. Bạn tải lại bản nháp trước khi lưu tiếp.',
+  reloadJournal: 'Tải lại bản nháp',
+  journalExpired: 'Bản nháp lưu đã quá 24 giờ. Bạn kiểm tra trạng thái lưu trước khi lưu tiếp nhé.',
+  journalInvalid: 'Bản nháp lưu bị hỏng và không khôi phục được. Bạn chọn ảnh mới rồi lưu lại nhé.',
 } as const
 
 export type CreateMemoryAlert =
@@ -94,7 +95,7 @@ export type JournalReadInterpretation =
   | { status: 'ok'; draft: PendingMemoryDraft }
   | { status: 'missing' }
   | { status: 'read_failed' }
-  | { status: 'expired' }
+  | { status: 'expired'; draft: PendingMemoryDraft }
   | { status: 'invalid' }
 
 export type JournalMountIssue = 'read_failed' | 'expired' | 'invalid' | null
@@ -109,29 +110,42 @@ export function interpretPendingJournalRead(
     case 'storage_unavailable':
       return { status: 'read_failed' }
     case 'expired':
-      return { status: 'expired' }
+      return { status: 'expired', draft: result.draft }
     case 'invalid':
       return { status: 'invalid' }
     default: {
-      const _exhaustive: never = result.reason
+      const _exhaustive: never = result
       return _exhaustive
     }
   }
 }
 
-export function journalMountIssueForRead(
-  interpretation: Exclude<JournalReadInterpretation, { status: 'ok' | 'missing' }>,
-): JournalMountIssue {
-  return interpretation.status
-}
+export type JournalRecoveryMode = 'mount' | 'save' | 'check'
 
-export function shouldBlockSaveForJournalRead(input: {
-  journalReadFailed: boolean
+export type JournalRecoveryDecision =
+  | { kind: 'fails_closed' }
+  | { kind: 'adopt'; draft: PendingMemoryDraft; expired: boolean }
+  | { kind: 'proceed'; warning: 'expired' | 'invalid' | null }
+
+export function decideJournalRecovery(input: {
+  mode: JournalRecoveryMode
   interpretation: JournalReadInterpretation
-  hasLocalRecovery: boolean
-}): boolean {
-  if (input.journalReadFailed) return true
-  return input.interpretation.status === 'read_failed' && input.hasLocalRecovery
+  attempt: MemoryAttemptSnapshot | null
+}): JournalRecoveryDecision {
+  const { interpretation, attempt, mode } = input
+  if (interpretation.status === 'read_failed') return { kind: 'fails_closed' }
+  if (interpretation.status === 'missing') return { kind: 'proceed', warning: null }
+  if (interpretation.status === 'invalid') return { kind: 'proceed', warning: 'invalid' }
+
+  const draft = interpretation.draft
+  const expired = interpretation.status === 'expired'
+  if (attempt && attempt.memoryId !== draft.memoryId) {
+    return { kind: 'proceed', warning: null }
+  }
+  if (mode === 'mount' || (attempt === null && draft.path !== null)) {
+    return { kind: 'adopt', draft, expired }
+  }
+  return { kind: 'proceed', warning: expired ? 'expired' : null }
 }
 
 export function mergeReseedFromStoredJournal(input: {
@@ -326,6 +340,7 @@ export function resolveCreateMemoryFormActions(
         !gate.isReconciling &&
         !gate.saved &&
         !gate.isSelecting &&
+        !gate.journalReadFailed &&
         (gate.hasRecoverySnapshot || gate.hasPendingJournal || gate.rowWriteAttempted),
       primarySaveKind: 'retry_save',
       alert,
@@ -344,7 +359,8 @@ export function resolveCreateMemoryFormActions(
         !gate.isReconciling &&
         !gate.saved &&
         !gate.isSelecting &&
-        !gate.isSubmitting,
+        !gate.isSubmitting &&
+        !gate.journalReadFailed,
       canCheckSaveStatus: false,
       primarySaveKind: gate.hasUploadedPath ? 'retry_save' : 'retry_upload',
       alert,
@@ -360,7 +376,12 @@ export function resolveCreateMemoryFormActions(
   })
 
   const canCheckSaveStatus =
-    gate.hasDraft && !gate.isReconciling && !gate.saved && !gate.isSelecting && recommendCheck
+    gate.hasDraft &&
+    !gate.isReconciling &&
+    !gate.saved &&
+    !gate.isSelecting &&
+    !gate.journalReadFailed &&
+    recommendCheck
 
   const canSave =
     gate.hasDraft &&
@@ -384,14 +405,14 @@ export function resolveCreateMemoryFormActions(
 }
 
 function alertFromGate(gate: CreateMemoryFormGate): CreateMemoryAlert {
-  if (gate.journalMountIssue === 'expired') return { kind: 'journal_expired' }
-  if (gate.journalMountIssue === 'invalid') return { kind: 'journal_invalid' }
   if (gate.journalReadFailed || gate.journalMountIssue === 'read_failed') {
     return { kind: 'journal_read_failed' }
   }
-  if (gate.cleanupFailed) return { kind: 'cleanup_failed' }
-  if (gate.outcomeUnknown) return { kind: 'outcome_unknown' }
   if (gate.journalStage) return { kind: 'journal', stage: gate.journalStage }
+  if (gate.outcomeUnknown) return { kind: 'outcome_unknown' }
+  if (gate.journalMountIssue === 'expired') return { kind: 'journal_expired' }
+  if (gate.journalMountIssue === 'invalid') return { kind: 'journal_invalid' }
+  if (gate.cleanupFailed) return { kind: 'cleanup_failed' }
   return { kind: 'none' }
 }
 
