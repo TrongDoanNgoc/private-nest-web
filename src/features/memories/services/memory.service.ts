@@ -5,6 +5,7 @@ import {
   type MemoriesPageCursor,
   partitionFetchedMemoryRows,
 } from '@/features/memories/hooks/memoriesList.logic'
+import { memoryMediaPaths } from '@/features/memories/media.logic'
 import {
   parseAccessibleMemoriesExist,
   parseDeletedMemory,
@@ -17,6 +18,8 @@ import {
   MEMORY_SELECT,
   type MemoryQueryContext,
   mapMemoryRow,
+  rememberFreshMemoryMedia,
+  resolveFreshMemoryMediaUrls,
   throwIfAborted,
 } from '@/features/memories/services/memory.mapper'
 import type { Memory, MemoryInput, MemoryRow, MemoryUpdate } from '@/features/memories/types'
@@ -113,6 +116,23 @@ export async function listAccessibleMemories(
   context: MemoryQueryContext = {},
 ): Promise<Memory[]> {
   return fetchHydrated(limit, context)
+}
+
+export async function resignMemoryMedia(
+  memory: Memory,
+  context: MemoryQueryContext = {},
+): Promise<Memory> {
+  throwIfAborted(context.signal)
+  const paths = memoryMediaPaths(memory)
+  if (paths.length === 0) return memory
+  const [refreshed] = await hydrateMemoryMedia([memory], {
+    ...context,
+    signer: context.signer ?? resolveFreshMemoryMediaUrls,
+    applyOverrides: false,
+  })
+  if (!refreshed) return memory
+  rememberFreshMemoryMedia(refreshed, context.viewerId, context.overrides)
+  return refreshed
 }
 
 export async function getAccessibleMemory(

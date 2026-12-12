@@ -87,6 +87,7 @@ function rowFrom(input: {
     videoUrl: null,
     posterPath: null,
     posterUrl: null,
+    media: { kind: 'none' as const },
     memoryDate: input.values.memoryDate.trim() || null,
     creatorDisplayName: null,
     creatorAvatarUrl: null,

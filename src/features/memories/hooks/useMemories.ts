@@ -1,23 +1,32 @@
 'use client'
 
 import {
+  type InfiniteData,
   type QueryClient,
   useInfiniteQuery,
   useMutation,
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
+import { useRef } from 'react'
 import { useCurrentUser } from '@/features/auth/context/CurrentUserContext'
 import { memoryKeys } from '@/features/memories/api/memoryKeys'
 import type {
+  MemoriesListPage,
   MemoriesListScope,
   MemoriesPageCursor,
 } from '@/features/memories/hooks/memoriesList.logic'
 import {
   isMemoriesListScopeEnabled,
+  mergeAcceptedMemoryIntoPages,
   placeholderFromLegacyFlatList,
   scopeToQueryKey,
 } from '@/features/memories/hooks/memoriesList.logic'
+import {
+  acceptMediaRetry,
+  type MemoryMediaRetryRequest,
+  mergeRefreshedMemoryMedia,
+} from '@/features/memories/media.logic'
 import {
   countAccessibleMemories,
   deleteMemory,
@@ -26,9 +35,10 @@ import {
   listAccessibleMemories,
   listAccessibleMemoriesPage,
   type MemoriesPage,
+  resignMemoryMedia,
   updateMemory,
 } from '@/features/memories/services/memory.service'
-import type { MemoryUpdate } from '@/features/memories/types'
+import type { Memory, MemoryUpdate } from '@/features/memories/types'
 import { trackEvent } from '@/lib/analytics'
 import { isSupabaseConfigured } from '@/lib/env'
 
@@ -137,6 +147,60 @@ export function useDeleteMemory() {
       trackEvent('memory_deleted', { surface: 'memories' })
       queryClient.removeQueries({ queryKey: memoryKeys.detail(userId, memoryId) })
       await queryClient.invalidateQueries({ queryKey: memoryKeys.all(userId) })
+    },
+  })
+}
+
+export type RetryMemoryMediaInput = {
+  memory: Memory
+  viewerId: string
+  request: MemoryMediaRetryRequest
+  isLatestAttempt: () => boolean
+  getCurrentScopeKey: () => string | null
+}
+
+export function useRetryMemoryMedia() {
+  const { userId } = useCurrentUser()
+  const queryClient = useQueryClient()
+  const viewerIdRef = useRef(userId)
+  viewerIdRef.current = userId
+
+  return useMutation({
+    mutationFn: ({ memory, viewerId }: RetryMemoryMediaInput) =>
+      resignMemoryMedia(memory, { viewerId }),
+    onSuccess: (refreshed, input) => {
+      if (input.viewerId !== viewerIdRef.current) return
+      const isLatestAttempt = input.isLatestAttempt()
+      const currentScopeKey = input.getCurrentScopeKey()
+      if (!isLatestAttempt || !currentScopeKey) return
+
+      const detailKey = memoryKeys.detail(input.viewerId, refreshed.id)
+      const current = queryClient.getQueryData<Memory | null>(detailKey)
+      if (
+        current &&
+        acceptMediaRetry({
+          request: input.request,
+          isLatestAttempt,
+          currentScopeKey,
+          currentMemory: current,
+          refreshed,
+        })
+      ) {
+        const merged = mergeRefreshedMemoryMedia(current, refreshed)
+        if (merged !== current) queryClient.setQueryData(detailKey, merged)
+      }
+
+      queryClient.setQueriesData<InfiniteData<MemoriesListPage, MemoriesPageCursor | null>>(
+        { queryKey: memoryKeys.listInfiniteRoot(input.viewerId) },
+        (data) =>
+          mergeAcceptedMemoryIntoPages({
+            data,
+            request: input.request,
+            isLatestAttempt,
+            currentScopeKey,
+            refreshed,
+          }),
+      )
     },
   })
 }
