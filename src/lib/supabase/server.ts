@@ -1,6 +1,7 @@
 import { createServerClient } from '@supabase/ssr'
 import { cookies } from 'next/headers'
 import { isSupabaseConfigured, supabaseAnonKey, supabaseUrl } from '@/lib/env'
+import { verifyClaims } from '@/lib/supabase/claims'
 
 export async function createSupabaseServerClient() {
   if (!isSupabaseConfigured) {
@@ -26,13 +27,11 @@ export async function createSupabaseServerClient() {
   })
 }
 
+export function getVerifiedAuth() {
+  return verifyClaims(createSupabaseServerClient)
+}
+
 export async function getVerifiedClaims() {
-  try {
-    const supabase = await createSupabaseServerClient()
-    const { data, error } = await supabase.auth.getClaims()
-    if (error || !data) return null
-    return data.claims
-  } catch {
-    return null
-  }
+  const auth = await getVerifiedAuth()
+  return auth.status === 'authenticated' ? auth.claims : null
 }

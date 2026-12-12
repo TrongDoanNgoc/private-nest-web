@@ -1,11 +1,12 @@
 import type { Metadata, Viewport } from 'next'
-import { cookies } from 'next/headers'
+import { cookies, headers } from 'next/headers'
 import type { ReactNode } from 'react'
 import { Providers } from '@/app/providers'
 import { getSiteOrigin } from '@/lib/env'
 import { t } from '@/lib/i18n'
 import { SITE_CONFIG } from '@/lib/marketing/config'
 import { canonicalUrl, getAppleItunesAppMeta, OG_IMAGE } from '@/lib/marketing/seo'
+import { AUTH_UNAVAILABLE_HEADER } from '@/lib/supabase/claims'
 import './globals.css'
 
 export function generateMetadata(): Metadata {
@@ -69,12 +70,18 @@ export const viewport: Viewport = {
 }
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
-  const oauthCompleted = (await cookies()).get('pn_oauth_completed')?.value === '1'
+  const [cookieStore, requestHeaders] = await Promise.all([cookies(), headers()])
+  const oauthCompleted = cookieStore.get('pn_oauth_completed')?.value === '1'
 
   return (
     <html lang="vi">
       <body>
-        <Providers oauthCompleted={oauthCompleted}>{children}</Providers>
+        <Providers
+          authUnavailable={requestHeaders.has(AUTH_UNAVAILABLE_HEADER)}
+          oauthCompleted={oauthCompleted}
+        >
+          {children}
+        </Providers>
       </body>
     </html>
   )
