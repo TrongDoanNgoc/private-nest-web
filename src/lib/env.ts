@@ -31,8 +31,7 @@ export const isSupabaseConfigured = resolvedPublicEnv.configured
 export const missingSupabaseEnv = resolvedPublicEnv.missingFields
 
 export function getSiteOrigin(): string {
-  const configured = normalizePublicOrigin(rawAppUrl)
-  if (configured) return configured
+  if (normalizePublicOrigin(rawAppUrl)) return resolvedPublicEnv.siteOrigin
   if (typeof window !== 'undefined') return window.location.origin
   return 'http://localhost:3000'
 }

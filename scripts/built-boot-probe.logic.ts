@@ -6,15 +6,33 @@ export type ProtectedRedirectFailure =
   | 'wrong_next'
   | 'streaming_body'
   | 'auth_unavailable_shell'
+  | 'invalid_streaming_proof'
 
-const STREAMING_LOGIN_REDIRECT = /NEXT_REDIRECT;replace;([^;]+);(307|308);/
+const LOCAL_PORT_LINE = /^- Local:\s+http:\/\/127\.0\.0\.1:(\d+)\s*$/
 
-export function parseNextStreamingLoginRedirect(
-  body: string,
-): { location: string; status: number } | null {
-  const match = body.match(STREAMING_LOGIN_REDIRECT)
-  if (!match?.[1] || !match[2]) return null
-  return { location: match[1], status: Number(match[2]) }
+export function parseLoopbackPortFromLogLine(line: string): number | null {
+  const match = line.trim().match(LOCAL_PORT_LINE)
+  if (!match?.[1]) return null
+  const port = Number(match[1])
+  return Number.isFinite(port) && port > 0 ? port : null
+}
+
+export function parseLoopbackPort(log: string): number | null {
+  for (const line of log.split('\n')) {
+    const port = parseLoopbackPortFromLogLine(line)
+    if (port) return port
+  }
+  return null
+}
+
+export function parseNextPageRedirectMeta(body: string): string | null {
+  const metaTag = body.match(/<meta\b[^>]*id="__next-page-redirect"[^>]*>/i)?.[0]
+  if (!metaTag) return null
+  if (!/http-equiv="refresh"/i.test(metaTag) && !/httpEquiv="refresh"/i.test(metaTag)) return null
+  const content = metaTag.match(/\bcontent="([^"]+)"/i)?.[1]
+  if (!content) return null
+  const urlMatch = content.match(/url=([^";]+)/i)
+  return urlMatch?.[1] ?? null
 }
 
 export function evaluateProtectedLoginRedirect(
@@ -55,14 +73,11 @@ export function resolveProtectedRedirect(
     return evaluateProtectedLoginRedirect(probeOrigin, route, status, location)
   }
   if (body.includes('verification-unavailable')) return 'auth_unavailable_shell'
-  const streamed = parseNextStreamingLoginRedirect(body)
-  if (!streamed) return 'streaming_body'
-  return evaluateProtectedLoginRedirect(probeOrigin, route, streamed.status, streamed.location)
-}
 
-export function parseLoopbackPort(buffer: string): number | null {
-  const match = buffer.match(/http:\/\/127\.0\.0\.1:(\d+)/)
-  if (!match?.[1]) return null
-  const port = Number(match[1])
-  return Number.isFinite(port) && port > 0 ? port : null
+  const metaRedirect = parseNextPageRedirectMeta(body)
+  if (metaRedirect) {
+    return evaluateProtectedLoginRedirect(probeOrigin, route, 307, metaRedirect)
+  }
+  if (body.includes('NEXT_REDIRECT;replace;')) return 'invalid_streaming_proof'
+  return 'streaming_body'
 }

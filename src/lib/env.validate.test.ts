@@ -14,6 +14,8 @@ const fakeJwt =
   'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJvbGUiOiJhbm9uIn0.c2lnbmF0dXJl'
 const serviceJwt =
   'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJvbGUiOiJzZXJ2aWNlX3JvbGUifQ.c2lnbmF0dXJl'
+const rs256Jwt =
+  'eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJvbGUiOiJhbm9ufQ.c2lnbmF0dXJl'
 const fakePublishable = 'sb_publishable_verify_boot_probe_key'
 
 const empty = {
@@ -94,6 +96,17 @@ test('partial Supabase config reports missing counterpart fields', () => {
   })
 })
 
+test('optional mode keeps incomplete shell configuration', () => {
+  assert.equal(
+    validatePublicEnv({ ...empty, supabaseUrl: 'https://project.supabase.co' }, 'optional')?.field,
+    'NEXT_PUBLIC_SUPABASE_ANON_KEY',
+  )
+  assert.deepEqual(resolvePublicEnv(empty).missingFields, [
+    'NEXT_PUBLIC_SUPABASE_URL',
+    'NEXT_PUBLIC_SUPABASE_ANON_KEY',
+  ])
+})
+
 test('malformed publishable alias and anon JWT rules', () => {
   const badPublishable = {
     appUrl: 'https://private-nest.example',
@@ -118,7 +131,26 @@ test('malformed publishable alias and anon JWT rules', () => {
   const missingSignature = `${fakeJwt.split('.').slice(0, 2).join('.')}.`
   assert.equal(isValidSupabasePublicKey(missingSignature), false)
   assert.equal(isValidSupabasePublicKey(serviceJwt), false)
+  assert.equal(isValidSupabasePublicKey(rs256Jwt), false)
   assert.equal(isValidSupabasePublicKey(fakeJwt), true)
+
+  const unusedBadPublishable = {
+    ...empty,
+    supabasePublishableKey: 'sb_publishable',
+  }
+  assert.deepEqual(validatePublicEnv(unusedBadPublishable, 'optional'), {
+    field: 'NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY',
+    reason: 'malformed',
+  })
+
+  const malformedAnonWithoutUrl = {
+    ...empty,
+    supabaseAnonKey: 'short-invalid-key',
+  }
+  assert.deepEqual(validatePublicEnv(malformedAnonWithoutUrl, 'optional'), {
+    field: 'NEXT_PUBLIC_SUPABASE_ANON_KEY',
+    reason: 'malformed',
+  })
   const keyFailure = validatePublicEnv(badAnon, 'optional')
   assert.ok(keyFailure)
   assert.doesNotMatch(formatPublicEnvError(keyFailure), /short-invalid-key/)

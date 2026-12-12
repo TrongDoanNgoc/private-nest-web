@@ -1,13 +1,22 @@
 import { type ChildProcess, spawn } from 'node:child_process'
 import { access, readdir, readFile } from 'node:fs/promises'
 import * as path from 'node:path'
+import { createInterface } from 'node:readline'
+import type { Readable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import {
   formatPublicEnvError,
   readPublicEnvFromProcessEnv,
   validatePublicEnv,
 } from '../src/lib/env.validate'
-import { parseLoopbackPort, resolveProtectedRedirect } from './built-boot-probe.logic'
+import {
+  diagnoseArtifactMismatch,
+  expectedArtifactMarkers,
+  htmlEmbedsCanonicalOrigin,
+  matchArtifactContent,
+  mergeArtifactMatch,
+} from './built-boot-artifact.logic'
+import { parseLoopbackPortFromLogLine, resolveProtectedRedirect } from './built-boot-probe.logic'
 
 const repoRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 const dotNextDir = path.join(repoRoot, '.next')
@@ -48,23 +57,26 @@ async function drainResponse(response: Response): Promise<void> {
   }
 }
 
-async function serverArtifactsContain(marker: string): Promise<boolean> {
+async function scanArtifactMatch(
+  markers: ReturnType<typeof expectedArtifactMarkers>,
+): Promise<{ hasUrl: boolean; hasKey: boolean }> {
   const serverDir = path.join(dotNextDir, 'server')
-  async function walk(dir: string): Promise<boolean> {
+  let match = { hasUrl: false, hasKey: false }
+  async function walk(dir: string): Promise<void> {
     const entries = await readdir(dir, { withFileTypes: true })
     for (const entry of entries) {
       const fullPath = path.join(dir, entry.name)
       if (entry.isDirectory()) {
-        if (await walk(fullPath)) return true
+        await walk(fullPath)
         continue
       }
       if (!entry.isFile() || !/\.(js|json|rsc)$/.test(entry.name)) continue
       const content = await readFile(fullPath, 'utf8')
-      if (content.includes(marker)) return true
+      match = mergeArtifactMatch(match, matchArtifactContent(content, markers))
     }
-    return false
   }
-  return walk(serverDir)
+  await walk(serverDir)
+  return match
 }
 
 function waitForChildExit(child: ChildProcess, timeoutMs: number): Promise<void> {
@@ -87,25 +99,22 @@ function waitForChildExit(child: ChildProcess, timeoutMs: number): Promise<void>
 
 async function stopChild(child: ChildProcess | null): Promise<void> {
   if (!child) return
-  if (child.exitCode === null && !child.killed) {
+  if (child.exitCode === null) {
     child.kill('SIGTERM')
     await waitForChildExit(child, shutdownGraceMs)
-    if (child.exitCode === null) {
-      child.kill('SIGKILL')
-      await waitForChildExit(child, 2_000)
-    }
+  }
+  if (child.exitCode === null) {
+    child.kill('SIGKILL')
+    await waitForChildExit(child, 2_000)
   }
   child.stdout?.destroy()
   child.stderr?.destroy()
 }
 
-function appendLog(buffer: string, chunk: Buffer): string {
-  return (buffer + chunk.toString('utf8')).slice(-4096)
-}
-
-async function waitForReady(probeOrigin: string): Promise<void> {
+async function waitForReady(probeOrigin: string, child: ChildProcess): Promise<void> {
   const deadline = Date.now() + startupTimeoutMs
   while (Date.now() < deadline) {
+    if (child.exitCode !== null) throw new VerifyFailure('server_launch_failed')
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), requestTimeoutMs)
     try {
@@ -156,26 +165,52 @@ async function fetchManual(
   }
 }
 
-async function waitForListenPort(child: ChildProcess, readLog: () => string): Promise<number> {
-  const deadline = Date.now() + startupTimeoutMs
-  while (Date.now() < deadline) {
-    if (child.exitCode !== null) throw new VerifyFailure('server_launch_failed')
-    const port = parseLoopbackPort(readLog())
-    if (port) return port
-    await sleep(100)
-  }
-  throw new VerifyFailure('startup_timeout')
+function waitForListenPort(child: ChildProcess): Promise<number> {
+  return new Promise((resolve, reject) => {
+    let settled = false
+    const finish = (error?: VerifyFailure, port?: number) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      child.off('exit', onChildExit)
+      child.off('error', onChildError)
+      for (const rl of readers) rl.close()
+      if (error) reject(error)
+      else resolve(port as number)
+    }
+
+    const onChildExit = () => finish(new VerifyFailure('server_launch_failed'))
+    const onChildError = () => finish(new VerifyFailure('server_launch_failed'))
+    child.once('exit', onChildExit)
+    child.once('error', onChildError)
+
+    const readers = [child.stdout, child.stderr]
+      .filter((stream): stream is Readable => stream !== null)
+      .map((stream) => {
+        const reader = createInterface({ input: stream })
+        reader.on('line', (line) => {
+          const port = parseLoopbackPortFromLogLine(line)
+          if (port) finish(undefined, port)
+        })
+        return reader
+      })
+
+    const timer = setTimeout(() => finish(new VerifyFailure('startup_timeout')), startupTimeoutMs)
+  })
 }
 
 async function main(): Promise<void> {
   let exitCode = 0
   let child: ChildProcess | null = null
-  let shuttingDown = false
+  let shutdownPromise: Promise<void> | undefined
+
+  const shutdownOnce = (): Promise<void> => {
+    shutdownPromise ??= stopChild(child)
+    return shutdownPromise
+  }
 
   const onSignal = () => {
-    if (shuttingDown) return
-    shuttingDown = true
-    void stopChild(child).finally(() => process.exit(130))
+    void shutdownOnce().then(() => process.exit(130))
   }
   process.once('SIGINT', onSignal)
   process.once('SIGTERM', onSignal)
@@ -189,34 +224,32 @@ async function main(): Promise<void> {
       throw new VerifyFailure('missing_build_artifact')
     }
 
-    if (!(await serverArtifactsContain(snapshot.supabaseUrl))) {
+    const markers = expectedArtifactMarkers(snapshot)
+    const artifactMatch = await scanArtifactMatch(markers)
+    const artifactIssue = diagnoseArtifactMismatch(artifactMatch)
+    if (artifactIssue) {
       console.error('hint: run bun run build with the same NEXT_PUBLIC_* shell env')
-      throw new VerifyFailure('stale_public_build')
+      throw new VerifyFailure(artifactIssue)
     }
 
-    let logBuffer = ''
     child = spawn(nodeBin, [nextBin, 'start', '-H', '127.0.0.1', '-p', '0'], {
       cwd: repoRoot,
       env: { ...process.env, NODE_ENV: 'production' },
       stdio: ['ignore', 'pipe', 'pipe'],
     })
 
-    child.stdout?.on('data', (chunk: Buffer) => {
-      logBuffer = appendLog(logBuffer, chunk)
-    })
-    child.stderr?.on('data', (chunk: Buffer) => {
-      logBuffer = appendLog(logBuffer, chunk)
-    })
-    let launchError = false
-    child.on('error', () => {
-      launchError = true
-    })
-
-    const listenPort = await waitForListenPort(child, () => logBuffer)
-    if (launchError) throw new VerifyFailure('server_launch_failed')
+    const listenPort = await waitForListenPort(child)
     const probeOrigin = `http://127.0.0.1:${String(listenPort)}`
 
-    await waitForReady(probeOrigin)
+    await waitForReady(probeOrigin, child)
+
+    const homePage = await fetchManual(probeOrigin, '/')
+    if (homePage.status !== 200 || !homePage.body) {
+      throw new VerifyFailure('public_route_check_failed:/:metadata')
+    }
+    if (!htmlEmbedsCanonicalOrigin(homePage.body, markers.canonicalOrigin)) {
+      throw new VerifyFailure('stale_public_metadata')
+    }
 
     for (const route of publicRoutes) {
       const { status } = await fetchManual(probeOrigin, route)
@@ -243,10 +276,9 @@ async function main(): Promise<void> {
     if (error instanceof VerifyFailure) console.error(error.code)
     else console.error('verify_failed')
   } finally {
-    shuttingDown = true
     process.off('SIGINT', onSignal)
     process.off('SIGTERM', onSignal)
-    await stopChild(child)
+    await shutdownOnce()
   }
 
   process.exit(exitCode)

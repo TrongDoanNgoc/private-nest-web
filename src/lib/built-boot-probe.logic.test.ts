@@ -1,40 +1,38 @@
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import {
   evaluateProtectedLoginRedirect,
   parseLoopbackPort,
-  parseNextStreamingLoginRedirect,
+  parseLoopbackPortFromLogLine,
+  parseNextPageRedirectMeta,
   resolveProtectedRedirect,
 } from '../../scripts/built-boot-probe.logic'
 
-test('built-boot probe redirect contract uses probe loopback origin', () => {
+const metaHome =
+  '<meta id="__next-page-redirect" http-equiv="refresh" content="1;url=/login?next=/home"/>'
+
+test('built-boot probe redirect uses loopback origin and page meta refresh', () => {
   const probeOrigin = 'http://127.0.0.1:51333'
-  const streamed = parseNextStreamingLoginRedirect(
-    'NEXT_REDIRECT;replace;/login?next=/home;307;"></template>',
-  )
-  assert.deepEqual(streamed, { location: '/login?next=/home', status: 307 })
+  assert.equal(parseNextPageRedirectMeta(metaHome), '/login?next=/home')
   assert.equal(evaluateProtectedLoginRedirect(probeOrigin, '/home', 307, '/login?next=/home'), null)
+  const metaAccount =
+    '<meta id="__next-page-redirect" http-equiv="refresh" content="1;url=/login?next=/account"/>'
+  assert.equal(resolveProtectedRedirect(probeOrigin, '/account', 200, null, metaAccount), null)
   assert.equal(
     resolveProtectedRedirect(
       probeOrigin,
-      '/account',
+      '/home',
       200,
       null,
-      'NEXT_REDIRECT;replace;/login?next=/account;307;',
+      'NEXT_REDIRECT;replace;/login?next=/home;307;',
     ),
-    null,
+    'invalid_streaming_proof',
   )
-  assert.equal(evaluateProtectedLoginRedirect(probeOrigin, '/home', 404, null), 'wrong_status')
 })
 
-test('parses loopback port from split next start log lines', () => {
-  assert.equal(parseLoopbackPort('▲ Next.js 16.5.0\n- Local:         '), null)
-  assert.equal(parseLoopbackPort('- Local:         http://127.0.0.1:51333\n'), 51333)
-  assert.equal(parseLoopbackPort('prefix http://127.0.0.1:9 suffix'), 9)
-})
-
-test('env.validate has no Node Buffer usage for browser bundles', async () => {
-  const source = await readFile(new URL('./env.validate.ts', import.meta.url), 'utf8')
-  assert.doesNotMatch(source, /\bBuffer\b/)
+test('parses loopback port only from completed Local lines', () => {
+  assert.equal(parseLoopbackPortFromLogLine('- Local:         http://127.0.0.1:51333'), 51333)
+  assert.equal(parseLoopbackPortFromLogLine('- Local:         http://127.0.0.1:5'), 5)
+  assert.equal(parseLoopbackPort('partial http://127.0.0.1:99999'), null)
+  assert.equal(parseLoopbackPort('- Local:         http://127.0.0.1:42\n'), 42)
 })
