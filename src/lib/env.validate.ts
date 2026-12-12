@@ -51,16 +51,21 @@ export function resolveSupabaseAnonKey(snapshot: PublicEnvSnapshot): string {
   return snapshot.supabasePublishableKey
 }
 
-function decodeBase64Url(segment: string): string | null {
+function decodeBase64UrlBytes(segment: string): Uint8Array | null {
   if (!segment || !BASE64URL_SEGMENT.test(segment)) return null
   try {
     const padded = segment + '='.repeat((4 - (segment.length % 4)) % 4)
     const binary = atob(padded.replace(/-/g, '+').replace(/_/g, '/'))
-    const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0))
-    return new TextDecoder().decode(bytes)
+    return Uint8Array.from(binary, (char) => char.charCodeAt(0))
   } catch {
     return null
   }
+}
+
+function decodeBase64Url(segment: string): string | null {
+  const bytes = decodeBase64UrlBytes(segment)
+  if (!bytes) return null
+  return new TextDecoder().decode(bytes)
 }
 
 function parseJwtPart(token: string, index: number): Record<string, unknown> | null {
@@ -80,7 +85,9 @@ function isValidJwtAnonKey(value: string): boolean {
   const parts = value.split('.')
   if (parts.length !== 3) return false
   if (!parts[0]?.startsWith('eyJ')) return false
-  if (!decodeBase64Url(parts[0]) || !decodeBase64Url(parts[2] ?? '')) return false
+  if (!decodeBase64Url(parts[0])) return false
+  const signature = decodeBase64UrlBytes(parts[2] ?? '')
+  if (signature?.length !== 32) return false
   const header = parseJwtPart(value, 0)
   const payload = parseJwtPart(value, 1)
   if (!header || !payload) return false
@@ -132,30 +139,10 @@ export function isValidSupabasePublicKey(value: string): boolean {
   return isValidJwtAnonKey(value)
 }
 
-function validateSupabasePairing(snapshot: PublicEnvSnapshot): PublicEnvValidationFailure | null {
-  const hasUrl = Boolean(snapshot.supabaseUrl)
-  const hasAnon = Boolean(snapshot.supabaseAnonKey)
-  const hasPublishable = Boolean(snapshot.supabasePublishableKey)
-  const resolvedKey = resolveSupabaseAnonKey(snapshot)
-
-  if (!hasUrl && !hasAnon && !hasPublishable) return null
-
-  if (hasUrl && !isValidPublicOrigin(snapshot.supabaseUrl)) {
-    return { field: 'NEXT_PUBLIC_SUPABASE_URL', reason: 'malformed' }
-  }
-
-  if (!hasUrl && (hasAnon || hasPublishable)) {
-    return { field: 'NEXT_PUBLIC_SUPABASE_URL', reason: 'missing' }
-  }
-
-  if (hasUrl && !resolvedKey) {
-    if (hasPublishable && !hasAnon) {
-      return { field: 'NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY', reason: 'missing' }
-    }
-    return { field: 'NEXT_PUBLIC_SUPABASE_ANON_KEY', reason: 'missing' }
-  }
-
-  return null
+export function optionalModuleLoadFailure(
+  snapshot: PublicEnvSnapshot,
+): PublicEnvValidationFailure | null {
+  return validatePublicEnv(snapshot, 'optional')
 }
 
 export function validatePublicEnv(
@@ -169,8 +156,9 @@ export function validatePublicEnv(
   const keyError = validatePresentKeyFields(snapshot)
   if (keyError) return keyError
 
-  const supabaseError = validateSupabasePairing(snapshot)
-  if (supabaseError) return supabaseError
+  if (snapshot.supabaseUrl && !isValidPublicOrigin(snapshot.supabaseUrl)) {
+    return { field: 'NEXT_PUBLIC_SUPABASE_URL', reason: 'malformed' }
+  }
 
   if (mode === 'strict') {
     if (!snapshot.appUrl) return { field: 'NEXT_PUBLIC_APP_URL', reason: 'missing' }

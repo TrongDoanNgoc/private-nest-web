@@ -2,8 +2,8 @@ import { resolveContinuation } from '@/lib/continuation'
 import {
   formatPublicEnvError,
   normalizePublicOrigin,
+  optionalModuleLoadFailure,
   resolvePublicEnv,
-  validatePublicEnv,
 } from '@/lib/env.validate'
 
 const rawAppUrl = (process.env.NEXT_PUBLIC_APP_URL ?? '').trim()
@@ -18,7 +18,7 @@ const publicEnvSnapshot = {
   supabasePublishableKey: rawSupabasePublishableKey,
 }
 
-const publicEnvFailure = validatePublicEnv(publicEnvSnapshot, 'optional')
+const publicEnvFailure = optionalModuleLoadFailure(publicEnvSnapshot)
 if (publicEnvFailure) {
   throw new Error(formatPublicEnvError(publicEnvFailure))
 }

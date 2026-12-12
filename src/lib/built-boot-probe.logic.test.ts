@@ -8,16 +8,31 @@ import {
   resolveProtectedRedirect,
 } from '../../scripts/built-boot-probe.logic'
 
-const metaHome =
-  '<meta id="__next-page-redirect" http-equiv="refresh" content="1;url=/login?next=/home"/>'
+const headWrap = (meta: string) => `<html><head>${meta}</head><body></body></html>`
+const metaHome = headWrap(
+  '<meta id="__next-page-redirect" http-equiv="refresh" content="1;url=/login?next=/home"/>',
+)
+const metaSemicolonTarget = headWrap(
+  '<meta id="__next-page-redirect" http-equiv="refresh" content="2;url=/login?next=/home;marker=1"/>',
+)
 
 test('built-boot probe redirect uses loopback origin and page meta refresh', () => {
   const probeOrigin = 'http://127.0.0.1:51333'
   assert.equal(parseNextPageRedirectMeta(metaHome), '/login?next=/home')
+  assert.equal(parseNextPageRedirectMeta(metaSemicolonTarget), '/login?next=/home;marker=1')
+  assert.equal(
+    parseNextPageRedirectMeta('<meta id="__next-page-redirect" content="1;url=/x"/>'),
+    null,
+  )
   assert.equal(evaluateProtectedLoginRedirect(probeOrigin, '/home', 307, '/login?next=/home'), null)
-  const metaAccount =
-    '<meta id="__next-page-redirect" http-equiv="refresh" content="1;url=/login?next=/account"/>'
+  const metaAccount = headWrap(
+    '<meta id="__next-page-redirect" http-equiv="refresh" content="1;url=/login?next=/account"/>',
+  )
   assert.equal(resolveProtectedRedirect(probeOrigin, '/account', 200, null, metaAccount), null)
+  assert.equal(
+    resolveProtectedRedirect(probeOrigin, '/memories/new', 307, '/login?next=/memories/new', null),
+    null,
+  )
   assert.equal(
     resolveProtectedRedirect(
       probeOrigin,

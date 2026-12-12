@@ -1,33 +1,27 @@
 import { type ChildProcess, spawn } from 'node:child_process'
-import { access, readdir, readFile } from 'node:fs/promises'
+import { access } from 'node:fs/promises'
 import * as path from 'node:path'
 import { createInterface } from 'node:readline'
 import type { Readable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import {
   formatPublicEnvError,
+  normalizePublicOrigin,
   readPublicEnvFromProcessEnv,
   validatePublicEnv,
 } from '../src/lib/env.validate'
-import {
-  diagnoseArtifactMismatch,
-  expectedArtifactMarkers,
-  htmlEmbedsCanonicalOrigin,
-  matchArtifactContent,
-  mergeArtifactMatch,
-} from './built-boot-artifact.logic'
+import { canonicalLinkMatchesOrigin } from './built-boot-canonical.logic'
+import { createChildSession, ShutdownTimeoutError } from './built-boot-child-session.logic'
 import { parseLoopbackPortFromLogLine, resolveProtectedRedirect } from './built-boot-probe.logic'
 
 const repoRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
-const dotNextDir = path.join(repoRoot, '.next')
-const buildIdPath = path.join(dotNextDir, 'BUILD_ID')
+const buildIdPath = path.join(repoRoot, '.next', 'BUILD_ID')
 const nextBin = path.join(repoRoot, 'node_modules/next/dist/bin/next')
 const nodeBin = process.env.NODE ?? 'node'
 const startupTimeoutMs = 120_000
 const requestTimeoutMs = 15_000
-const shutdownGraceMs = 5_000
 const publicRoutes = ['/', '/login', '/privacy', '/support', '/terms'] as const
-const protectedRoutes = ['/home', '/account', '/memories'] as const
+const protectedRoutes = ['/home', '/account', '/memories', '/memories/new'] as const
 const botUserAgent = 'Mozilla/5.0 (compatible; bingbot/2.0; +http://www.bing.com/bingbot.htm)'
 
 class VerifyFailure extends Error {
@@ -35,6 +29,8 @@ class VerifyFailure extends Error {
     super(code)
   }
 }
+
+type ChildTermination = import('./built-boot-child-session.logic').ChildTermination
 
 async function pathExists(target: string): Promise<boolean> {
   try {
@@ -57,64 +53,10 @@ async function drainResponse(response: Response): Promise<void> {
   }
 }
 
-async function scanArtifactMatch(
-  markers: ReturnType<typeof expectedArtifactMarkers>,
-): Promise<{ hasUrl: boolean; hasKey: boolean }> {
-  const serverDir = path.join(dotNextDir, 'server')
-  let match = { hasUrl: false, hasKey: false }
-  async function walk(dir: string): Promise<void> {
-    const entries = await readdir(dir, { withFileTypes: true })
-    for (const entry of entries) {
-      const fullPath = path.join(dir, entry.name)
-      if (entry.isDirectory()) {
-        await walk(fullPath)
-        continue
-      }
-      if (!entry.isFile() || !/\.(js|json|rsc)$/.test(entry.name)) continue
-      const content = await readFile(fullPath, 'utf8')
-      match = mergeArtifactMatch(match, matchArtifactContent(content, markers))
-    }
-  }
-  await walk(serverDir)
-  return match
-}
-
-function waitForChildExit(child: ChildProcess, timeoutMs: number): Promise<void> {
-  return new Promise((resolve) => {
-    if (child.exitCode !== null) {
-      resolve()
-      return
-    }
-    const timer = setTimeout(() => {
-      child.removeListener('exit', onExit)
-      resolve()
-    }, timeoutMs)
-    const onExit = () => {
-      clearTimeout(timer)
-      resolve()
-    }
-    child.once('exit', onExit)
-  })
-}
-
-async function stopChild(child: ChildProcess | null): Promise<void> {
-  if (!child) return
-  if (child.exitCode === null) {
-    child.kill('SIGTERM')
-    await waitForChildExit(child, shutdownGraceMs)
-  }
-  if (child.exitCode === null) {
-    child.kill('SIGKILL')
-    await waitForChildExit(child, 2_000)
-  }
-  child.stdout?.destroy()
-  child.stderr?.destroy()
-}
-
-async function waitForReady(probeOrigin: string, child: ChildProcess): Promise<void> {
+async function waitForReady(probeOrigin: string, exited: () => boolean): Promise<void> {
   const deadline = Date.now() + startupTimeoutMs
   while (Date.now() < deadline) {
-    if (child.exitCode !== null) throw new VerifyFailure('server_launch_failed')
+    if (exited()) throw new VerifyFailure('server_launch_failed')
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), requestTimeoutMs)
     try {
@@ -165,7 +107,7 @@ async function fetchManual(
   }
 }
 
-function waitForListenPort(child: ChildProcess): Promise<number> {
+function waitForListenPort(child: ChildProcess, exited: () => boolean): Promise<number> {
   return new Promise((resolve, reject) => {
     let settled = false
     const finish = (error?: VerifyFailure, port?: number) => {
@@ -189,6 +131,7 @@ function waitForListenPort(child: ChildProcess): Promise<number> {
       .map((stream) => {
         const reader = createInterface({ input: stream })
         reader.on('line', (line) => {
+          if (exited()) finish(new VerifyFailure('server_launch_failed'))
           const port = parseLoopbackPortFromLogLine(line)
           if (port) finish(undefined, port)
         })
@@ -202,10 +145,19 @@ function waitForListenPort(child: ChildProcess): Promise<number> {
 async function main(): Promise<void> {
   let exitCode = 0
   let child: ChildProcess | null = null
-  let shutdownPromise: Promise<void> | undefined
+  let session: ReturnType<typeof createChildSession> | null = null
+  let shutdownPromise: Promise<ChildTermination> | null = null
 
-  const shutdownOnce = (): Promise<void> => {
-    shutdownPromise ??= stopChild(child)
+  const shutdownOnce = (): Promise<ChildTermination> => {
+    if (!session) {
+      return Promise.resolve({ code: 0, signal: null, exited: true })
+    }
+    shutdownPromise ??= session.shutdown().catch((error: unknown) => {
+      if (error instanceof ShutdownTimeoutError) {
+        throw new VerifyFailure('shutdown_timeout')
+      }
+      throw error
+    })
     return shutdownPromise
   }
 
@@ -221,33 +173,42 @@ async function main(): Promise<void> {
     if (failure) throw new VerifyFailure(formatPublicEnvError(failure))
 
     if (!(await pathExists(buildIdPath))) {
+      console.error('hint: run bun run build before verify:built-boot')
       throw new VerifyFailure('missing_build_artifact')
     }
 
-    const markers = expectedArtifactMarkers(snapshot)
-    const artifactMatch = await scanArtifactMatch(markers)
-    const artifactIssue = diagnoseArtifactMismatch(artifactMatch)
-    if (artifactIssue) {
-      console.error('hint: run bun run build with the same NEXT_PUBLIC_* shell env')
-      throw new VerifyFailure(artifactIssue)
+    const canonicalOrigin = normalizePublicOrigin(snapshot.appUrl)
+    if (!canonicalOrigin) {
+      throw new VerifyFailure(
+        formatPublicEnvError({
+          field: 'NEXT_PUBLIC_APP_URL',
+          reason: 'malformed',
+        }),
+      )
     }
 
+    const useProcessGroup = process.platform !== 'win32'
     child = spawn(nodeBin, [nextBin, 'start', '-H', '127.0.0.1', '-p', '0'], {
       cwd: repoRoot,
       env: { ...process.env, NODE_ENV: 'production' },
       stdio: ['ignore', 'pipe', 'pipe'],
+      detached: useProcessGroup,
     })
+    session = createChildSession(child, { useProcessGroup })
 
-    const listenPort = await waitForListenPort(child)
+    const listenPort = await waitForListenPort(child, () => session?.termination.exited ?? false)
     const probeOrigin = `http://127.0.0.1:${String(listenPort)}`
 
-    await waitForReady(probeOrigin, child)
+    await waitForReady(probeOrigin, () => session?.termination.exited ?? false)
 
-    const homePage = await fetchManual(probeOrigin, '/')
-    if (homePage.status !== 200 || !homePage.body) {
+    const landing = await fetchManual(probeOrigin, '/')
+    if (landing.status !== 200 || !landing.body) {
       throw new VerifyFailure('public_route_check_failed:/:metadata')
     }
-    if (!htmlEmbedsCanonicalOrigin(homePage.body, markers.canonicalOrigin)) {
+    if (!canonicalLinkMatchesOrigin(landing.body, canonicalOrigin)) {
+      console.error(
+        'hint: Next inlines public config at build time; rebuild with matching NEXT_PUBLIC_*',
+      )
       throw new VerifyFailure('stale_public_metadata')
     }
 
@@ -266,8 +227,13 @@ async function main(): Promise<void> {
       }
     }
 
-    if (child.exitCode !== null) {
+    if (session.termination.exited) {
       throw new VerifyFailure('server_exited_early')
+    }
+
+    const shutdown = await shutdownOnce()
+    if (!shutdown.exited) {
+      throw new VerifyFailure('shutdown_timeout')
     }
 
     console.log('verify_built_boot_ok')
@@ -278,7 +244,12 @@ async function main(): Promise<void> {
   } finally {
     process.off('SIGINT', onSignal)
     process.off('SIGTERM', onSignal)
-    await shutdownOnce()
+    try {
+      await shutdownOnce()
+    } catch (error) {
+      exitCode = 1
+      if (error instanceof VerifyFailure) console.error(error.code)
+    }
   }
 
   process.exit(exitCode)

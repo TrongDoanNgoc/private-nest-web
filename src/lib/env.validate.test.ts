@@ -5,17 +5,28 @@ import {
   isValidPublicOrigin,
   isValidSupabasePublicKey,
   normalizePublicOrigin,
+  optionalModuleLoadFailure,
   resolvePublicEnv,
   resolveSupabaseAnonKey,
   validatePublicEnv,
 } from '@/lib/env.validate'
 
-const fakeJwt =
-  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJvbGUiOiJhbm9uIn0.c2lnbmF0dXJl'
-const serviceJwt =
-  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJvbGUiOiJzZXJ2aWNlX3JvbGUifQ.c2lnbmF0dXJl'
-const rs256Jwt =
-  'eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJvbGUiOiJhbm9ufQ.c2lnbmF0dXJl'
+function base64UrlFromBytes(bytes: Uint8Array): string {
+  let binary = ''
+  for (const byte of bytes) binary += String.fromCharCode(byte)
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+}
+
+function syntheticJwt(payloadB64: string, signatureLength = 32): string {
+  const header = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9'
+  const signature = base64UrlFromBytes(new Uint8Array(signatureLength).fill(0x2a))
+  return `${header}.${payloadB64}.${signature}`
+}
+
+const fakeJwt = syntheticJwt('eyJpc3MiOiJzdXBhYmFzZSIsInJvbGUiOiJhbm9uIn0')
+const serviceJwt = syntheticJwt('eyJpc3MiOiJzdXBhYmFzZSIsInJvbGUiOiJzZXJ2aWNlX3JvbGUifQ')
+const rs256Jwt = `${'eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9'}.eyJpc3MiOiJzdXBhYmFzZSIsInJvbGUiOiJhbm9ufQ.${base64UrlFromBytes(new Uint8Array(32).fill(0x2a))}`
+const shortSignatureJwt = syntheticJwt('eyJpc3MiOiJzdXBhYmFzZSIsInJvbGUiOiJhbm9uIn0', 16)
 const fakePublishable = 'sb_publishable_verify_boot_probe_key'
 
 const empty = {
@@ -85,26 +96,31 @@ test('normalizes equivalent public origins once', () => {
   )
 })
 
-test('partial Supabase config reports missing counterpart fields', () => {
-  assert.deepEqual(
-    validatePublicEnv({ ...empty, supabaseUrl: 'https://project.supabase.co' }, 'optional'),
-    { field: 'NEXT_PUBLIC_SUPABASE_ANON_KEY', reason: 'missing' },
-  )
-  assert.deepEqual(validatePublicEnv({ ...empty, supabaseAnonKey: fakeJwt }, 'optional'), {
-    field: 'NEXT_PUBLIC_SUPABASE_URL',
-    reason: 'missing',
-  })
+test('optional mode accepts incomplete Supabase pairing for runtime module load', () => {
+  const urlOnly = { ...empty, supabaseUrl: 'https://project.supabase.co' }
+  assert.equal(validatePublicEnv(urlOnly, 'optional'), null)
+  assert.equal(optionalModuleLoadFailure(urlOnly), null)
+  const resolved = resolvePublicEnv(urlOnly)
+  assert.equal(resolved.configured, false)
+  assert.deepEqual(resolved.missingFields, ['NEXT_PUBLIC_SUPABASE_ANON_KEY'])
+
+  const keyOnly = { ...empty, supabaseAnonKey: fakeJwt }
+  assert.equal(optionalModuleLoadFailure(keyOnly), null)
+  assert.deepEqual(resolvePublicEnv(keyOnly).missingFields, ['NEXT_PUBLIC_SUPABASE_URL'])
 })
 
-test('optional mode keeps incomplete shell configuration', () => {
-  assert.equal(
-    validatePublicEnv({ ...empty, supabaseUrl: 'https://project.supabase.co' }, 'optional')?.field,
-    'NEXT_PUBLIC_SUPABASE_ANON_KEY',
+test('strict mode still reports missing counterpart fields', () => {
+  assert.deepEqual(
+    validatePublicEnv(
+      {
+        ...empty,
+        appUrl: 'https://private-nest.example',
+        supabaseUrl: 'https://project.supabase.co',
+      },
+      'strict',
+    ),
+    { field: 'NEXT_PUBLIC_SUPABASE_ANON_KEY', reason: 'missing' },
   )
-  assert.deepEqual(resolvePublicEnv(empty).missingFields, [
-    'NEXT_PUBLIC_SUPABASE_URL',
-    'NEXT_PUBLIC_SUPABASE_ANON_KEY',
-  ])
 })
 
 test('malformed publishable alias and anon JWT rules', () => {
@@ -130,6 +146,7 @@ test('malformed publishable alias and anon JWT rules', () => {
 
   const missingSignature = `${fakeJwt.split('.').slice(0, 2).join('.')}.`
   assert.equal(isValidSupabasePublicKey(missingSignature), false)
+  assert.equal(isValidSupabasePublicKey(shortSignatureJwt), false)
   assert.equal(isValidSupabasePublicKey(serviceJwt), false)
   assert.equal(isValidSupabasePublicKey(rs256Jwt), false)
   assert.equal(isValidSupabasePublicKey(fakeJwt), true)

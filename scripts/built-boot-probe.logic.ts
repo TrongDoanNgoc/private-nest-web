@@ -26,13 +26,15 @@ export function parseLoopbackPort(log: string): number | null {
 }
 
 export function parseNextPageRedirectMeta(body: string): string | null {
+  if (!/<head\b/i.test(body)) return null
   const metaTag = body.match(/<meta\b[^>]*id="__next-page-redirect"[^>]*>/i)?.[0]
   if (!metaTag) return null
   if (!/http-equiv="refresh"/i.test(metaTag) && !/httpEquiv="refresh"/i.test(metaTag)) return null
   const content = metaTag.match(/\bcontent="([^"]+)"/i)?.[1]
   if (!content) return null
-  const urlMatch = content.match(/url=([^";]+)/i)
-  return urlMatch?.[1] ?? null
+  const contentMatch = content.match(/^(\d+);url=(.+)$/i)
+  if (!contentMatch?.[2]) return null
+  return contentMatch[2]
 }
 
 export function evaluateProtectedLoginRedirect(
