@@ -34,6 +34,7 @@ export function resolveInviteBody({
   relationshipError,
   partnered,
   roleGate,
+  ownInvite = false,
 }: {
   preview: InvitePreview | undefined
   previewLoading: boolean
@@ -45,6 +46,7 @@ export function resolveInviteBody({
   relationshipError: boolean
   partnered: boolean
   roleGate: RoleGate
+  ownInvite?: boolean
 }): InviteBody {
   if (previewLoading) return { kind: 'preview-loading' }
   if (previewError) return { kind: 'preview-error' }
@@ -52,8 +54,15 @@ export function resolveInviteBody({
   if (!preview) return { kind: 'terminal', status: 'invalid', canRetryUsed: false }
 
   const { status } = preview
+  if (ownInvite && partnered && (status === 'self_invite' || status === 'used')) {
+    return { kind: 'partnered' }
+  }
   if (status === 'invalid' || status === 'expired' || status === 'used') {
-    return { kind: 'terminal', status, canRetryUsed: status === 'used' && !authLoading && signedIn }
+    return {
+      kind: 'terminal',
+      status,
+      canRetryUsed: status === 'used' && !ownInvite && !authLoading && signedIn,
+    }
   }
   if (status === 'self_invite') return { kind: 'self-invite' }
   if (authLoading) return { kind: 'auth-loading' }

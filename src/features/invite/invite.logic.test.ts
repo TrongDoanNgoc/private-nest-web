@@ -51,6 +51,24 @@ test('used invites allow signed-in recovery and show accepted after a successful
   assert.deepEqual(resolveInviteBody({ ...valid, preview, accepted: true }), { kind: 'accepted' })
 })
 
+test('the inviter sees the paired state once the relationship refresh succeeds', () => {
+  const selfPreview = { ...valid.preview, status: 'self_invite' } as const
+  const usedPreview = { ...valid.preview, status: 'used' } as const
+  assert.deepEqual(resolveInviteBody({ ...valid, preview: selfPreview, ownInvite: true }), {
+    kind: 'self-invite',
+  })
+  assert.deepEqual(resolveInviteBody({ ...valid, preview: usedPreview, ownInvite: true }), {
+    kind: 'terminal',
+    status: 'used',
+    canRetryUsed: false,
+  })
+  for (const preview of [selfPreview, usedPreview]) {
+    assert.deepEqual(resolveInviteBody({ ...valid, preview, ownInvite: true, partnered: true }), {
+      kind: 'partnered',
+    })
+  }
+})
+
 test('missing roles distinguish the picker from waiting on the partner', () => {
   assert.deepEqual(resolveInviteBody(valid), { kind: 'confirm' })
   assert.deepEqual(
