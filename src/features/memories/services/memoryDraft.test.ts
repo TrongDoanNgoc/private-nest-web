@@ -1,0 +1,212 @@
+import assert from 'node:assert/strict'
+import { mock, test } from 'node:test'
+import {
+  applyAttemptSaveToDraft,
+  attemptSnapshotFromSaveResult,
+} from '@/features/memories/hooks/memoryCreate.logic'
+import type { MemoryFormValues } from '@/features/memories/schema'
+import {
+  attemptMemoryDraftSave,
+  type PendingMemoryDraft,
+  removePendingMemoryDraft,
+  writePendingMemoryDraft,
+} from '@/features/memories/services/memoryDraft'
+
+const values: MemoryFormValues = {
+  title: 'Tiêu đề',
+  caption: 'Mô tả',
+  memoryDate: '2026-12-12',
+}
+
+const userId = 'user-test'
+const memoryId = 'memory-test'
+
+function installStorage() {
+  const store = new Map<string, string>()
+  const storage = {
+    getItem(key: string) {
+      return store.get(key) ?? null
+    },
+    setItem(key: string, value: string) {
+      store.set(key, value)
+    },
+    removeItem(key: string) {
+      store.delete(key)
+    },
+    clear() {
+      store.clear()
+    },
+  }
+  Object.defineProperty(globalThis, 'window', {
+    value: { sessionStorage: storage },
+    configurable: true,
+    writable: true,
+  })
+  return store
+}
+
+function baseInput(overrides: Partial<Parameters<typeof attemptMemoryDraftSave>[0]> = {}) {
+  return {
+    userId,
+    memoryId,
+    file: new File(['x'], 'photo.jpg', { type: 'image/jpeg' }),
+    path: null,
+    rowWriteAttempted: false,
+    payload: null,
+    firstMemory: false,
+    values,
+    upload: async () => 'uploads/photo.jpg',
+    createRow: async () => ({ photoPath: 'uploads/photo.jpg' }),
+    getRow: async () => null,
+    resolveFirstMemory: async () => false,
+    ...overrides,
+  }
+}
+
+test('initial journal write failure sends no upload or insert', async () => {
+  installStorage()
+  const uploadSpy = mock.fn(async () => 'uploads/photo.jpg')
+  const insertSpy = mock.fn(async () => ({ photoPath: 'uploads/photo.jpg' }))
+
+  const result = await attemptMemoryDraftSave({
+    ...baseInput(),
+    upload: uploadSpy,
+    createRow: insertSpy,
+    writeJournal: () => ({ ok: false, error: 'storage_unavailable' }),
+  })
+
+  assert.equal(result.outcome, 'journal_error')
+  assert.equal(result.journalStage, 'initial')
+  assert.equal(uploadSpy.mock.callCount(), 0)
+  assert.equal(insertSpy.mock.callCount(), 0)
+})
+
+test('post-upload journal failure blocks insert with stage-aware journal error', async () => {
+  installStorage()
+  let journalCalls = 0
+  const uploadSpy = mock.fn(async () => 'uploads/post.jpg')
+  const insertSpy = mock.fn(async () => ({ photoPath: 'uploads/post.jpg' }))
+
+  const result = await attemptMemoryDraftSave({
+    ...baseInput(),
+    upload: uploadSpy,
+    createRow: insertSpy,
+    writeJournal: (_draft: PendingMemoryDraft) => {
+      journalCalls += 1
+      if (journalCalls === 2) return { ok: false, error: 'storage_unavailable' }
+      return { ok: true }
+    },
+  })
+
+  assert.equal(uploadSpy.mock.callCount(), 1)
+  assert.equal(insertSpy.mock.callCount(), 0)
+  assert.equal(result.outcome, 'journal_error')
+  assert.equal(result.journalStage, 'post_upload')
+  assert.equal(result.path, 'uploads/post.jpg')
+  assert.equal(result.rowWriteAttempted, false)
+})
+
+test('retry after post-upload journal failure completes with one insert', async () => {
+  installStorage()
+  const insertSpy = mock.fn(async () => ({ photoPath: 'uploads/photo.jpg' }))
+  let journalCalls = 0
+
+  const first = await attemptMemoryDraftSave({
+    ...baseInput(),
+    createRow: insertSpy,
+    writeJournal: () => {
+      journalCalls += 1
+      if (journalCalls === 2) return { ok: false, error: 'storage_unavailable' }
+      return { ok: true }
+    },
+  })
+  assert.equal(first.journalStage, 'post_upload')
+
+  const second = await attemptMemoryDraftSave({
+    ...baseInput({
+      path: first.path,
+      file: null,
+      rowWriteAttempted: false,
+    }),
+    createRow: insertSpy,
+    writeJournal: () => ({ ok: true }),
+  })
+  assert.equal(second.outcome, 'saved')
+  assert.equal(insertSpy.mock.callCount(), 1)
+})
+
+test('retry after lost reply reuses the same memory id without a second insert', async () => {
+  installStorage()
+  const insertSpy = mock.fn(async () => ({ photoPath: 'uploads/photo.jpg' }))
+  const stableId = 'stable-memory-id'
+  const existingRow = {
+    id: stableId,
+    userId,
+    title: values.title,
+    caption: values.caption,
+    photoPath: 'uploads/photo.jpg',
+    imageUrl: null,
+    memoryDate: values.memoryDate,
+    videoPath: null,
+    videoUrl: null,
+    posterPath: null,
+    posterUrl: null,
+    creatorDisplayName: null,
+    creatorAvatarUrl: null,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  }
+
+  const first = await attemptMemoryDraftSave({
+    ...baseInput({ memoryId: stableId, path: 'uploads/photo.jpg', file: null }),
+    createRow: async () => {
+      await insertSpy()
+      throw new Error('network_timeout')
+    },
+    writeJournal: () => ({ ok: true }),
+    getRow: async () => null,
+  })
+  assert.equal(first.outcome, 'pending')
+  assert.equal(first.rowWriteAttempted, true)
+  assert.equal(insertSpy.mock.callCount(), 1)
+
+  const mapped = applyAttemptSaveToDraft(first)
+  assert.equal(mapped.outcomeUnknown, true)
+
+  const second = await attemptMemoryDraftSave({
+    ...baseInput({
+      memoryId: stableId,
+      path: 'uploads/photo.jpg',
+      file: null,
+      rowWriteAttempted: true,
+      payload: values,
+    }),
+    createRow: insertSpy,
+    writeJournal: () => ({ ok: true }),
+    getRow: async () => existingRow,
+  })
+
+  assert.equal(second.outcome, 'saved')
+  assert.equal(insertSpy.mock.callCount(), 1)
+  assert.deepEqual(
+    attemptSnapshotFromSaveResult(first, values).memoryId,
+    attemptSnapshotFromSaveResult(second, values).memoryId,
+  )
+})
+
+test('remove pending draft refuses mismatched memory ids', () => {
+  installStorage()
+  writePendingMemoryDraft({
+    version: 1,
+    userId,
+    memoryId: 'memory-a',
+    path: null,
+    title: values.title,
+    caption: values.caption,
+    memoryDate: values.memoryDate,
+    firstMemory: null,
+    createdAt: Date.now(),
+  })
+  assert.equal(removePendingMemoryDraft(userId, 'memory-b').ok, false)
+  assert.equal(removePendingMemoryDraft(userId, 'memory-a').ok, true)
+})
