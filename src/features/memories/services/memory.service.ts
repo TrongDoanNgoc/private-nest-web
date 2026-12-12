@@ -22,10 +22,32 @@ import {
   resolveFreshMemoryMediaUrls,
   throwIfAborted,
 } from '@/features/memories/services/memory.mapper'
+import { settleWithinBudget } from '@/features/memories/services/memoryCountBudget.logic'
+import {
+  buildMemoryUpdatePlan,
+  type MemoryEditRevision,
+  type MemoryUpdateRow,
+  matchedMemoryUpdate,
+  revisionFilters,
+  revisionFromMemory,
+} from '@/features/memories/services/memoryUpdate.logic'
 import type { Memory, MemoryInput, MemoryRow, MemoryUpdate } from '@/features/memories/types'
 import { getSupabaseBrowserClient } from '@/lib/supabase/client'
 
 const TABLE = 'memories'
+
+export type MemoryUpdateInput = MemoryUpdate & { expectedRevision?: MemoryEditRevision }
+
+export class MemoryUpdateConflictError extends Error {
+  constructor() {
+    super('memory_update_conflict')
+    this.name = 'MemoryUpdateConflictError'
+  }
+}
+
+export function isMemoryUpdateConflict(error: unknown): boolean {
+  return error instanceof MemoryUpdateConflictError
+}
 
 export type MemoriesPage = {
   items: Memory[]
@@ -181,17 +203,21 @@ export async function countAccessibleMemories(context: MemoryQueryContext = {}):
 export async function countOwnMemories(
   userId: string,
   context: MemoryQueryContext = {},
-): Promise<number> {
+): Promise<number | null> {
   throwIfAborted(context.signal)
   const supabase = getSupabaseBrowserClient()
-  const { count, error } = await supabase
-    .from(TABLE)
-    .select('id', { count: 'exact', head: true })
-    .eq('user_id', userId)
+  const outcome = await settleWithinBudget(async (signal) => {
+    const { count, error } = await supabase
+      .from(TABLE)
+      .select('id', { count: 'exact', head: true })
+      .eq('user_id', userId)
+      .abortSignal(signal)
 
-  if (error) throw error
-  throwIfAborted(context.signal)
-  return parseMemoryCount(count)
+    if (error) throw error
+    return parseMemoryCount(count)
+  })
+
+  return outcome.kind === 'value' ? outcome.value : null
 }
 
 export async function createMemory(
@@ -243,29 +269,69 @@ export async function createMemory(
 
 export async function updateMemory(
   memoryId: string,
-  input: MemoryUpdate,
+  input: MemoryUpdateInput,
   context: MemoryQueryContext = {},
 ): Promise<Memory> {
   throwIfAborted(context.signal)
-  const supabase = getSupabaseBrowserClient()
-  const { data, error } = await supabase
-    .from(TABLE)
-    .update({
-      title: input.title.trim(),
-      caption: emptyToNull(input.caption),
-      memory_date: emptyToNull(input.memoryDate),
-    })
-    .eq('id', memoryId)
-    .select(MEMORY_SELECT)
-    .single()
+  const requestedRevision = input.expectedRevision
 
+  if (requestedRevision) {
+    const ownerId = context.viewerId
+    if (!ownerId) throw new Error('memory_update_viewer_required')
+    const plan = buildMemoryUpdatePlan(input, requestedRevision)
+    if (plan.kind === 'unchanged') {
+      const current = await getAccessibleMemory(memoryId, context)
+      if (!current) throw new MemoryUpdateConflictError()
+      return current
+    }
+    return runMemoryUpdate(memoryId, plan.row, requestedRevision, context, ownerId, false)
+  }
+
+  const current = await getAccessibleMemory(memoryId, context)
+  if (!current) throw new MemoryUpdateConflictError()
+  const revision = revisionFromMemory(current)
+  const plan = buildMemoryUpdatePlan(input, revision)
+  if (plan.kind === 'unchanged') return current
+  return runMemoryUpdate(memoryId, plan.row, revision, context, current.userId, true)
+}
+
+async function runMemoryUpdate(
+  memoryId: string,
+  row: MemoryUpdateRow,
+  revision: MemoryEditRevision,
+  context: MemoryQueryContext,
+  ownerId: string,
+  preserveNotFoundError: boolean,
+): Promise<Memory> {
+  const supabase = getSupabaseBrowserClient()
+  let query = supabase.from(TABLE).update(row).eq('id', memoryId).eq('user_id', ownerId)
+
+  for (const filter of revisionFilters(revision)) {
+    query =
+      filter.op === 'is'
+        ? query.is(filter.column, filter.value)
+        : query.eq(filter.column, filter.value)
+  }
+
+  if (preserveNotFoundError) {
+    const { data, error } = await query.select(MEMORY_SELECT).single()
+    if (error) throw error
+    throwIfAborted(context.signal)
+    return hydrateUpdatedMemory(data, context)
+  }
+
+  const { data, error } = await query.select(MEMORY_SELECT).maybeSingle()
   if (error) throw error
   throwIfAborted(context.signal)
+  if (matchedMemoryUpdate(data).kind === 'conflict') throw new MemoryUpdateConflictError()
+  return hydrateUpdatedMemory(data, context)
+}
 
-  const [memory] = await hydrateMemoryMedia(
-    [mapMemoryRow(parseMemoryRow(data satisfies MemoryRow | null))],
-    context,
-  )
+async function hydrateUpdatedMemory(
+  data: MemoryRow | null,
+  context: MemoryQueryContext,
+): Promise<Memory> {
+  const [memory] = await hydrateMemoryMedia([mapMemoryRow(parseMemoryRow(data))], context)
   if (!memory) throw new Error('memory_update_missing_row')
   return memory
 }

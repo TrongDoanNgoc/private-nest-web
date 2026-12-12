@@ -39,6 +39,15 @@ import {
   type MemoryFormValues,
   memoryFormSchema,
 } from '@/features/memories/schema'
+import {
+  isMemoryUpdateConflict,
+  type MemoryUpdateInput,
+} from '@/features/memories/services/memory.service'
+import {
+  buildMemoryUpdatePlan,
+  type MemoryEditRevision,
+  revisionFromMemory,
+} from '@/features/memories/services/memoryUpdate.logic'
 import type { Memory } from '@/features/memories/types'
 import { toAppError } from '@/lib/errors'
 import { formatDate, formatDateTime, initials } from '@/lib/format'
@@ -230,6 +239,9 @@ export function MemoryDetailView({
   const update = useUpdateMemory()
   const remove = useDeleteMemory()
   const [editOpen, setEditOpen] = useState(false)
+  const [editRevision, setEditRevision] = useState<MemoryEditRevision | null>(null)
+  const [conflictReloadFailed, setConflictReloadFailed] = useState(false)
+  const [conflictReloading, setConflictReloading] = useState(false)
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [fullImageOpen, setFullImageOpen] = useState(false)
   const [fullImageOpenCount, setFullImageOpenCount] = useState(0)
@@ -263,6 +275,7 @@ export function MemoryDetailView({
   const currentMemoryRef = useRef<Memory | null>(memory ?? null)
   currentMemoryRef.current = memory ?? null
   const mountedRef = useRef(true)
+  const editSessionRef = useRef(0)
 
   useEffect(() => {
     mountedRef.current = true
@@ -287,7 +300,7 @@ export function MemoryDetailView({
 
   if (memoryQuery.isLoading) return <StatePanel status="loading" />
 
-  if (memoryQuery.isError) {
+  if (memoryQuery.isError && !memory) {
     return (
       <StatePanel
         description={t('errors.generic_body')}
@@ -385,20 +398,48 @@ export function MemoryDetailView({
   }
 
   function openEditModal() {
+    if (conflictReloading) return
+    editSessionRef.current += 1
     update.reset()
+    setConflictReloadFailed(false)
     form.reset(savedFormValues(currentMemory))
+    setEditRevision(revisionFromMemory(currentMemory))
     setEditOpen(true)
   }
 
   function handleEditOpenChange(nextOpen: boolean) {
     if (!nextOpen) {
-      if (update.isPending) return
+      if (update.isPending || conflictReloading) return
+      editSessionRef.current += 1
       setEditOpen(false)
+      setEditRevision(null)
+      setConflictReloadFailed(false)
       update.reset()
       form.reset(savedFormValues(currentMemory))
       return
     }
     openEditModal()
+  }
+
+  async function reloadEditAfterConflict() {
+    if (update.isPending || conflictReloading) return
+    const session = editSessionRef.current
+    setConflictReloading(true)
+    try {
+      const result = await memoryQuery.refetch()
+      if (editSessionRef.current !== session) return
+      const latest = result.data
+      if (result.error || !latest) {
+        setConflictReloadFailed(true)
+        return
+      }
+      setConflictReloadFailed(false)
+      update.reset()
+      setEditRevision(revisionFromMemory(latest))
+      form.reset(savedFormValues(latest))
+    } finally {
+      setConflictReloading(false)
+    }
   }
 
   function openDeleteModal() {
@@ -651,19 +692,30 @@ export function MemoryDetailView({
               <form
                 className="flex flex-col gap-4"
                 onSubmit={form.handleSubmit((values) => {
-                  if (update.isPending) return
+                  if (update.isPending || conflictReloading || !editRevision) return
+                  const plan = buildMemoryUpdatePlan(values, editRevision)
+                  if (plan.kind === 'unchanged') {
+                    editSessionRef.current += 1
+                    setEditOpen(false)
+                    setEditRevision(null)
+                    setConflictReloadFailed(false)
+                    update.reset()
+                    return
+                  }
+                  const payload: MemoryUpdateInput = {
+                    title: values.title,
+                    caption: values.caption || null,
+                    memoryDate: values.memoryDate || null,
+                    expectedRevision: editRevision,
+                  }
                   update.mutate(
-                    {
-                      memoryId,
-                      values: {
-                        title: values.title,
-                        caption: values.caption || null,
-                        memoryDate: values.memoryDate || null,
-                      },
-                    },
+                    { memoryId, values: payload },
                     {
                       onSuccess: () => {
+                        editSessionRef.current += 1
                         setEditOpen(false)
+                        setEditRevision(null)
+                        setConflictReloadFailed(false)
                         update.reset()
                       },
                     },
@@ -672,44 +724,80 @@ export function MemoryDetailView({
               >
                 <ControlledField
                   control={form.control}
-                  isDisabled={update.isPending}
+                  isDisabled={update.isPending || conflictReloading}
                   isRequired
                   label={t('memories.title_label')}
                   name="title"
                 />
                 <ControlledField
                   control={form.control}
-                  isDisabled={update.isPending}
+                  isDisabled={update.isPending || conflictReloading}
                   label={t('memories.caption')}
+                  multiline
                   name="caption"
                 />
                 <ControlledField
                   control={form.control}
-                  isDisabled={update.isPending}
+                  isDisabled={update.isPending || conflictReloading}
                   label={t('memories.memory_date')}
                   name="memoryDate"
                   type="date"
                 />
                 {update.isError ? (
-                  <Alert role="alert" status="danger">
-                    <Alert.Indicator>
-                      <Icon name="CircleAlert" size="sm" />
-                    </Alert.Indicator>
-                    <Alert.Content>
-                      <Alert.Title>{t('common.error_title')}</Alert.Title>
-                    </Alert.Content>
-                  </Alert>
+                  isMemoryUpdateConflict(update.error) ? (
+                    <Alert role="alert" status="warning">
+                      <Alert.Indicator>
+                        <Icon name="CircleAlert" size="sm" />
+                      </Alert.Indicator>
+                      <Alert.Content>
+                        <Alert.Title>Kỷ niệm đã thay đổi ở nơi khác</Alert.Title>
+                        <Alert.Description>
+                          Mình chưa lưu để tránh ghi đè thay đổi mới hơn. Nội dung bạn nhập vẫn được
+                          giữ nguyên. Tải lại bản mới nhất sẽ thay thế nội dung đang nhập.
+                          {conflictReloadFailed
+                            ? ' Không tải lại được lúc này, bạn thử lại giúp mình nhé.'
+                            : ''}
+                        </Alert.Description>
+                        <Button
+                          aria-busy={conflictReloading || undefined}
+                          className="mt-2 w-fit"
+                          isDisabled={update.isPending || conflictReloading}
+                          isPending={conflictReloading}
+                          onPress={() => void reloadEditAfterConflict()}
+                          size="sm"
+                          variant="secondary"
+                        >
+                          {conflictReloading ? (
+                            <Spinner color="current" size="sm" />
+                          ) : (
+                            <Icon name="RefreshCw" size="sm" />
+                          )}
+                          Tải lại bản mới nhất
+                        </Button>
+                      </Alert.Content>
+                    </Alert>
+                  ) : (
+                    <Alert role="alert" status="danger">
+                      <Alert.Indicator>
+                        <Icon name="CircleAlert" size="sm" />
+                      </Alert.Indicator>
+                      <Alert.Content>
+                        <Alert.Title>{t('common.error_title')}</Alert.Title>
+                      </Alert.Content>
+                    </Alert>
+                  )
                 ) : null}
                 <div className="flex flex-wrap justify-end gap-2 pt-2">
                   <Button
-                    isDisabled={update.isPending}
+                    isDisabled={update.isPending || conflictReloading}
                     onPress={() => handleEditOpenChange(false)}
                     variant="secondary"
                   >
                     {t('common.cancel')}
                   </Button>
                   <Button
-                    aria-busy={update.isPending || undefined}
+                    aria-busy={update.isPending || conflictReloading || undefined}
+                    isDisabled={conflictReloading}
                     isPending={update.isPending}
                     type="submit"
                   >
