@@ -157,6 +157,9 @@ function selectionError(file: File, error: unknown): string {
   if (message === 'image_too_large_after_conversion') {
     return t('memories.image_too_large_after_conversion')
   }
+  if (message === 'image_too_large_to_process') {
+    return memoryCreateUILabels.imageTooLargeToProcess
+  }
   if (isHeicLike(file)) return t('memories.heic_decode_failed')
   return t('memories.image_decode_failed')
 }
@@ -249,8 +252,11 @@ export function MemoryCreateView() {
 
   async function selectFirstFile(files: FileList | null) {
     if (!files || files.length === 0) return
-    if (!create.canReplace) {
-      setDropNotice(t('memories.save_in_progress'))
+    const expectedActivity = create.beginPhotoSelection()
+    if (expectedActivity === null) {
+      setDropNotice(
+        create.journalReady ? t('memories.save_in_progress') : memoryCreateUILabels.journalNotReady,
+      )
       return
     }
 
@@ -283,15 +289,12 @@ export function MemoryCreateView() {
     }
 
     if (!selectionGate.isCurrent(token)) return
-    if (!create.canReplace) {
-      setDropNotice(t('memories.save_in_progress'))
-      setIsSelecting(false)
-      return
-    }
 
-    const applied = create.selectFile(prepared, { prepared: true })
+    const applied = create.selectFile(prepared, { prepared: true, expectedActivity })
     if (!applied) {
-      setDropNotice(t('memories.save_in_progress'))
+      setDropNotice(
+        create.journalReady ? t('memories.save_in_progress') : memoryCreateUILabels.journalNotReady,
+      )
     } else {
       setAcceptedPreviewCount((count) => count + 1)
       setFormError('')
@@ -459,12 +462,15 @@ export function MemoryCreateView() {
                 ) : (
                   <div className="flex aspect-4/3 w-full flex-col items-center justify-center gap-2 rounded-xl border border-border bg-surface px-4 text-center text-sm text-muted">
                     <Icon name="Image" size="lg" />
-                    <span>{t('memories.resumed_photo')}</span>
+                    <span>
+                      {draft.path ? t('memories.resumed_photo') : t('memories.no_photo_selected')}
+                    </span>
                   </div>
                 )}
 
                 <span className="min-w-0 truncate text-sm font-medium text-foreground">
-                  {draft.file?.name ?? t('memories.uploaded_photo')}
+                  {draft.file?.name ??
+                    (draft.path ? t('memories.uploaded_photo') : t('memories.no_photo_selected'))}
                 </span>
 
                 <div className="flex flex-wrap items-center gap-2">
@@ -611,6 +617,17 @@ export function MemoryCreateView() {
               </Alert.Indicator>
               <Alert.Content>
                 <Alert.Description>{memoryCreateUILabels.journalInvalid}</Alert.Description>
+              </Alert.Content>
+            </Alert>
+          ) : null}
+
+          {formActions.alert.kind === 'journal_photo_conflict' ? (
+            <Alert role="alert" status="warning">
+              <Alert.Indicator>
+                <Icon name="CircleAlert" size="sm" />
+              </Alert.Indicator>
+              <Alert.Content>
+                <Alert.Description>{memoryCreateUILabels.journalPhotoConflict}</Alert.Description>
               </Alert.Content>
             </Alert>
           ) : null}

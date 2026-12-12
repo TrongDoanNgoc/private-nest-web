@@ -206,6 +206,7 @@ test('lost reply, reload, transient check failure, then success keeps one insert
     mode: 'mount',
     interpretation: interpretPendingJournalRead(reload),
     attempt: null,
+    hasLocalFile: false,
   })
   assert.equal(adoption.kind, 'adopt')
   if (adoption.kind !== 'adopt') return
@@ -300,7 +301,12 @@ test('expired journal keeps its uuid and payload and reconciles without a new in
 
   const interpretation = interpretPendingJournalRead(reload)
   assert.equal(interpretation.status, 'expired')
-  const decision = decideJournalRecovery({ mode: 'mount', interpretation, attempt: null })
+  const decision = decideJournalRecovery({
+    mode: 'mount',
+    interpretation,
+    attempt: null,
+    hasLocalFile: false,
+  })
   assert.equal(decision.kind, 'adopt')
   if (decision.kind !== 'adopt') return
   assert.equal(decision.expired, true)
@@ -331,7 +337,12 @@ test('pathless expired journal proceeds to save instead of blocking both actions
     reason: 'expired',
     draft: draft({ path: null }),
   })
-  const decision = decideJournalRecovery({ mode: 'save', interpretation, attempt: null })
+  const decision = decideJournalRecovery({
+    mode: 'save',
+    interpretation,
+    attempt: null,
+    hasLocalFile: false,
+  })
   assert.deepEqual(decision, { kind: 'proceed', warning: 'expired' })
 
   const actions = resolveCreateMemoryFormActions(
@@ -365,6 +376,7 @@ test('invalid journal lets the next save overwrite it after a successful initial
     mode: 'save',
     interpretation: interpretPendingJournalRead(reload),
     attempt: null,
+    hasLocalFile: false,
   })
   assert.deepEqual(decision, { kind: 'proceed', warning: 'invalid' })
 
@@ -416,6 +428,7 @@ test('corrupt journal with an in-memory attempt still reconciles on check', () =
     mode: 'check',
     interpretation: interpretPendingJournalRead({ ok: false, reason: 'invalid' }),
     attempt,
+    hasLocalFile: false,
   })
   assert.equal(decision.kind, 'proceed')
   const target = buildReconcileDraft(userId, null, attempt)
@@ -432,11 +445,21 @@ test('storage read failure fails closed and a successful retry clears the warnin
   const blocked = interpretPendingJournalRead(readPendingMemoryDraft(userId))
   assert.equal(blocked.status, 'read_failed')
   assert.equal(
-    decideJournalRecovery({ mode: 'save', interpretation: blocked, attempt: null }).kind,
+    decideJournalRecovery({
+      mode: 'save',
+      interpretation: blocked,
+      attempt: null,
+      hasLocalFile: false,
+    }).kind,
     'fails_closed',
   )
   assert.equal(
-    decideJournalRecovery({ mode: 'check', interpretation: blocked, attempt: null }).kind,
+    decideJournalRecovery({
+      mode: 'check',
+      interpretation: blocked,
+      attempt: null,
+      hasLocalFile: false,
+    }).kind,
     'fails_closed',
   )
 
@@ -464,6 +487,7 @@ test('storage read failure fails closed and a successful retry clears the warnin
     mode: 'mount',
     interpretation: interpretPendingJournalRead(readPendingMemoryDraft(userId)),
     attempt: null,
+    hasLocalFile: false,
   })
   assert.equal(retried.kind, 'adopt')
   if (retried.kind !== 'adopt') return
@@ -519,11 +543,18 @@ test('save keeps the active attempt instead of reseeding from the journal', () =
     firstMemory: false,
     rowWriteAttempted: true,
   }
-  assert.deepEqual(decideJournalRecovery({ mode: 'save', interpretation, attempt }), {
-    kind: 'proceed',
-    warning: null,
-  })
-  assert.equal(decideJournalRecovery({ mode: 'save', interpretation, attempt: null }).kind, 'adopt')
+  assert.deepEqual(
+    decideJournalRecovery({ mode: 'save', interpretation, attempt, hasLocalFile: false }),
+    {
+      kind: 'proceed',
+      warning: null,
+    },
+  )
+  assert.equal(
+    decideJournalRecovery({ mode: 'save', interpretation, attempt: null, hasLocalFile: false })
+      .kind,
+    'adopt',
+  )
 })
 
 test('edited text survives a failed retry and lands in the next insert', async () => {

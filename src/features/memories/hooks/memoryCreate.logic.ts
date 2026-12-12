@@ -34,6 +34,10 @@ export const memoryCreateUILabels = {
   reloadJournal: 'Tải lại bản nháp',
   journalExpired: 'Bản nháp lưu đã quá 24 giờ. Bạn kiểm tra trạng thái lưu trước khi lưu tiếp nhé.',
   journalInvalid: 'Bản nháp lưu bị hỏng và không khôi phục được. Bạn chọn ảnh mới rồi lưu lại nhé.',
+  journalNotReady: 'Đang kiểm tra bản nháp trên trình duyệt. Bạn thử lại sau giây lát nhé.',
+  journalPhotoConflict:
+    'Bản nháp lưu thuộc một ảnh khác. Ảnh đang chọn vẫn được giữ nguyên; bạn xoá ảnh này nếu muốn tải lại bản nháp nhé.',
+  imageTooLargeToProcess: 'Ảnh quá lớn để xử lý trên trình duyệt. Bạn chọn ảnh nhỏ hơn nhé.',
 } as const
 
 export type CreateMemoryAlert =
@@ -44,6 +48,7 @@ export type CreateMemoryAlert =
   | { kind: 'journal_read_failed' }
   | { kind: 'journal_expired' }
   | { kind: 'journal_invalid' }
+  | { kind: 'journal_photo_conflict' }
 
 export type CreateMemoryFormGate = {
   hasDraft: boolean
@@ -65,7 +70,7 @@ export type CreateMemoryFormGate = {
   cleanupFailed: boolean
   needsStatusCheck: boolean
   journalReadFailed: boolean
-  journalMountIssue: 'read_failed' | 'expired' | 'invalid' | null
+  journalMountIssue: 'read_failed' | 'expired' | 'invalid' | 'photo_conflict' | null
   isClearing: boolean
 }
 
@@ -98,7 +103,7 @@ export type JournalReadInterpretation =
   | { status: 'expired'; draft: PendingMemoryDraft }
   | { status: 'invalid' }
 
-export type JournalMountIssue = 'read_failed' | 'expired' | 'invalid' | null
+export type JournalMountIssue = 'read_failed' | 'expired' | 'invalid' | 'photo_conflict' | null
 
 export function interpretPendingJournalRead(
   result: LoadPendingDraftResult,
@@ -131,6 +136,7 @@ export function decideJournalRecovery(input: {
   mode: JournalRecoveryMode
   interpretation: JournalReadInterpretation
   attempt: MemoryAttemptSnapshot | null
+  hasLocalFile: boolean
 }): JournalRecoveryDecision {
   const { interpretation, attempt, mode } = input
   if (interpretation.status === 'read_failed') return { kind: 'fails_closed' }
@@ -142,18 +148,42 @@ export function decideJournalRecovery(input: {
   if (attempt && attempt.memoryId !== draft.memoryId) {
     return { kind: 'proceed', warning: null }
   }
+  if (mode === 'save' && input.hasLocalFile === true) {
+    return { kind: 'proceed', warning: expired ? 'expired' : null }
+  }
   if (mode === 'mount' || (attempt === null && draft.path !== null)) {
     return { kind: 'adopt', draft, expired }
   }
   return { kind: 'proceed', warning: expired ? 'expired' : null }
 }
 
+export type PhotoTuple = {
+  memoryId: string
+  path: string | null
+  file: File | null
+  previewUrl: string | null
+}
+
+export type ReseedJournalMerge =
+  | {
+      kind: 'restored'
+      formSeed: PendingMemoryDraft
+      attempt: MemoryAttemptSnapshot
+      tuple: PhotoTuple
+    }
+  | { kind: 'kept_current'; attempt: MemoryAttemptSnapshot | null }
+
 export function mergeReseedFromStoredJournal(input: {
   stored: PendingMemoryDraft
   attempt: MemoryAttemptSnapshot | null
   activePath: string | null
   activePayload: MemoryFormValues | null
-}): { formSeed: PendingMemoryDraft; attempt: MemoryAttemptSnapshot } {
+  hasLocalFile: boolean
+}): ReseedJournalMerge {
+  if (input.hasLocalFile) {
+    return { kind: 'kept_current', attempt: input.attempt }
+  }
+
   const path = mergeRecoveryPath(
     input.stored.path,
     mergeRecoveryPath(input.attempt?.path ?? null, input.activePath),
@@ -172,6 +202,7 @@ export function mergeReseedFromStoredJournal(input: {
     memoryDate: payload.memoryDate,
   }
   return {
+    kind: 'restored',
     formSeed,
     attempt: {
       memoryId: formSeed.memoryId,
@@ -180,11 +211,21 @@ export function mergeReseedFromStoredJournal(input: {
       firstMemory: input.attempt?.firstMemory ?? input.stored.firstMemory,
       rowWriteAttempted: Boolean(path) && (input.attempt?.rowWriteAttempted ?? Boolean(path)),
     },
+    tuple: {
+      memoryId: formSeed.memoryId,
+      path,
+      file: null,
+      previewUrl: null,
+    },
   }
 }
 
 export function acquireExclusiveOperation(lock: OperationLock): boolean {
   return lock.tryAcquire()
+}
+
+export function isSelectionAttemptCurrent(expected: number, current: number): boolean {
+  return expected === current
 }
 
 export function buildRecoveryFormGate(input: {
@@ -269,7 +310,10 @@ export function canReplaceSelectedPhoto(gate: {
   rowWriteAttempted: boolean
   lookupFailedWithStoredPath: boolean
   needsStatusCheck: boolean
+  journalReady: boolean
+  confirmedPersisted: boolean
 }): boolean {
+  if (!gate.journalReady) return false
   if (
     gate.isRunning ||
     gate.isReconciling ||
@@ -279,6 +323,7 @@ export function canReplaceSelectedPhoto(gate: {
   ) {
     return false
   }
+  if (gate.confirmedPersisted) return true
   if (
     gate.hasUploadedPath &&
     (gate.rowWriteAttempted || gate.lookupFailedWithStoredPath || gate.needsStatusCheck)
@@ -286,6 +331,34 @@ export function canReplaceSelectedPhoto(gate: {
     return false
   }
   return true
+}
+
+export type ConflictDiscardPatch = {
+  path: null
+  uploadKnown: false
+  outcomeUnknown: false
+  definitiveFailure: true
+  rowWriteAttempted: false
+  journalStage: null
+  lookupFailedWithStoredPath: false
+  needsStatusCheck: false
+  status: 'error'
+  stage: 'save'
+}
+
+export function conflictDiscardPatch(): ConflictDiscardPatch {
+  return {
+    path: null,
+    uploadKnown: false,
+    outcomeUnknown: false,
+    definitiveFailure: true,
+    rowWriteAttempted: false,
+    journalStage: null,
+    lookupFailedWithStoredPath: false,
+    needsStatusCheck: false,
+    status: 'error',
+    stage: 'save',
+  }
 }
 
 export function shouldRecommendStatusCheck(input: {
@@ -412,6 +485,7 @@ function alertFromGate(gate: CreateMemoryFormGate): CreateMemoryAlert {
   if (gate.outcomeUnknown) return { kind: 'outcome_unknown' }
   if (gate.journalMountIssue === 'expired') return { kind: 'journal_expired' }
   if (gate.journalMountIssue === 'invalid') return { kind: 'journal_invalid' }
+  if (gate.journalMountIssue === 'photo_conflict') return { kind: 'journal_photo_conflict' }
   if (gate.cleanupFailed) return { kind: 'cleanup_failed' }
   return { kind: 'none' }
 }

@@ -50,6 +50,8 @@ test('lookup failure with stored path blocks photo replace', () => {
       lookupFailedWithStoredPath: true,
       isClearing: false,
       needsStatusCheck: true,
+      journalReady: true,
+      confirmedPersisted: false,
     }),
     false,
   )

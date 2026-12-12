@@ -1,0 +1,388 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import {
+  buildRecoveryFormGate,
+  canReplaceSelectedPhoto,
+  conflictDiscardPatch,
+  decideJournalRecovery,
+  interpretPendingJournalRead,
+  isSelectionAttemptCurrent,
+  mergeReseedFromStoredJournal,
+  resolveCreateMemoryFormActions,
+} from '@/features/memories/hooks/memoryCreate.logic'
+import type { MemoryFormValues } from '@/features/memories/schema'
+import {
+  attemptMemoryDraftSave,
+  type PendingMemoryDraft,
+  readPendingMemoryDraft,
+  writePendingMemoryDraft,
+} from '@/features/memories/services/memoryDraft'
+import type { Memory } from '@/features/memories/types'
+
+const userId = 'user-ordering'
+const storedPhotoId = 'memory-photo-a'
+const localPhotoId = 'memory-photo-b'
+const storedPath = 'user-ordering/memory-photo-a.jpg'
+const localPath = 'user-ordering/memory-photo-b.jpg'
+
+const values: MemoryFormValues = {
+  title: 'Kỷ niệm',
+  caption: '',
+  memoryDate: '2026-12-12',
+}
+
+const storedDraft: PendingMemoryDraft = {
+  version: 1,
+  userId,
+  memoryId: storedPhotoId,
+  path: storedPath,
+  title: 'Kỷ niệm ảnh A',
+  caption: '',
+  memoryDate: '2026-12-10',
+  firstMemory: false,
+  createdAt: Date.now(),
+}
+
+function installStorage() {
+  const fake = { store: new Map<string, string>(), failReads: false }
+  Object.defineProperty(globalThis, 'window', {
+    value: {
+      sessionStorage: {
+        getItem(key: string) {
+          if (fake.failReads) throw new Error('storage_read_failed')
+          return fake.store.get(key) ?? null
+        },
+        setItem(key: string, value: string) {
+          fake.store.set(key, value)
+        },
+        removeItem(key: string) {
+          fake.store.delete(key)
+        },
+      },
+    },
+    configurable: true,
+    writable: true,
+  })
+  return fake
+}
+
+function localPhoto(): File {
+  return new File(['photo-b-bytes'], 'photo-b.jpg', { type: 'image/jpeg' })
+}
+
+function selectionGate(input: { journalReady: boolean }) {
+  return canReplaceSelectedPhoto({
+    isRunning: false,
+    isReconciling: false,
+    isCheckingStatus: false,
+    isClearing: false,
+    outcomeUnknown: false,
+    hasUploadedPath: false,
+    rowWriteAttempted: false,
+    lookupFailedWithStoredPath: false,
+    needsStatusCheck: false,
+    journalReady: input.journalReady,
+    confirmedPersisted: false,
+  })
+}
+
+test('save with a local photo never adopts the stored draft photo identity', () => {
+  const decision = decideJournalRecovery({
+    mode: 'save',
+    interpretation: interpretPendingJournalRead({ ok: true, draft: storedDraft }),
+    attempt: null,
+    hasLocalFile: true,
+  })
+  assert.equal(decision.kind, 'proceed')
+})
+
+test('journal retry keeps the local photo tuple instead of merging the stored path', () => {
+  const merged = mergeReseedFromStoredJournal({
+    stored: storedDraft,
+    attempt: null,
+    activePath: null,
+    activePayload: null,
+    hasLocalFile: true,
+  })
+  assert.equal(merged.kind, 'kept_current')
+})
+
+test('restored journal gives one consistent id/path/file/preview tuple', () => {
+  const merged = mergeReseedFromStoredJournal({
+    stored: storedDraft,
+    attempt: null,
+    activePath: null,
+    activePayload: null,
+    hasLocalFile: false,
+  })
+  assert.equal(merged.kind, 'restored')
+  if (merged.kind !== 'restored') return
+  assert.deepEqual(merged.tuple, {
+    memoryId: storedPhotoId,
+    path: storedPath,
+    file: null,
+    previewUrl: null,
+  })
+})
+
+test('photo selection stays blocked until the draft journal read is ready', () => {
+  assert.equal(selectionGate({ journalReady: false }), false)
+
+  const failedRead = interpretPendingJournalRead({ ok: false, reason: 'storage_unavailable' })
+  assert.equal(
+    decideJournalRecovery({
+      mode: 'mount',
+      interpretation: failedRead,
+      attempt: null,
+      hasLocalFile: false,
+    }).kind,
+    'fails_closed',
+  )
+
+  const retriedRead = interpretPendingJournalRead({ ok: false, reason: 'missing' })
+  assert.equal(
+    decideJournalRecovery({
+      mode: 'mount',
+      interpretation: retriedRead,
+      attempt: null,
+      hasLocalFile: false,
+    }).kind,
+    'proceed',
+  )
+  assert.equal(selectionGate({ journalReady: true }), true)
+})
+
+test('a failed journal read blocks selection and a retry cannot reorder a pending photo attempt', () => {
+  const storage = installStorage()
+  assert.equal(writePendingMemoryDraft(storedDraft).ok, true)
+  storage.failReads = true
+
+  const failed = readPendingMemoryDraft(userId)
+  assert.equal(failed.ok, false)
+  if (failed.ok) return
+  assert.equal(failed.reason, 'storage_unavailable')
+  assert.equal(
+    decideJournalRecovery({
+      mode: 'mount',
+      interpretation: interpretPendingJournalRead(failed),
+      attempt: null,
+      hasLocalFile: false,
+    }).kind,
+    'fails_closed',
+  )
+
+  assert.equal(isSelectionAttemptCurrent(4, 5), false)
+  assert.equal(isSelectionAttemptCurrent(5, 5), true)
+
+  storage.failReads = false
+  const retried = readPendingMemoryDraft(userId)
+  assert.equal(retried.ok, true)
+  const merged = mergeReseedFromStoredJournal({
+    stored: storedDraft,
+    attempt: null,
+    activePath: null,
+    activePayload: null,
+    hasLocalFile: true,
+  })
+  assert.equal(merged.kind, 'kept_current')
+})
+
+test('already saved draft still lets the viewer start another memory', () => {
+  assert.equal(
+    canReplaceSelectedPhoto({
+      isRunning: false,
+      isReconciling: false,
+      isCheckingStatus: false,
+      isClearing: false,
+      outcomeUnknown: false,
+      hasUploadedPath: true,
+      rowWriteAttempted: true,
+      lookupFailedWithStoredPath: false,
+      needsStatusCheck: true,
+      journalReady: true,
+      confirmedPersisted: true,
+    }),
+    true,
+  )
+})
+
+test('conflict discard exits the waiting-for-status-check state with no stale path', () => {
+  const patch = conflictDiscardPatch()
+  const actions = resolveCreateMemoryFormActions(
+    buildRecoveryFormGate({
+      hasFile: false,
+      path: patch.path,
+      status: patch.status,
+      outcomeUnknown: patch.outcomeUnknown,
+      needsStatusCheck: patch.needsStatusCheck,
+      rowWriteAttempted: patch.rowWriteAttempted,
+      lookupFailedWithStoredPath: patch.lookupFailedWithStoredPath,
+      hasRecoverySnapshot: false,
+      hasPendingJournal: false,
+    }),
+  )
+  assert.equal(actions.canCheckSaveStatus, false)
+  assert.equal(actions.canSave, false)
+  assert.equal(actions.alert.kind, 'none')
+  assert.equal(patch.definitiveFailure, true)
+})
+
+test('reseeded local photo B is the only file uploaded when saving after a retry', async () => {
+  installStorage()
+  assert.equal(writePendingMemoryDraft(storedDraft).ok, true)
+
+  const merged = mergeReseedFromStoredJournal({
+    stored: storedDraft,
+    attempt: null,
+    activePath: null,
+    activePayload: null,
+    hasLocalFile: true,
+  })
+  assert.equal(merged.kind, 'kept_current')
+
+  const file = localPhoto()
+  const uploaded: File[] = []
+  const inserts: { memoryId: string; path: string }[] = []
+  const result = await attemptMemoryDraftSave({
+    userId,
+    memoryId: localPhotoId,
+    file,
+    path: null,
+    rowWriteAttempted: false,
+    payload: null,
+    firstMemory: false,
+    values,
+    upload: async (candidate) => {
+      uploaded.push(candidate)
+      return localPath
+    },
+    createRow: async ({ memoryId, path }) => {
+      inserts.push({ memoryId, path })
+      return { photoPath: path }
+    },
+    getRow: async () => null,
+    resolveFirstMemory: async () => false,
+  })
+
+  assert.equal(result.outcome, 'saved')
+  assert.equal(result.memoryId, localPhotoId)
+  assert.equal(result.path, localPath)
+  assert.deepEqual(uploaded, [file])
+  assert.deepEqual(inserts, [{ memoryId: localPhotoId, path: localPath }])
+})
+
+test('legacy journal with an uploaded path and no JPEG bytes restores without an upload', async () => {
+  installStorage()
+  assert.equal(writePendingMemoryDraft(storedDraft).ok, true)
+  const read = readPendingMemoryDraft(userId)
+  assert.equal(read.ok, true)
+  if (!read.ok) return
+
+  const merged = mergeReseedFromStoredJournal({
+    stored: read.draft,
+    attempt: null,
+    activePath: null,
+    activePayload: null,
+    hasLocalFile: false,
+  })
+  assert.equal(merged.kind, 'restored')
+  if (merged.kind !== 'restored') return
+  assert.equal(merged.tuple.file, null)
+  assert.equal(merged.tuple.previewUrl, null)
+
+  let uploadCalls = 0
+  const inserts: { memoryId: string; path: string }[] = []
+  const result = await attemptMemoryDraftSave({
+    userId,
+    memoryId: merged.tuple.memoryId,
+    file: merged.tuple.file,
+    path: merged.tuple.path,
+    rowWriteAttempted: merged.attempt.rowWriteAttempted,
+    payload: merged.attempt.payload,
+    firstMemory: merged.attempt.firstMemory,
+    values,
+    upload: async () => {
+      uploadCalls += 1
+      return localPath
+    },
+    createRow: async ({ memoryId, path }) => {
+      inserts.push({ memoryId, path })
+      return { photoPath: path }
+    },
+    getRow: async () => null,
+    resolveFirstMemory: async () => false,
+  })
+
+  assert.equal(uploadCalls, 0)
+  assert.equal(result.outcome, 'saved')
+  assert.equal(result.path, storedPath)
+  assert.deepEqual(inserts, [{ memoryId: storedPhotoId, path: storedPath }])
+})
+
+test('conflict discard drops the journal and retries the local photo under a fresh id', async () => {
+  installStorage()
+  assert.equal(writePendingMemoryDraft(storedDraft).ok, true)
+
+  const conflict = await attemptMemoryDraftSave({
+    userId,
+    memoryId: storedPhotoId,
+    file: null,
+    path: storedPath,
+    rowWriteAttempted: true,
+    payload: values,
+    firstMemory: false,
+    values,
+    upload: async () => storedPath,
+    createRow: async () => ({ photoPath: storedPath }),
+    getRow: async () =>
+      ({
+        id: storedPhotoId,
+        userId,
+        title: values.title,
+        caption: values.caption.trim() || null,
+        photoPath: 'user-ordering/other-photo.jpg',
+        imageUrl: null,
+        videoPath: null,
+        videoUrl: null,
+        posterPath: null,
+        posterUrl: null,
+        memoryDate: values.memoryDate,
+        creatorDisplayName: null,
+        creatorAvatarUrl: null,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      }) satisfies Memory,
+    resolveFirstMemory: async () => false,
+  })
+  assert.equal(conflict.outcome, 'conflict')
+  assert.equal(readPendingMemoryDraft(userId).ok, false)
+
+  const patch = conflictDiscardPatch()
+  const file = localPhoto()
+  const uploaded: File[] = []
+  const inserts: { memoryId: string; path: string }[] = []
+  const retry = await attemptMemoryDraftSave({
+    userId,
+    memoryId: localPhotoId,
+    file,
+    path: patch.path,
+    rowWriteAttempted: patch.rowWriteAttempted,
+    payload: null,
+    firstMemory: false,
+    values,
+    upload: async (candidate) => {
+      uploaded.push(candidate)
+      return localPath
+    },
+    createRow: async ({ memoryId, path }) => {
+      inserts.push({ memoryId, path })
+      return { photoPath: path }
+    },
+    getRow: async () => null,
+    resolveFirstMemory: async () => false,
+  })
+
+  assert.equal(retry.outcome, 'saved')
+  assert.deepEqual(uploaded, [file])
+  assert.deepEqual(inserts, [{ memoryId: localPhotoId, path: localPath }])
+})
