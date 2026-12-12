@@ -2,13 +2,14 @@
 
 import { Button, ToggleButton, ToggleButtonGroup } from '@heroui/react'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { useEffect, useState } from 'react'
+import { useEffect } from 'react'
 import { Icon } from '@/components/ui/Icon'
 import { MemoryCard } from '@/components/ui/MemoryCard'
 import { PageHeader } from '@/components/ui/PageHeader'
 import { StatePanel } from '@/components/ui/StatePanel'
 import { useCurrentUser } from '@/features/auth/context/CurrentUserContext'
 import { useRelationship } from '@/features/auth/hooks/useProfile'
+import { resolveRelationshipState } from '@/features/auth/relationship.logic'
 import { useMemories } from '@/features/memories/hooks/useMemories'
 import { t } from '@/lib/i18n'
 
@@ -28,55 +29,39 @@ export function MemoriesView({ initialFilter }: { initialFilter?: string }) {
   const searchParams = useSearchParams()
   const { userId } = useCurrentUser()
   const relationship = useRelationship(userId)
+  const relationshipState = resolveRelationshipState(relationship)
   const memories = useMemories()
 
-  const queryFilter = searchParams.get('filter')
-  const rawFilter = queryFilter ?? initialFilter ?? null
-  const [filter, setFilter] = useState<Filter>(() => parseFilter(rawFilter))
+  const queryFilter = searchParams ? searchParams.get('filter') : (initialFilter ?? null)
+  const filter = parseFilter(queryFilter)
+  const partnerId = relationshipState.kind === 'paired' ? relationshipState.partnerId : null
+  const partnerFilterState = filter === 'partner' ? relationshipState.kind : null
 
   useEffect(() => {
-    setFilter(parseFilter(queryFilter))
-  }, [queryFilter])
-
-  const hasPartner = Boolean(relationship.data)
-  const partnerId = relationship.data?.partnerId ?? null
-  const relationshipConfirmedEmpty = relationship.isSuccess && !relationship.data
-  const relationshipResolved = relationship.isSuccess || relationship.isError
-  const effectiveFilter: Filter =
-    filter === 'partner' && relationshipResolved && !hasPartner ? 'all' : filter
-
-  useEffect(() => {
-    const isNonCanonicalFilter =
-      queryFilter !== null && queryFilter !== 'mine' && queryFilter !== 'partner'
-    const isStalePartner = queryFilter === 'partner' && relationshipConfirmedEmpty
-
-    if (isNonCanonicalFilter || isStalePartner) {
-      setFilter('all')
+    if (queryFilter !== null && filter === 'all') {
       router.replace('/memories', { scroll: false })
     }
-  }, [queryFilter, relationshipConfirmedEmpty, router])
+  }, [queryFilter, filter, router])
 
   function selectFilter(next: Filter) {
-    const normalized: Filter = next === 'partner' && !hasPartner ? 'all' : next
-    setFilter(normalized)
-    router.replace(filterHref(normalized), { scroll: false })
+    router.replace(filterHref(next), { scroll: false })
   }
 
   const all = memories.data ?? []
   const visible =
-    effectiveFilter === 'mine'
+    filter === 'mine'
       ? all.filter((memory) => memory.userId === userId)
-      : effectiveFilter === 'partner'
+      : filter === 'partner'
         ? all.filter((memory) => memory.userId === partnerId)
         : all
 
   const filters: Array<{ id: Filter; label: string }> = [
     { id: 'all', label: t('memories.filter_all') },
     { id: 'mine', label: t('memories.filter_mine') },
-    ...(hasPartner ? [{ id: 'partner' as const, label: t('memories.filter_partner') }] : []),
+    ...(filter === 'partner' || relationshipState.kind === 'paired'
+      ? [{ id: 'partner' as const, label: t('memories.filter_partner') }]
+      : []),
   ]
-
-  const isWaitingForPartnerFilter = filter === 'partner' && relationship.isPending
 
   return (
     <div className="flex flex-col gap-6">
@@ -102,7 +87,7 @@ export function MemoriesView({ initialFilter }: { initialFilter?: string }) {
             selectFilter(next)
           }
         }}
-        selectedKeys={[effectiveFilter]}
+        selectedKeys={[filter]}
         selectionMode="single"
       >
         {filters.map((item) => (
@@ -121,7 +106,15 @@ export function MemoriesView({ initialFilter }: { initialFilter?: string }) {
         ))}
       </ToggleButtonGroup>
 
-      {memories.isLoading || isWaitingForPartnerFilter ? (
+      {partnerFilterState === 'failed' ? (
+        <StatePanel
+          description={t('errors.generic_body')}
+          onRetry={() => void relationship.refetch()}
+          status="error"
+        />
+      ) : partnerFilterState === 'unpaired' ? (
+        <StatePanel status="empty" title={t('home.partner_empty')} />
+      ) : partnerFilterState === 'pending' || memories.isLoading ? (
         <StatePanel status="loading" />
       ) : memories.isError ? (
         <StatePanel
@@ -150,7 +143,7 @@ export function MemoriesView({ initialFilter }: { initialFilter?: string }) {
             </Button>
           }
           description={
-            effectiveFilter === 'partner'
+            filter === 'partner'
               ? t('memories.filter_empty_partner_body')
               : t('memories.filter_empty_mine_body')
           }
@@ -163,9 +156,9 @@ export function MemoriesView({ initialFilter }: { initialFilter?: string }) {
             <MemoryCard
               currentUserId={userId}
               href={
-                effectiveFilter === 'all'
+                filter === 'all'
                   ? `/memories/${memory.id}`
-                  : `/memories/${memory.id}?filter=${effectiveFilter}`
+                  : `/memories/${memory.id}?filter=${filter}`
               }
               key={memory.id}
               memory={memory}

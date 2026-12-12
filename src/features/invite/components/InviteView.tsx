@@ -49,7 +49,7 @@ function InviteShell({
   children,
 }: {
   title: string
-  description: string
+  description?: string
   icon?: IconName
   tone?: ShellTone
   statusLabel?: string
@@ -78,7 +78,9 @@ function InviteShell({
         <h1 className="text-2xl font-semibold tracking-tight text-foreground [overflow-wrap:anywhere]">
           {title}
         </h1>
-        <p className="text-sm text-muted [overflow-wrap:anywhere]">{description}</p>
+        {description ? (
+          <p className="text-sm text-muted [overflow-wrap:anywhere]">{description}</p>
+        ) : null}
       </div>
       {children}
     </div>
@@ -117,6 +119,11 @@ function InviteSession({
   const roleInFlightRef = useRef<InviteAction | null>(null)
   const [confirmError, setConfirmError] = useState('')
   const [roleGate, setRoleGate] = useState<RoleGate>('none')
+  const [sawOwnInvite, setSawOwnInvite] = useState(false)
+  const isSelfInvite = previewQuery.data?.status === 'self_invite'
+  const ownInvite = Boolean(viewerId) && (isSelfInvite || sawOwnInvite)
+
+  if (viewerId && isSelfInvite && !sawOwnInvite) setSawOwnInvite(true)
 
   const validContinuation = inviteContinuation(token)
   const loginHref = validContinuation
@@ -231,12 +238,49 @@ function InviteSession({
     </Link>
   )
 
+  function renderRefresh() {
+    const refreshing = previewQuery.isFetching || relationship.isFetching
+    const paused = previewQuery.isPaused || relationship.isPaused
+    const error = previewQuery.error ?? relationship.error
+
+    return (
+      <div aria-busy={refreshing || undefined} className="flex flex-col gap-3">
+        <Button
+          className="w-fit"
+          isDisabled={paused}
+          isPending={refreshing}
+          onPress={() => {
+            void previewQuery.refetch({ cancelRefetch: false })
+            void relationship.refetch({ cancelRefetch: false })
+          }}
+          size="sm"
+          variant="secondary"
+        >
+          {refreshing ? <Spinner color="current" size="sm" /> : <Icon name="RefreshCw" size="sm" />}
+          <span>{t(refreshing ? 'invite.preview_loading' : 'invite.role_retry')}</span>
+        </Button>
+        {paused || (!refreshing && error) ? (
+          <Alert role="alert" status={paused ? 'warning' : 'danger'}>
+            <Alert.Indicator>
+              <Icon name="CircleAlert" size="sm" />
+            </Alert.Indicator>
+            <Alert.Content>
+              <Alert.Description>
+                {paused ? t('errors.network_title') : toAppError(error).message}
+              </Alert.Description>
+            </Alert.Content>
+          </Alert>
+        ) : null}
+      </div>
+    )
+  }
+
   function renderBody(): ReactNode {
     const preview = previewQuery.data
     const body = resolveInviteBody({
       preview,
       previewLoading: previewQuery.isLoading,
-      previewError: previewQuery.isError,
+      previewError: previewQuery.isError && !(ownInvite && preview),
       accepted: Boolean(accept.data),
       authLoading,
       signedIn: Boolean(authUser),
@@ -244,6 +288,7 @@ function InviteSession({
       relationshipError: relationship.isError,
       partnered: Boolean(relationship.data),
       roleGate,
+      ownInvite,
     })
 
     if (body.kind === 'preview-loading') {
@@ -320,7 +365,7 @@ function InviteSession({
 
       return (
         <InviteShell
-          description={meta.body}
+          description={ownInvite && body.status === 'used' ? undefined : meta.body}
           icon={meta.icon}
           statusLabel={meta.statusLabel}
           title={meta.title}
@@ -343,6 +388,7 @@ function InviteSession({
               </Link>
             )}
           </div>
+          {ownInvite && body.status === 'used' ? renderRefresh() : null}
           {body.canRetryUsed ? (
             <div className="flex min-w-0 flex-col gap-2.5 rounded-2xl border border-border bg-surface-secondary/60 p-3.5">
               <p className="text-xs text-muted">{t('invite.used_retry_hint')}</p>
@@ -392,6 +438,7 @@ function InviteSession({
               <Icon name="Home" size="md" />
               <span>{t('invite.go_home')}</span>
             </Link>
+            {ownInvite ? renderRefresh() : null}
           </InviteShell>
           {!authLoading && authUser ? <InviteLinkCard /> : null}
         </div>
