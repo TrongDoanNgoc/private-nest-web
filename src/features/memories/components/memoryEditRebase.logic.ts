@@ -21,7 +21,7 @@ export type MemoryEditRebase =
 
 const FIELDS: MemoryEditField[] = ['title', 'caption', 'memoryDate']
 
-function display(value: string | null): string {
+function formVisible(value: string | null): string {
   return value ?? ''
 }
 
@@ -53,7 +53,7 @@ export function rebaseMemoryEdit(input: {
     const localContent = localNormalized[field]
     const remoteContent = remoteNormalized[field]
 
-    if (localValue === baseValue) {
+    if (formVisible(localValue) === formVisible(baseValue)) {
       merged[field] = remoteValue
       continue
     }
@@ -66,7 +66,7 @@ export function rebaseMemoryEdit(input: {
         merged[field] = localValue
         continue
       }
-      divergent.push({ field, local: display(localValue), remote: display(remoteValue) })
+      divergent.push({ field, local: formVisible(localValue), remote: formVisible(remoteValue) })
       continue
     }
 
@@ -75,7 +75,7 @@ export function rebaseMemoryEdit(input: {
       continue
     }
 
-    divergent.push({ field, local: display(localValue), remote: display(remoteValue) })
+    divergent.push({ field, local: formVisible(localValue), remote: formVisible(remoteValue) })
   }
 
   return {

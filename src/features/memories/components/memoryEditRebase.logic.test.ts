@@ -193,3 +193,53 @@ test('a substantive divergent caption keeps the raw multiline local text', () =>
     },
   )
 })
+
+test('an empty-string legacy caption is untouched when the form renders it empty', () => {
+  assert.deepEqual(
+    rebaseMemoryEdit({
+      base: { ...base, caption: '' },
+      local: { ...base, caption: null, title: 'Tiêu đề của tôi' },
+      remote: { ...base, caption: 'Mobile caption' },
+    }),
+    {
+      kind: 'merged',
+      values: { ...base, title: 'Tiêu đề của tôi', caption: 'Mobile caption' },
+      divergent: [],
+    },
+  )
+})
+
+test('the reverse empty projection is also untouched', () => {
+  assert.deepEqual(
+    rebaseMemoryEdit({
+      base: { ...base, caption: null },
+      local: { ...base, caption: '' },
+      remote: { ...base, caption: 'Mobile caption' },
+    }),
+    {
+      kind: 'merged',
+      values: { ...base, caption: 'Mobile caption' },
+      divergent: [],
+    },
+  )
+})
+
+test('a null and empty date projection is untouched in both directions', () => {
+  for (const [baseDate, localDate] of [
+    [null, ''],
+    ['', null],
+  ] as const) {
+    assert.deepEqual(
+      rebaseMemoryEdit({
+        base: { ...base, memoryDate: baseDate },
+        local: { ...base, memoryDate: localDate },
+        remote: { ...base, memoryDate: '2026-12-05' },
+      }),
+      {
+        kind: 'merged',
+        values: { ...base, memoryDate: '2026-12-05' },
+        divergent: [],
+      },
+    )
+  }
+})
