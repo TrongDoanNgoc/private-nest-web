@@ -22,7 +22,7 @@ type VerifiedAuth =
   | { status: 'unavailable' }
 
 export async function verifyClaims(
-  createClient: () => SupabaseClient | Promise<SupabaseClient>,
+  createClient: () => Pick<SupabaseClient, 'auth'> | Promise<Pick<SupabaseClient, 'auth'>>,
 ): Promise<VerifiedAuth> {
   try {
     const supabase = await createClient()

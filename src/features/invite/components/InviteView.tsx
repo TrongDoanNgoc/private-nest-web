@@ -2,39 +2,33 @@
 
 import { Alert, Button, buttonVariants, Spinner } from '@heroui/react'
 import Link from 'next/link'
-import { type ReactNode, useEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ConfigBanner } from '@/components/ui/ConfigBanner'
 import { CrushRolePicker } from '@/components/ui/CrushRolePicker'
 import { Icon, type IconName } from '@/components/ui/Icon'
 import { InviteLinkCard } from '@/components/ui/InviteLinkCard'
 import { PublicShell } from '@/components/ui/PublicShell'
 import { StatePanel } from '@/components/ui/StatePanel'
-import { useAuthUser } from '@/features/auth/hooks/useAuthUser'
+import { type AuthUser, useAuthUser } from '@/features/auth/hooks/useAuthUser'
 import { useRelationship, useUpdateCrushRole } from '@/features/auth/hooks/useProfile'
 import { useProfileBootstrap } from '@/features/auth/hooks/useProfileBootstrap'
 import type { CrushRole } from '@/features/auth/types'
 import { useAcceptInvite, useInvitePreview } from '@/features/invite/hooks/useInvite'
+import {
+  beginInviteAction,
+  failureReason,
+  type InviteAction,
+  ownsInviteAction,
+  type RoleGate,
+  resolveInviteBody,
+  roleGateForFailure,
+} from '@/features/invite/invite.logic'
 import { trackEvent } from '@/lib/analytics'
 import { inviteContinuation } from '@/lib/continuation'
 import { toAppError } from '@/lib/errors'
 import { formatDate } from '@/lib/format'
 import { t } from '@/lib/i18n'
 import { serializeAuthNext } from '@/lib/searchParams'
-import { isSameVerifiedViewer } from '@/lib/viewer'
-
-type FailureReason =
-  | 'invalid'
-  | 'expired'
-  | 'used'
-  | 'self_invite'
-  | 'already_partnered'
-  | 'conflict'
-  | 'role_required'
-  | 'partner_role_required'
-  | 'network'
-  | 'unknown'
-
-type RoleGate = 'none' | 'self' | 'partner'
 
 type ShellTone = 'accent' | 'success' | 'warning' | 'danger' | 'neutral'
 
@@ -44,31 +38,6 @@ const TONE_CLASSES: Record<ShellTone, string> = {
   warning: 'bg-warning/15 text-warning-soft-foreground',
   danger: 'bg-danger/10 text-danger-soft-foreground',
   neutral: 'bg-surface-secondary text-foreground',
-}
-
-function failureReason(error: unknown): FailureReason {
-  switch (toAppError(error).code) {
-    case 'invalid_or_expired_token':
-      return 'expired'
-    case 'invite_already_used':
-      return 'used'
-    case 'cannot_request_self':
-      return 'self_invite'
-    case 'already_in_relationship':
-      return 'already_partnered'
-    case 'inviter_already_in_relationship':
-      return 'already_partnered'
-    case 'invite_accept_conflict':
-      return 'conflict'
-    case 'role_required':
-      return 'role_required'
-    case 'partner_role_required':
-      return 'partner_role_required'
-    case 'network':
-      return 'network'
-    default:
-      return 'unknown'
-  }
 }
 
 function InviteShell({
@@ -118,21 +87,34 @@ function InviteShell({
 
 export function InviteView({ token }: { token: string }) {
   const { data: authUser, isLoading: authLoading } = useAuthUser()
+  return (
+    <InviteSession
+      authLoading={authLoading}
+      authUser={authUser}
+      key={JSON.stringify([token, authUser?.userId ?? null])}
+      token={token}
+    />
+  )
+}
+
+function InviteSession({
+  token,
+  authUser,
+  authLoading,
+}: {
+  token: string
+  authUser: AuthUser | null | undefined
+  authLoading: boolean
+}) {
   const viewerId = authUser?.userId ?? null
-  const viewerRef = useRef(viewerId)
-  viewerRef.current = viewerId
+  const scope = { token, viewerId }
   const previewQuery = useInvitePreview(token, viewerId)
   const { bootstrapError, isBootstrapping, retry: retryProfile } = useProfileBootstrap(authUser)
   const relationship = useRelationship(viewerId ?? '')
   const accept = useAcceptInvite(token)
   const roleMutation = useUpdateCrushRole(viewerId ?? '')
-  const resetAcceptRef = useRef(accept.reset)
-  resetAcceptRef.current = accept.reset
-  const resetRoleRef = useRef(roleMutation.reset)
-  resetRoleRef.current = roleMutation.reset
-  const resetViewerRef = useRef(viewerId)
-  const acceptInFlightRef = useRef<string | null>(null)
-  const roleInFlightRef = useRef<string | null>(null)
+  const acceptInFlightRef = useRef<InviteAction | null>(null)
+  const roleInFlightRef = useRef<InviteAction | null>(null)
   const [confirmError, setConfirmError] = useState('')
   const [roleGate, setRoleGate] = useState<RoleGate>('none')
 
@@ -145,15 +127,13 @@ export function InviteView({ token }: { token: string }) {
     : '/register'
   const appLink = `homemind://crush/join?token=${encodeURIComponent(token)}`
 
-  useEffect(() => {
-    resetViewerRef.current = viewerId
-    acceptInFlightRef.current = null
-    roleInFlightRef.current = null
-    setConfirmError('')
-    setRoleGate('none')
-    resetAcceptRef.current()
-    resetRoleRef.current()
-  }, [viewerId])
+  useLayoutEffect(
+    () => () => {
+      acceptInFlightRef.current = null
+      roleInFlightRef.current = null
+    },
+    [],
+  )
 
   useEffect(() => {
     const key = `pn_invite_opened:${token}`
@@ -175,40 +155,35 @@ export function InviteView({ token }: { token: string }) {
     trackEvent('invite_failed', {
       invite_type: 'couple',
       stage: 'preview',
-      reason: failureReason(previewQuery.error),
+      reason: failureReason(toAppError(previewQuery.error).code),
     })
   }, [previewQuery.isError, previewQuery.error])
 
   function runAccept() {
-    const startedFor = viewerRef.current
-    if (!startedFor || acceptInFlightRef.current === startedFor || accept.isPending) return
-    acceptInFlightRef.current = startedFor
+    const action = beginInviteAction(scope, acceptInFlightRef.current, accept.isPending)
+    if (!action) return
+    acceptInFlightRef.current = action
     setConfirmError('')
     trackEvent('invite_accept_started', { invite_type: 'couple' })
-    accept.mutate(startedFor, {
+    accept.mutate(action.viewerId, {
       onSuccess: () => {
-        if (!isSameVerifiedViewer(startedFor, viewerRef.current)) return
+        if (!ownsInviteAction(scope, acceptInFlightRef.current, action)) return
         setRoleGate('none')
       },
       onError: (error) => {
-        if (!isSameVerifiedViewer(startedFor, viewerRef.current)) return
+        if (!ownsInviteAction(scope, acceptInFlightRef.current, action)) return
         const appError = toAppError(error)
         setConfirmError(appError.message)
         trackEvent('invite_failed', {
           invite_type: 'couple',
           stage: 'accept',
-          reason: failureReason(error),
+          reason: failureReason(appError.code),
         })
-        if (appError.code === 'role_required') {
-          setRoleGate('self')
-          return
-        }
-        if (appError.code === 'partner_role_required') {
-          setRoleGate('partner')
-        }
+        const gate = roleGateForFailure(appError.code)
+        if (gate) setRoleGate(gate)
       },
       onSettled: () => {
-        if (acceptInFlightRef.current === startedFor) {
+        if (ownsInviteAction(scope, acceptInFlightRef.current, action)) {
           acceptInFlightRef.current = null
         }
       },
@@ -216,22 +191,22 @@ export function InviteView({ token }: { token: string }) {
   }
 
   function selectRole(role: CrushRole) {
-    const startedFor = viewerRef.current
-    if (!startedFor || roleInFlightRef.current === startedFor || roleMutation.isPending) return
-    roleInFlightRef.current = startedFor
+    const action = beginInviteAction(scope, roleInFlightRef.current, roleMutation.isPending)
+    if (!action) return
+    roleInFlightRef.current = action
     setConfirmError('')
     roleMutation.mutate(role, {
       onSuccess: () => {
-        if (!isSameVerifiedViewer(startedFor, viewerRef.current)) return
+        if (!ownsInviteAction(scope, roleInFlightRef.current, action)) return
         setRoleGate('none')
         runAccept()
       },
       onError: (error) => {
-        if (!isSameVerifiedViewer(startedFor, viewerRef.current)) return
+        if (!ownsInviteAction(scope, roleInFlightRef.current, action)) return
         setConfirmError(toAppError(error).message)
       },
       onSettled: () => {
-        if (roleInFlightRef.current === startedFor) {
+        if (ownsInviteAction(scope, roleInFlightRef.current, action)) {
           roleInFlightRef.current = null
         }
       },
@@ -257,11 +232,25 @@ export function InviteView({ token }: { token: string }) {
   )
 
   function renderBody(): ReactNode {
-    if (previewQuery.isLoading) {
+    const preview = previewQuery.data
+    const body = resolveInviteBody({
+      preview,
+      previewLoading: previewQuery.isLoading,
+      previewError: previewQuery.isError,
+      accepted: Boolean(accept.data),
+      authLoading,
+      signedIn: Boolean(authUser),
+      relationshipLoading: relationship.isLoading,
+      relationshipError: relationship.isError,
+      partnered: Boolean(relationship.data),
+      roleGate,
+    })
+
+    if (body.kind === 'preview-loading') {
       return <StatePanel description={t('invite.preview_loading')} status="loading" />
     }
 
-    if (previewQuery.isError) {
+    if (body.kind === 'preview-error') {
       return (
         <StatePanel
           description={toAppError(previewQuery.error).message}
@@ -272,8 +261,7 @@ export function InviteView({ token }: { token: string }) {
       )
     }
 
-    const preview = previewQuery.data
-    if (accept.data) {
+    if (body.kind === 'accepted') {
       return (
         <InviteShell
           description={t('invite.accepted_body')}
@@ -305,13 +293,7 @@ export function InviteView({ token }: { token: string }) {
       )
     }
 
-    const terminalStatus = !preview
-      ? 'invalid'
-      : preview.status === 'invalid' || preview.status === 'expired' || preview.status === 'used'
-        ? preview.status
-        : null
-
-    if (terminalStatus) {
+    if (body.kind === 'terminal') {
       const meta = {
         invalid: {
           title: t('invite.invalid_title'),
@@ -334,7 +316,7 @@ export function InviteView({ token }: { token: string }) {
           icon: 'CircleCheck' as const,
           tone: 'neutral' as const,
         },
-      }[terminalStatus]
+      }[body.status]
 
       return (
         <InviteShell
@@ -361,7 +343,7 @@ export function InviteView({ token }: { token: string }) {
               </Link>
             )}
           </div>
-          {terminalStatus === 'used' && !authLoading && authUser ? (
+          {body.canRetryUsed ? (
             <div className="flex min-w-0 flex-col gap-2.5 rounded-2xl border border-border bg-surface-secondary/60 p-3.5">
               <p className="text-xs text-muted">{t('invite.used_retry_hint')}</p>
               <Button
@@ -396,9 +378,7 @@ export function InviteView({ token }: { token: string }) {
       )
     }
 
-    if (!preview) return null
-
-    if (preview.status === 'self_invite') {
+    if (body.kind === 'self-invite') {
       return (
         <div className="flex min-w-0 flex-col gap-4">
           <InviteShell
@@ -418,11 +398,11 @@ export function InviteView({ token }: { token: string }) {
       )
     }
 
-    if (authLoading) {
+    if (body.kind === 'auth-loading') {
       return <StatePanel description={t('invite.preview_loading')} status="loading" />
     }
 
-    if (!authUser) {
+    if (body.kind === 'guest') {
       return (
         <InviteShell
           description={t('invite.valid_subtitle')}
@@ -431,7 +411,7 @@ export function InviteView({ token }: { token: string }) {
           title={t('invite.valid_title')}
           tone="accent"
         >
-          {preview.expiresAt ? (
+          {preview?.expiresAt ? (
             <p className="inline-flex items-center gap-1.5 text-xs text-muted">
               <Icon name="Calendar" size="sm" />
               <span>{t('invite.expires_at', { date: formatDate(preview.expiresAt) })}</span>
@@ -474,11 +454,11 @@ export function InviteView({ token }: { token: string }) {
       )
     }
 
-    if (relationship.isLoading) {
+    if (body.kind === 'relationship-loading') {
       return <StatePanel status="loading" />
     }
 
-    if (relationship.isError) {
+    if (body.kind === 'relationship-error') {
       return (
         <StatePanel
           description={toAppError(relationship.error).message}
@@ -488,7 +468,7 @@ export function InviteView({ token }: { token: string }) {
       )
     }
 
-    if (relationship.data) {
+    if (body.kind === 'partnered') {
       return (
         <InviteShell
           description={t('invite.partnered_body')}
@@ -511,7 +491,7 @@ export function InviteView({ token }: { token: string }) {
       )
     }
 
-    if (!preview.inviterRoleReady || roleGate === 'partner') {
+    if (body.kind === 'partner-role') {
       return (
         <InviteShell
           description={t('invite.valid_subtitle')}
@@ -568,12 +548,12 @@ export function InviteView({ token }: { token: string }) {
         description={t('invite.valid_subtitle')}
         icon="Heart"
         statusLabel={
-          roleGate === 'self' ? t('invite.status_role_waiting') : t('invite.status_valid')
+          body.kind === 'self-role' ? t('invite.status_role_waiting') : t('invite.status_valid')
         }
         title={t('invite.valid_title')}
         tone="accent"
       >
-        {preview.expiresAt ? (
+        {preview?.expiresAt ? (
           <p className="inline-flex items-center gap-1.5 text-xs text-muted">
             <Icon name="Calendar" size="sm" />
             <span>{t('invite.expires_at', { date: formatDate(preview.expiresAt) })}</span>
@@ -593,7 +573,7 @@ export function InviteView({ token }: { token: string }) {
             </Alert.Content>
           </Alert>
         ) : null}
-        {roleGate === 'self' ? (
+        {body.kind === 'self-role' ? (
           <CrushRolePicker
             error={confirmError}
             hint={t('invite.role_required_body')}

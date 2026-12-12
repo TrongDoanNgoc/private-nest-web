@@ -93,3 +93,11 @@ HEROUI_ANALYTICS_DISABLED=1 npx heroui-cli@latest agents-md --react --output AGE
   new primitive.
 - Read [DESIGN.md](./DESIGN.md) before choosing colors, radius, spacing, or
   interaction states.
+
+## Codebase conventions
+
+- Put complex view and hook decisions in pure `*.logic.ts` modules with unit tests. Run `bun run test` locally and in CI.
+- Model loading, error, empty, and unpaired as distinct discriminated-union states wherever they apply.
+- Surface storage and boundary failures through the caller's error contract so callers can recover or retry.
+- Use typed Supabase clients and parse external row and RPC payloads with Zod. Keep unchecked casts out of boundary code.
+- Keep Next App Router, Supabase SSR and RLS, TanStack Query, HeroUI, and the visual contract in [DESIGN.md](./DESIGN.md).

@@ -6,6 +6,7 @@ import type {
   UserProfile,
 } from '@/features/auth/types'
 import { getSupabaseBrowserClient } from '@/lib/supabase/client'
+import type { Database } from '@/lib/supabase/database'
 
 type ProfileRow = {
   id: string
@@ -14,13 +15,6 @@ type ProfileRow = {
   avatar_url: string | null
   gender: string | null
   crush_mood_role: string | null
-}
-
-type RelationshipRow = {
-  id: string
-  user_a_id: string
-  user_b_id: string
-  status: string
 }
 
 function resolveCrushRole(gender: string | null, role: string | null): CrushRole | null {
@@ -49,7 +43,7 @@ export async function fetchProfile(userId: string): Promise<UserProfile | null> 
     .maybeSingle()
 
   if (error) throw error
-  return data ? mapProfile(data as ProfileRow) : null
+  return data ? mapProfile(data) : null
 }
 
 export async function ensureProfile(input: {
@@ -69,7 +63,7 @@ export async function ensureProfile(input: {
   if (readError) throw readError
 
   if (!existing) {
-    const payload: Record<string, string> = { id: input.userId }
+    const payload: Database['public']['Tables']['user_profiles']['Insert'] = { id: input.userId }
     if (email) payload.email = email
     if (name) payload.full_name = name
     const { error } = await supabase.from('user_profiles').insert(payload)
@@ -77,7 +71,7 @@ export async function ensureProfile(input: {
     return
   }
 
-  const updates: Record<string, string> = {}
+  const updates: Database['public']['Tables']['user_profiles']['Update'] = {}
   if (!existing.email && email) updates.email = email
   if (!existing.full_name?.trim() && name) updates.full_name = name
   if (Object.keys(updates).length === 0) return
@@ -121,13 +115,12 @@ export async function fetchPairRelationship(userId: string): Promise<PairRelatio
   if (error) throw error
   if (!data) return null
 
-  const row = data as RelationshipRow
-  const partnerId = row.user_a_id === userId ? row.user_b_id : row.user_a_id
+  const partnerId = data.user_a_id === userId ? data.user_b_id : data.user_a_id
   return {
-    id: row.id,
+    id: data.id,
     userId,
     partnerId,
-    status: row.status,
+    status: data.status,
   }
 }
 
@@ -142,11 +135,10 @@ export async function fetchPartnerProfile(partnerId: string): Promise<PartnerPro
   if (error) throw error
   if (!data) return null
 
-  const row = data as ProfileRow
   return {
-    id: row.id,
-    fullName: row.full_name?.trim() || null,
-    email: row.email,
-    avatarUrl: resolveUserAvatarUrl(row.avatar_url),
+    id: data.id,
+    fullName: data.full_name?.trim() || null,
+    email: data.email,
+    avatarUrl: resolveUserAvatarUrl(data.avatar_url),
   }
 }
