@@ -4,45 +4,130 @@ import {
   evaluateProtectedLoginRedirect,
   parseLoopbackPort,
   parseLoopbackPortFromLogLine,
-  parseNextPageRedirectMeta,
   resolveProtectedRedirect,
 } from '../../scripts/built-boot-probe.logic'
 
-const headWrap = (meta: string) => `<html><head>${meta}</head><body></body></html>`
+const probeOrigin = 'http://127.0.0.1:51333'
+
+const headWrap = (markup: string) => `<html><head>${markup}</head><body></body></html>`
 const metaHome = headWrap(
   '<meta id="__next-page-redirect" http-equiv="refresh" content="1;url=/login?next=/home"/>',
 )
-const metaSemicolonTarget = headWrap(
-  '<meta id="__next-page-redirect" http-equiv="refresh" content="2;url=/login?next=/home;marker=1"/>',
+const commentedMeta = headWrap(
+  '<!--<meta id="__next-page-redirect" http-equiv="refresh" content="1;url=/login?next=/memories/new">-->',
 )
+const bodyMeta =
+  '<html><head></head><body><meta id="__next-page-redirect" http-equiv="refresh" content="1;url=/login?next=/home"></body></html>'
 
-test('built-boot probe redirect uses loopback origin and page meta refresh', () => {
-  const probeOrigin = 'http://127.0.0.1:51333'
-  assert.equal(parseNextPageRedirectMeta(metaHome), '/login?next=/home')
-  assert.equal(parseNextPageRedirectMeta(metaSemicolonTarget), '/login?next=/home;marker=1')
+test('accepts active head meta refresh and absolute or root-relative locations', async () => {
+  assert.equal(await resolveProtectedRedirect(probeOrigin, '/home', 200, null, metaHome), null)
   assert.equal(
-    parseNextPageRedirectMeta('<meta id="__next-page-redirect" content="1;url=/x"/>'),
-    null,
-  )
-  assert.equal(evaluateProtectedLoginRedirect(probeOrigin, '/home', 307, '/login?next=/home'), null)
-  const metaAccount = headWrap(
-    '<meta id="__next-page-redirect" http-equiv="refresh" content="1;url=/login?next=/account"/>',
-  )
-  assert.equal(resolveProtectedRedirect(probeOrigin, '/account', 200, null, metaAccount), null)
-  assert.equal(
-    resolveProtectedRedirect(probeOrigin, '/memories/new', 307, '/login?next=/memories/new', null),
-    null,
-  )
-  assert.equal(
-    resolveProtectedRedirect(
+    await resolveProtectedRedirect(
       probeOrigin,
+      '/home',
+      307,
+      `${probeOrigin}/login?next=%2Fhome`,
+      null,
+    ),
+    null,
+  )
+  assert.equal(
+    await resolveProtectedRedirect(probeOrigin, '/home', 307, '/login?next=/home', null),
+    null,
+  )
+  assert.equal(
+    await resolveProtectedRedirect(
+      probeOrigin,
+      '/memories/new',
+      200,
+      null,
+      headWrap(
+        '<meta id="__next-page-redirect" http-equiv="refresh" content="1;url=/login?next=%2Fmemories%2Fnew&amp;marker=1"/>',
+      ),
+    ),
+    null,
+  )
+})
+
+test('rejects the observed nested-relative Location false positive', async () => {
+  assert.equal(
+    await resolveProtectedRedirect(
+      probeOrigin,
+      '/memories/new',
+      307,
+      'login?next=/memories/new',
+      null,
+    ),
+    'wrong_path',
+  )
+  assert.equal(
+    await resolveProtectedRedirect(
+      probeOrigin,
+      '/memories/new',
+      200,
+      null,
+      headWrap(
+        '<meta id="__next-page-redirect" http-equiv="refresh" content="1;url=login?next=/memories/new"/>',
+      ),
+    ),
+    'wrong_path',
+  )
+  assert.equal(
+    evaluateProtectedLoginRedirect(probeOrigin, '/memories/new', 307, 'login?next=/memories/new'),
+    'wrong_path',
+  )
+})
+
+test('rejects the observed commented-meta false positive', async () => {
+  assert.equal(
+    await resolveProtectedRedirect(probeOrigin, '/memories/new', 200, null, commentedMeta),
+    'streaming_body',
+  )
+  assert.equal(
+    await resolveProtectedRedirect(probeOrigin, '/home', 200, null, bodyMeta),
+    'streaming_body',
+  )
+})
+
+test('reports controlled failures for malformed and mismatched evidence', async () => {
+  const cases: Array<[string, number, string | null, string | null, string]> = [
+    ['/home', 302, '/login?next=/home', null, 'wrong_status'],
+    ['/home', 307, null, null, 'missing_location'],
+    ['/home', 307, 'https://evil.example/login?next=/home', null, 'wrong_origin'],
+    ['/home', 307, '/memories/login?next=/home', null, 'wrong_path'],
+    ['/home', 307, '/login?next=/account', null, 'wrong_next'],
+    ['/home', 307, 'http://[', null, 'missing_location'],
+    [
       '/home',
       200,
       null,
-      'NEXT_REDIRECT;replace;/login?next=/home;307;',
-    ),
-    'invalid_streaming_proof',
-  )
+      headWrap('<meta id="__next-page-redirect" http-equiv="refresh" content="1;url="/>'),
+      'streaming_body',
+    ],
+    [
+      '/home',
+      200,
+      null,
+      headWrap('<p>NEXT_REDIRECT;replace;/login?next=/home;307;</p>'),
+      'invalid_streaming_proof',
+    ],
+    [
+      '/home',
+      200,
+      null,
+      '<html><body>verification-unavailable</body></html>',
+      'auth_unavailable_shell',
+    ],
+    ['/home', 200, null, '<html><body>no redirect proof</body></html>', 'streaming_body'],
+  ]
+
+  for (const [route, status, location, body, expected] of cases) {
+    assert.equal(
+      await resolveProtectedRedirect(probeOrigin, route, status, location, body),
+      expected,
+      `${route} ${String(status)} ${String(location)}`,
+    )
+  }
 })
 
 test('parses loopback port only from completed Local lines', () => {

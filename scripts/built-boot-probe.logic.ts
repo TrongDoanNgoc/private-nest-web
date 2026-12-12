@@ -1,3 +1,5 @@
+import { parseHeadMetaRefreshTarget } from './built-boot-html.logic'
+
 export type ProtectedRedirectFailure =
   | 'wrong_status'
   | 'missing_location'
@@ -25,18 +27,6 @@ export function parseLoopbackPort(log: string): number | null {
   return null
 }
 
-export function parseNextPageRedirectMeta(body: string): string | null {
-  if (!/<head\b/i.test(body)) return null
-  const metaTag = body.match(/<meta\b[^>]*id="__next-page-redirect"[^>]*>/i)?.[0]
-  if (!metaTag) return null
-  if (!/http-equiv="refresh"/i.test(metaTag) && !/httpEquiv="refresh"/i.test(metaTag)) return null
-  const content = metaTag.match(/\bcontent="([^"]+)"/i)?.[1]
-  if (!content) return null
-  const contentMatch = content.match(/^(\d+);url=(.+)$/i)
-  if (!contentMatch?.[2]) return null
-  return contentMatch[2]
-}
-
 export function evaluateProtectedLoginRedirect(
   probeOrigin: string,
   protectedPath: string,
@@ -46,28 +36,42 @@ export function evaluateProtectedLoginRedirect(
   if (status === 200) return 'streaming_body'
   if (status !== 307 && status !== 308) return 'wrong_status'
   if (!location) return 'missing_location'
+  return evaluateLoginTarget(probeOrigin, protectedPath, location)
+}
 
-  let target: URL
+function evaluateLoginTarget(
+  probeOrigin: string,
+  protectedPath: string,
+  value: string,
+): ProtectedRedirectFailure | null {
+  let base: URL
   try {
-    target = new URL(location, probeOrigin)
+    base = new URL(protectedPath, probeOrigin)
   } catch {
     return 'missing_location'
   }
 
-  if (target.origin !== new URL(probeOrigin).origin) return 'wrong_origin'
+  let target: URL
+  try {
+    target = new URL(value, base)
+  } catch {
+    return 'missing_location'
+  }
+
+  if (target.origin !== base.origin) return 'wrong_origin'
   if (target.pathname !== '/login') return 'wrong_path'
   if (target.searchParams.get('next') !== protectedPath) return 'wrong_next'
 
   return null
 }
 
-export function resolveProtectedRedirect(
+export async function resolveProtectedRedirect(
   probeOrigin: string,
   route: string,
   status: number,
   location: string | null,
   body: string | null,
-): ProtectedRedirectFailure | null {
+): Promise<ProtectedRedirectFailure | null> {
   if (status === 307 || status === 308) {
     return evaluateProtectedLoginRedirect(probeOrigin, route, status, location)
   }
@@ -76,10 +80,8 @@ export function resolveProtectedRedirect(
   }
   if (body.includes('verification-unavailable')) return 'auth_unavailable_shell'
 
-  const metaRedirect = parseNextPageRedirectMeta(body)
-  if (metaRedirect) {
-    return evaluateProtectedLoginRedirect(probeOrigin, route, 307, metaRedirect)
-  }
+  const refreshTarget = await parseHeadMetaRefreshTarget(body)
+  if (refreshTarget) return evaluateLoginTarget(probeOrigin, route, refreshTarget)
   if (body.includes('NEXT_REDIRECT;replace;')) return 'invalid_streaming_proof'
   return 'streaming_body'
 }

@@ -11,7 +11,12 @@ import {
   validatePublicEnv,
 } from '../src/lib/env.validate'
 import { canonicalLinkMatchesOrigin } from './built-boot-canonical.logic'
-import { createChildSession, ShutdownTimeoutError } from './built-boot-child-session.logic'
+import {
+  createChildSession,
+  runSignalCleanup,
+  ShutdownTimeoutError,
+  signalExitCode,
+} from './built-boot-child-session.logic'
 import { parseLoopbackPortFromLogLine, resolveProtectedRedirect } from './built-boot-probe.logic'
 
 const repoRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -161,8 +166,30 @@ async function main(): Promise<void> {
     return shutdownPromise
   }
 
-  const onSignal = () => {
-    void shutdownOnce().then(() => process.exit(130))
+  const classifyShutdownFailure = (error: unknown): string =>
+    error instanceof ShutdownTimeoutError ||
+    (error instanceof VerifyFailure && error.code === 'shutdown_timeout')
+      ? 'shutdown_timeout'
+      : 'verify_failed'
+
+  let signalHandled = false
+  const onSignal = (signal: NodeJS.Signals) => {
+    if (signalHandled) return
+    signalHandled = true
+    void (async () => {
+      try {
+        const outcome = await runSignalCleanup(
+          shutdownOnce,
+          signalExitCode(signal),
+          classifyShutdownFailure,
+        )
+        if (outcome.failure) console.error(outcome.failure)
+        process.exit(outcome.exitCode)
+      } catch {
+        console.error('verify_failed')
+        process.exit(1)
+      }
+    })()
   }
   process.once('SIGINT', onSignal)
   process.once('SIGTERM', onSignal)
@@ -205,7 +232,7 @@ async function main(): Promise<void> {
     if (landing.status !== 200 || !landing.body) {
       throw new VerifyFailure('public_route_check_failed:/:metadata')
     }
-    if (!canonicalLinkMatchesOrigin(landing.body, canonicalOrigin)) {
+    if (!(await canonicalLinkMatchesOrigin(landing.body, canonicalOrigin))) {
       console.error(
         'hint: Next inlines public config at build time; rebuild with matching NEXT_PUBLIC_*',
       )
@@ -221,7 +248,13 @@ async function main(): Promise<void> {
 
     for (const route of protectedRoutes) {
       const { status, location, body } = await fetchManual(probeOrigin, route)
-      const redirectFailure = resolveProtectedRedirect(probeOrigin, route, status, location, body)
+      const redirectFailure = await resolveProtectedRedirect(
+        probeOrigin,
+        route,
+        status,
+        location,
+        body,
+      )
       if (redirectFailure) {
         throw new VerifyFailure(`protected_route_check_failed:${route}:${redirectFailure}`)
       }

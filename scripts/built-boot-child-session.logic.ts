@@ -21,6 +21,29 @@ export type ChildShutdownOptions = {
 
 const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
+type SignalCleanupOutcome = {
+  exitCode: number
+  failure: string | null
+}
+
+export function signalExitCode(signal: NodeJS.Signals): number {
+  return signal === 'SIGINT' ? 130 : 143
+}
+
+export async function runSignalCleanup(
+  shutdown: () => Promise<ChildTermination>,
+  exitCode: number,
+  classifyFailure: (error: unknown) => string,
+): Promise<SignalCleanupOutcome> {
+  try {
+    const termination = await shutdown()
+    if (!termination.exited) return { exitCode: 1, failure: 'shutdown_timeout' }
+    return { exitCode, failure: null }
+  } catch (error) {
+    return { exitCode: 1, failure: classifyFailure(error) }
+  }
+}
+
 export function createChildSession(
   child: ChildProcess,
   options: Partial<ChildShutdownOptions> = {},

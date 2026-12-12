@@ -4,7 +4,9 @@ import { EventEmitter } from 'node:events'
 import { test } from 'node:test'
 import {
   createChildSession,
+  runSignalCleanup,
   ShutdownTimeoutError,
+  signalExitCode,
 } from '../../scripts/built-boot-child-session.logic'
 
 const nodeBin = process.env.NODE ?? 'node'
@@ -43,4 +45,43 @@ test('spawn failure marks child exited on error', async () => {
   const exit = await session.whenExited()
   assert.equal(exit.exited, true)
   assert.equal(exit.code, 1)
+})
+
+test('signal cleanup resolves a controlled nonzero outcome when shutdown rejects', async () => {
+  const outcome = await runSignalCleanup(
+    async () => {
+      throw new ShutdownTimeoutError()
+    },
+    signalExitCode('SIGINT'),
+    () => 'shutdown_timeout',
+  )
+  assert.deepEqual(outcome, { exitCode: 1, failure: 'shutdown_timeout' })
+
+  const unexpected = await runSignalCleanup(
+    async () => {
+      throw new Error('raw detail that must not be printed')
+    },
+    signalExitCode('SIGTERM'),
+    () => 'verify_failed',
+  )
+  assert.deepEqual(unexpected, { exitCode: 1, failure: 'verify_failed' })
+  assert.equal(signalExitCode('SIGINT'), 130)
+  assert.equal(signalExitCode('SIGTERM'), 143)
+  assert.ok(signalExitCode('SIGTERM') > 0)
+})
+
+test('signal cleanup keeps a nonzero status when shutdown succeeds', async () => {
+  const outcome = await runSignalCleanup(
+    async () => ({ code: null, signal: 'SIGTERM', exited: true }),
+    signalExitCode('SIGTERM'),
+    () => 'verify_failed',
+  )
+  assert.deepEqual(outcome, { exitCode: 143, failure: null })
+
+  const notExited = await runSignalCleanup(
+    async () => ({ code: null, signal: null, exited: false }),
+    signalExitCode('SIGINT'),
+    () => 'verify_failed',
+  )
+  assert.deepEqual(notExited, { exitCode: 1, failure: 'shutdown_timeout' })
 })
