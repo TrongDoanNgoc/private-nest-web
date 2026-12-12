@@ -20,6 +20,11 @@ import { PageHeader } from '@/components/ui/PageHeader'
 import { useCurrentUser } from '@/features/auth/context/CurrentUserContext'
 import { useProfile } from '@/features/auth/hooks/useProfile'
 import {
+  journalAlertMessage,
+  memoryCreateUILabels,
+  resolveCreateMemoryFormActions,
+} from '@/features/memories/hooks/memoryCreate.logic'
+import {
   type PhotoDraft,
   type PhotoSaveStatus,
   useCreateMemory,
@@ -222,7 +227,15 @@ export function MemoryCreateView() {
       setFormError(t('memories.no_photo_selected'))
       return
     }
-    if (create.saved || create.isRunning || create.isReconciling || isSelecting) return
+    if (
+      create.saved ||
+      create.isRunning ||
+      create.isReconciling ||
+      create.isClearing ||
+      isSelecting
+    ) {
+      return
+    }
     setFormError('')
     await create.save(values, {
       resolveIsFirstMemory: () =>
@@ -310,17 +323,35 @@ export function MemoryCreateView() {
 
   const draft = create.draft
   const hasAcceptedPreview = acceptedPreviewCount > 0
-  const hasPayload = Boolean(draft?.file) || Boolean(draft?.path)
-  const pickerDisabled = create.isRunning || create.saved || !create.canReplace || isSelecting
-  const canSave =
-    Boolean(draft) &&
-    hasPayload &&
-    !create.isRunning &&
-    !create.isReconciling &&
-    !create.saved &&
-    !isSelecting &&
-    !form.formState.isSubmitting
-  const isRetryState = Boolean(draft?.outcomeUnknown || draft?.status === 'error')
+  const formActions = resolveCreateMemoryFormActions({
+    hasDraft: Boolean(draft),
+    hasFile: Boolean(draft?.file),
+    hasUploadedPath: Boolean(draft?.path),
+    hasRecoverySnapshot: create.hasRecoverySnapshot,
+    hasPendingJournal: Boolean(create.pendingDraft),
+    isRunning: create.isRunning,
+    isReconciling: create.isReconciling,
+    isCheckingStatus: create.isCheckingStatus,
+    saved: create.saved,
+    isSelecting,
+    isSubmitting: form.formState.isSubmitting,
+    outcomeUnknown: Boolean(draft?.outcomeUnknown),
+    status: draft?.status ?? null,
+    rowWriteAttempted: Boolean(draft?.rowWriteAttempted),
+    journalStage: draft?.journalStage ?? null,
+    lookupFailedWithStoredPath: Boolean(draft?.lookupFailedWithStoredPath),
+    cleanupFailed: create.cleanupFailed,
+    needsStatusCheck: Boolean(draft?.needsStatusCheck),
+    journalReadFailed: create.journalReadFailed,
+    journalMountIssue: create.journalMountIssue,
+    isClearing: create.isClearing,
+  })
+  const pickerDisabled =
+    create.isRunning || create.isClearing || create.saved || !create.canReplace || isSelecting
+  const canSave = formActions.canSave
+  const canCheckSaveStatus = formActions.canCheckSaveStatus && !create.isCheckingStatus
+  const isRetryState =
+    formActions.primarySaveKind !== 'save' && formActions.primarySaveKind !== 'busy'
   const submitLabel = resolveSubmitLabel(draft, create.isRunning)
   const photoStatusText = create.isReconciling
     ? t('memories.reconciling_status')
@@ -540,13 +571,80 @@ export function MemoryCreateView() {
             </Alert>
           ) : null}
 
-          {draft?.status === 'error' && draft.outcomeUnknown ? (
+          {formActions.alert.kind === 'journal_read_failed' ? (
+            <Alert role="alert" status="warning">
+              <Alert.Indicator>
+                <Icon name="CircleAlert" size="sm" />
+              </Alert.Indicator>
+              <Alert.Content>
+                <Alert.Title>{memoryCreateUILabels.journalReadFailed}</Alert.Title>
+                <Alert.Description>
+                  <Button
+                    onPress={() => {
+                      create.retryLoadPendingJournal()
+                    }}
+                    size="sm"
+                    variant="secondary"
+                  >
+                    {memoryCreateUILabels.reloadJournal}
+                  </Button>
+                </Alert.Description>
+              </Alert.Content>
+            </Alert>
+          ) : null}
+
+          {formActions.alert.kind === 'journal_expired' ? (
+            <Alert role="alert" status="warning">
+              <Alert.Indicator>
+                <Icon name="CircleAlert" size="sm" />
+              </Alert.Indicator>
+              <Alert.Content>
+                <Alert.Description>{memoryCreateUILabels.journalExpired}</Alert.Description>
+              </Alert.Content>
+            </Alert>
+          ) : null}
+
+          {formActions.alert.kind === 'journal_invalid' ? (
+            <Alert role="alert" status="warning">
+              <Alert.Indicator>
+                <Icon name="CircleAlert" size="sm" />
+              </Alert.Indicator>
+              <Alert.Content>
+                <Alert.Description>{memoryCreateUILabels.journalInvalid}</Alert.Description>
+              </Alert.Content>
+            </Alert>
+          ) : null}
+
+          {formActions.alert.kind === 'journal' ? (
+            <Alert role="alert" status="warning">
+              <Alert.Indicator>
+                <Icon name="CircleAlert" size="sm" />
+              </Alert.Indicator>
+              <Alert.Content>
+                <Alert.Title>{journalAlertMessage(formActions.alert.stage)}</Alert.Title>
+              </Alert.Content>
+            </Alert>
+          ) : null}
+
+          {formActions.alert.kind === 'cleanup_failed' ? (
+            <Alert role="status" status="warning">
+              <Alert.Indicator>
+                <Icon name="CircleAlert" size="sm" />
+              </Alert.Indicator>
+              <Alert.Content>
+                <Alert.Description>{memoryCreateUILabels.draftCleanupFailed}</Alert.Description>
+              </Alert.Content>
+            </Alert>
+          ) : null}
+
+          {formActions.alert.kind === 'outcome_unknown' ? (
             <Alert role="alert" status="warning">
               <Alert.Indicator>
                 <Icon name="CircleAlert" size="sm" />
               </Alert.Indicator>
               <Alert.Content>
                 <Alert.Title>{t('memories.save_outcome_unknown')}</Alert.Title>
+                <Alert.Description>{formActions.checkSaveStatusLabel}</Alert.Description>
               </Alert.Content>
             </Alert>
           ) : null}
@@ -563,7 +661,7 @@ export function MemoryCreateView() {
             </Alert>
           ) : null}
 
-          {draft?.status === 'error' ? (
+          {draft?.status === 'error' && !draft.outcomeUnknown && draft.stage === 'upload' ? (
             <Alert role="alert" status="danger">
               <Alert.Indicator>
                 <Icon name="CircleAlert" size="sm" />
@@ -591,6 +689,25 @@ export function MemoryCreateView() {
               )}
               {submitLabel}
             </Button>
+
+            {canCheckSaveStatus ? (
+              <Button
+                isDisabled={create.isRunning || create.isReconciling || create.isClearing}
+                isPending={create.isCheckingStatus}
+                onPress={() => {
+                  void create.checkSaveStatus()
+                }}
+                type="button"
+                variant="secondary"
+              >
+                {create.isCheckingStatus ? (
+                  <Spinner color="current" size="sm" />
+                ) : (
+                  <Icon name="CircleAlert" size="sm" />
+                )}
+                {formActions.checkSaveStatusLabel}
+              </Button>
+            ) : null}
 
             {create.saved ? (
               <>

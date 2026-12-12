@@ -1,0 +1,630 @@
+import type { MemoryFormValues } from '@/features/memories/schema'
+import type {
+  AttemptMemoryDraftSaveResult,
+  DraftJournalStage,
+  LoadPendingDraftResult,
+  PendingMemoryDraft,
+  ReconcileOutcome,
+} from '@/features/memories/services/memoryDraft'
+import type { OperationLock } from '@/features/memories/utils/writeGuards'
+
+export type PhotoSaveStatus = 'idle' | 'uploading' | 'uploaded' | 'saving' | 'saved' | 'error'
+export type PhotoSaveStage = 'upload' | 'save' | null
+
+export type MemoryAttemptSnapshot = {
+  memoryId: string
+  path: string | null
+  payload: MemoryFormValues
+  firstMemory: boolean | null
+  rowWriteAttempted: boolean
+}
+
+export const memoryCreateUILabels = {
+  checkSaveStatus: 'Kiểm tra trạng thái lưu',
+  journalInitial:
+    'Không ghi được bản nháp trên trình duyệt. Bạn thử lại hoặc kiểm tra dung lượng nhé.',
+  journalPostUpload:
+    'Ảnh đã tải lên nhưng bản nháp trình duyệt chưa cập nhật. Bạn thử lưu lại, chưa nên đổi ảnh.',
+  journalPreInsert:
+    'Ảnh sẵn sàng lưu nhưng bản nháp trình duyệt chưa ghi được. Bạn thử lưu lại nhé.',
+  draftCleanupFailed:
+    'Đã lưu kỷ niệm nhưng chưa dọn được bản nháp trên trình duyệt. Bạn có thể bỏ qua.',
+  journalReadFailed:
+    'Không đọc được bản nháp lưu trên trình duyệt. Bạn tải lại bản nháp trước khi lưu tiếp.',
+  reloadJournal: 'Tải lại bản nháp',
+  journalExpired: 'Bản nháp lưu đã quá 24 giờ. Bạn kiểm tra trạng thái lưu trước khi lưu tiếp nhé.',
+  journalInvalid: 'Bản nháp lưu bị hỏng và không khôi phục được. Bạn chọn ảnh mới rồi lưu lại nhé.',
+} as const
+
+export type CreateMemoryAlert =
+  | { kind: 'none' }
+  | { kind: 'outcome_unknown' }
+  | { kind: 'journal'; stage: DraftJournalStage }
+  | { kind: 'cleanup_failed' }
+  | { kind: 'journal_read_failed' }
+  | { kind: 'journal_expired' }
+  | { kind: 'journal_invalid' }
+
+export type CreateMemoryFormGate = {
+  hasDraft: boolean
+  hasFile: boolean
+  hasUploadedPath: boolean
+  hasRecoverySnapshot: boolean
+  hasPendingJournal: boolean
+  isRunning: boolean
+  isReconciling: boolean
+  isCheckingStatus: boolean
+  saved: boolean
+  isSelecting: boolean
+  isSubmitting: boolean
+  outcomeUnknown: boolean
+  status: PhotoSaveStatus | null
+  rowWriteAttempted: boolean
+  journalStage: DraftJournalStage | null
+  lookupFailedWithStoredPath: boolean
+  cleanupFailed: boolean
+  needsStatusCheck: boolean
+  journalReadFailed: boolean
+  journalMountIssue: 'read_failed' | 'expired' | 'invalid' | null
+  isClearing: boolean
+}
+
+export type CreateMemoryFormActions = {
+  canSave: boolean
+  canCheckSaveStatus: boolean
+  primarySaveKind: 'save' | 'retry_save' | 'retry_upload' | 'busy'
+  alert: CreateMemoryAlert
+  checkSaveStatusLabel: string
+}
+
+export function hasPersistablePhotoPayload(input: {
+  hasFile: boolean
+  hasUploadedPath: boolean
+}): boolean {
+  return input.hasFile || input.hasUploadedPath
+}
+
+export function mergeRecoveryPath(
+  storedPath: string | null,
+  activePath: string | null,
+): string | null {
+  return activePath ?? storedPath
+}
+
+export type JournalReadInterpretation =
+  | { status: 'ok'; draft: PendingMemoryDraft }
+  | { status: 'missing' }
+  | { status: 'read_failed' }
+  | { status: 'expired'; draft: PendingMemoryDraft }
+  | { status: 'invalid' }
+
+export type JournalMountIssue = 'read_failed' | 'expired' | 'invalid' | null
+
+export function interpretPendingJournalRead(
+  result: LoadPendingDraftResult,
+): JournalReadInterpretation {
+  if (result.ok) return { status: 'ok', draft: result.draft }
+  switch (result.reason) {
+    case 'missing':
+      return { status: 'missing' }
+    case 'storage_unavailable':
+      return { status: 'read_failed' }
+    case 'expired':
+      return { status: 'expired', draft: result.draft }
+    case 'invalid':
+      return { status: 'invalid' }
+    default: {
+      const _exhaustive: never = result
+      return _exhaustive
+    }
+  }
+}
+
+export type JournalRecoveryMode = 'mount' | 'save' | 'check'
+
+export type JournalRecoveryDecision =
+  | { kind: 'fails_closed' }
+  | { kind: 'adopt'; draft: PendingMemoryDraft; expired: boolean }
+  | { kind: 'proceed'; warning: 'expired' | 'invalid' | null }
+
+export function decideJournalRecovery(input: {
+  mode: JournalRecoveryMode
+  interpretation: JournalReadInterpretation
+  attempt: MemoryAttemptSnapshot | null
+}): JournalRecoveryDecision {
+  const { interpretation, attempt, mode } = input
+  if (interpretation.status === 'read_failed') return { kind: 'fails_closed' }
+  if (interpretation.status === 'missing') return { kind: 'proceed', warning: null }
+  if (interpretation.status === 'invalid') return { kind: 'proceed', warning: 'invalid' }
+
+  const draft = interpretation.draft
+  const expired = interpretation.status === 'expired'
+  if (attempt && attempt.memoryId !== draft.memoryId) {
+    return { kind: 'proceed', warning: null }
+  }
+  if (mode === 'mount' || (attempt === null && draft.path !== null)) {
+    return { kind: 'adopt', draft, expired }
+  }
+  return { kind: 'proceed', warning: expired ? 'expired' : null }
+}
+
+export function mergeReseedFromStoredJournal(input: {
+  stored: PendingMemoryDraft
+  attempt: MemoryAttemptSnapshot | null
+  activePath: string | null
+  activePayload: MemoryFormValues | null
+}): { formSeed: PendingMemoryDraft; attempt: MemoryAttemptSnapshot } {
+  const path = mergeRecoveryPath(
+    input.stored.path,
+    mergeRecoveryPath(input.attempt?.path ?? null, input.activePath),
+  )
+  const payload = input.activePayload ??
+    input.attempt?.payload ?? {
+      title: input.stored.title,
+      caption: input.stored.caption,
+      memoryDate: input.stored.memoryDate,
+    }
+  const formSeed: PendingMemoryDraft = {
+    ...input.stored,
+    path,
+    title: payload.title,
+    caption: payload.caption,
+    memoryDate: payload.memoryDate,
+  }
+  return {
+    formSeed,
+    attempt: {
+      memoryId: formSeed.memoryId,
+      path,
+      payload,
+      firstMemory: input.attempt?.firstMemory ?? input.stored.firstMemory,
+      rowWriteAttempted: Boolean(path) && (input.attempt?.rowWriteAttempted ?? Boolean(path)),
+    },
+  }
+}
+
+export function acquireExclusiveOperation(lock: OperationLock): boolean {
+  return lock.tryAcquire()
+}
+
+export function buildRecoveryFormGate(input: {
+  hasFile: boolean
+  path: string | null
+  status: PhotoSaveStatus
+  outcomeUnknown: boolean
+  needsStatusCheck: boolean
+  rowWriteAttempted: boolean
+  lookupFailedWithStoredPath: boolean
+  hasRecoverySnapshot: boolean
+  hasPendingJournal: boolean
+  journalReadFailed?: boolean
+}): CreateMemoryFormGate {
+  return {
+    hasDraft: true,
+    hasFile: input.hasFile,
+    hasUploadedPath: Boolean(input.path),
+    hasRecoverySnapshot: input.hasRecoverySnapshot,
+    hasPendingJournal: input.hasPendingJournal,
+    isRunning: false,
+    isReconciling: false,
+    isCheckingStatus: false,
+    isClearing: false,
+    saved: false,
+    isSelecting: false,
+    isSubmitting: false,
+    outcomeUnknown: input.outcomeUnknown,
+    status: input.status,
+    rowWriteAttempted: input.rowWriteAttempted,
+    journalStage: null,
+    lookupFailedWithStoredPath: input.lookupFailedWithStoredPath,
+    cleanupFailed: false,
+    needsStatusCheck: input.needsStatusCheck,
+    journalReadFailed: input.journalReadFailed ?? false,
+    journalMountIssue: null,
+  }
+}
+
+export function buildReconcileDraft(
+  userId: string,
+  stored: PendingMemoryDraft | null,
+  attempt: MemoryAttemptSnapshot | null,
+): PendingMemoryDraft | null {
+  if (attempt) {
+    return {
+      version: 1,
+      userId,
+      memoryId: attempt.memoryId,
+      path: mergeRecoveryPath(stored?.path ?? null, attempt.path),
+      title: attempt.payload.title,
+      caption: attempt.payload.caption,
+      memoryDate: attempt.payload.memoryDate,
+      firstMemory: attempt.firstMemory,
+      createdAt: stored?.createdAt ?? Date.now(),
+    }
+  }
+  return stored
+}
+
+export function snapshotFromPending(draft: PendingMemoryDraft): MemoryAttemptSnapshot {
+  return {
+    memoryId: draft.memoryId,
+    path: draft.path,
+    payload: {
+      title: draft.title,
+      caption: draft.caption,
+      memoryDate: draft.memoryDate,
+    },
+    firstMemory: draft.firstMemory,
+    rowWriteAttempted: Boolean(draft.path),
+  }
+}
+
+export function canReplaceSelectedPhoto(gate: {
+  isRunning: boolean
+  isReconciling: boolean
+  isCheckingStatus: boolean
+  isClearing: boolean
+  outcomeUnknown: boolean
+  hasUploadedPath: boolean
+  rowWriteAttempted: boolean
+  lookupFailedWithStoredPath: boolean
+  needsStatusCheck: boolean
+}): boolean {
+  if (
+    gate.isRunning ||
+    gate.isReconciling ||
+    gate.isCheckingStatus ||
+    gate.isClearing ||
+    gate.outcomeUnknown
+  ) {
+    return false
+  }
+  if (
+    gate.hasUploadedPath &&
+    (gate.rowWriteAttempted || gate.lookupFailedWithStoredPath || gate.needsStatusCheck)
+  ) {
+    return false
+  }
+  return true
+}
+
+export function shouldRecommendStatusCheck(input: {
+  needsStatusCheck: boolean
+  outcomeUnknown: boolean
+  lookupFailedWithStoredPath: boolean
+  journalReadFailed: boolean
+}): boolean {
+  return (
+    input.needsStatusCheck ||
+    input.outcomeUnknown ||
+    input.lookupFailedWithStoredPath ||
+    input.journalReadFailed
+  )
+}
+
+export function shouldAbortStaleClear(input: {
+  startedMemoryId: string | null
+  currentMemoryId: string | null
+  activityToken: number
+  currentActivityToken: number
+  stillOwner: boolean
+}): boolean {
+  if (!input.stillOwner) return true
+  if (input.activityToken !== input.currentActivityToken) return true
+  if (input.startedMemoryId === null) return false
+  if (input.currentMemoryId === null) return true
+  return input.startedMemoryId !== input.currentMemoryId
+}
+
+export function resolveCreateMemoryFormActions(
+  gate: CreateMemoryFormGate,
+): CreateMemoryFormActions {
+  if (gate.isRunning || gate.isCheckingStatus || gate.isClearing) {
+    return {
+      canSave: false,
+      canCheckSaveStatus: false,
+      primarySaveKind: 'busy',
+      alert: alertFromGate(gate),
+      checkSaveStatusLabel: memoryCreateUILabels.checkSaveStatus,
+    }
+  }
+
+  const alert = alertFromGate(gate)
+  const checkSaveStatusLabel = memoryCreateUILabels.checkSaveStatus
+
+  if (gate.outcomeUnknown) {
+    return {
+      canSave: false,
+      canCheckSaveStatus:
+        gate.hasDraft &&
+        !gate.isReconciling &&
+        !gate.saved &&
+        !gate.isSelecting &&
+        !gate.journalReadFailed &&
+        (gate.hasRecoverySnapshot || gate.hasPendingJournal || gate.rowWriteAttempted),
+      primarySaveKind: 'retry_save',
+      alert,
+      checkSaveStatusLabel,
+    }
+  }
+
+  if (gate.journalStage) {
+    return {
+      canSave:
+        gate.hasDraft &&
+        hasPersistablePhotoPayload({
+          hasFile: gate.hasFile,
+          hasUploadedPath: gate.hasUploadedPath,
+        }) &&
+        !gate.isReconciling &&
+        !gate.saved &&
+        !gate.isSelecting &&
+        !gate.isSubmitting &&
+        !gate.journalReadFailed,
+      canCheckSaveStatus: false,
+      primarySaveKind: gate.hasUploadedPath ? 'retry_save' : 'retry_upload',
+      alert,
+      checkSaveStatusLabel,
+    }
+  }
+
+  const recommendCheck = shouldRecommendStatusCheck({
+    needsStatusCheck: gate.needsStatusCheck,
+    outcomeUnknown: gate.outcomeUnknown,
+    lookupFailedWithStoredPath: gate.lookupFailedWithStoredPath,
+    journalReadFailed: gate.journalReadFailed,
+  })
+
+  const canCheckSaveStatus =
+    gate.hasDraft &&
+    !gate.isReconciling &&
+    !gate.saved &&
+    !gate.isSelecting &&
+    !gate.journalReadFailed &&
+    recommendCheck
+
+  const canSave =
+    gate.hasDraft &&
+    hasPersistablePhotoPayload({
+      hasFile: gate.hasFile,
+      hasUploadedPath: gate.hasUploadedPath,
+    }) &&
+    !gate.isReconciling &&
+    !gate.saved &&
+    !gate.isSelecting &&
+    !gate.isSubmitting &&
+    !gate.journalReadFailed &&
+    !recommendCheck
+
+  let primarySaveKind: CreateMemoryFormActions['primarySaveKind'] = 'save'
+  if (gate.status === 'error') {
+    primarySaveKind = gate.hasUploadedPath ? 'retry_save' : 'retry_upload'
+  }
+
+  return { canSave, canCheckSaveStatus, primarySaveKind, alert, checkSaveStatusLabel }
+}
+
+function alertFromGate(gate: CreateMemoryFormGate): CreateMemoryAlert {
+  if (gate.journalReadFailed || gate.journalMountIssue === 'read_failed') {
+    return { kind: 'journal_read_failed' }
+  }
+  if (gate.journalStage) return { kind: 'journal', stage: gate.journalStage }
+  if (gate.outcomeUnknown) return { kind: 'outcome_unknown' }
+  if (gate.journalMountIssue === 'expired') return { kind: 'journal_expired' }
+  if (gate.journalMountIssue === 'invalid') return { kind: 'journal_invalid' }
+  if (gate.cleanupFailed) return { kind: 'cleanup_failed' }
+  return { kind: 'none' }
+}
+
+export function journalAlertMessage(stage: DraftJournalStage): string {
+  if (stage === 'post_upload') return memoryCreateUILabels.journalPostUpload
+  if (stage === 'pre_insert') return memoryCreateUILabels.journalPreInsert
+  return memoryCreateUILabels.journalInitial
+}
+
+export type ResumedDraftSnapshot = {
+  status: PhotoSaveStatus
+  outcomeUnknown: boolean
+  rowWriteAttempted: boolean
+  lookupFailedWithStoredPath: boolean
+  needsStatusCheck: boolean
+}
+
+export function resumeDraftAfterInitialLookup(
+  pendingPath: string | null,
+  lookup: 'row_missing' | 'lookup_failed',
+): ResumedDraftSnapshot {
+  const uploaded = Boolean(pendingPath)
+  return {
+    status: 'idle',
+    outcomeUnknown: false,
+    rowWriteAttempted: uploaded,
+    lookupFailedWithStoredPath: lookup === 'lookup_failed' && uploaded,
+    needsStatusCheck: lookup === 'lookup_failed' || uploaded || !pendingPath,
+  }
+}
+
+export function needsStatusCheckAfterPendingSave(): boolean {
+  return true
+}
+
+export type RecoveryTransitionInput = {
+  path: string | null
+  activePath: string | null
+  rowWriteAttempted: boolean
+  outcome: ReconcileOutcome
+}
+
+export type RecoveryTransitionResult =
+  | {
+      kind: 'saved'
+      path: string | null
+      rowWriteAttempted: false
+      outcomeUnknown: false
+      lookupFailedWithStoredPath: false
+      needsStatusCheck: false
+    }
+  | {
+      kind: 'conflict'
+      path: string | null
+      rowWriteAttempted: false
+      outcomeUnknown: false
+      lookupFailedWithStoredPath: false
+      needsStatusCheck: false
+    }
+  | {
+      kind: 'still_pending'
+      path: string | null
+      rowWriteAttempted: true
+      outcomeUnknown: true
+      lookupFailedWithStoredPath: false
+      needsStatusCheck: true
+    }
+  | {
+      kind: 'missing_retryable'
+      path: string | null
+      rowWriteAttempted: boolean
+      outcomeUnknown: false
+      lookupFailedWithStoredPath: false
+      needsStatusCheck: false
+    }
+
+export function transitionAfterRecoveryCheck(
+  input: RecoveryTransitionInput,
+): RecoveryTransitionResult {
+  const path = mergeRecoveryPath(input.path, input.activePath)
+  switch (input.outcome) {
+    case 'saved':
+      return {
+        kind: 'saved',
+        path,
+        rowWriteAttempted: false,
+        outcomeUnknown: false,
+        lookupFailedWithStoredPath: false,
+        needsStatusCheck: false,
+      }
+    case 'conflict':
+      return {
+        kind: 'conflict',
+        path,
+        rowWriteAttempted: false,
+        outcomeUnknown: false,
+        lookupFailedWithStoredPath: false,
+        needsStatusCheck: false,
+      }
+    case 'pending':
+      return {
+        kind: 'still_pending',
+        path,
+        rowWriteAttempted: true,
+        outcomeUnknown: true,
+        lookupFailedWithStoredPath: false,
+        needsStatusCheck: true,
+      }
+    case 'missing':
+      return {
+        kind: 'missing_retryable',
+        path,
+        rowWriteAttempted: input.rowWriteAttempted && Boolean(path),
+        outcomeUnknown: false,
+        lookupFailedWithStoredPath: false,
+        needsStatusCheck: false,
+      }
+    default: {
+      const _exhaustive: never = input.outcome
+      return _exhaustive
+    }
+  }
+}
+
+export function applyAttemptSaveToDraft(result: AttemptMemoryDraftSaveResult): {
+  journalStage: DraftJournalStage | null
+  outcomeUnknown: boolean
+  needsStatusCheck: boolean
+  rowWriteAttempted: boolean
+  status: PhotoSaveStatus
+  stage: PhotoSaveStage
+  definitiveFailure: boolean
+  path: string | null
+} {
+  switch (result.outcome) {
+    case 'saved':
+      return {
+        journalStage: null,
+        outcomeUnknown: false,
+        needsStatusCheck: false,
+        rowWriteAttempted: false,
+        status: 'saved',
+        stage: null,
+        definitiveFailure: false,
+        path: result.path,
+      }
+    case 'journal_error':
+      return {
+        journalStage: result.journalStage,
+        outcomeUnknown: false,
+        needsStatusCheck: false,
+        rowWriteAttempted: false,
+        status: 'error',
+        stage:
+          result.journalStage === 'post_upload'
+            ? 'upload'
+            : result.journalStage === 'initial'
+              ? 'save'
+              : 'save',
+        definitiveFailure: false,
+        path: result.path,
+      }
+    case 'upload_error':
+      return {
+        journalStage: null,
+        outcomeUnknown: false,
+        needsStatusCheck: false,
+        rowWriteAttempted: false,
+        status: 'error',
+        stage: 'upload',
+        definitiveFailure: false,
+        path: result.path,
+      }
+    case 'failed':
+    case 'conflict':
+      return {
+        journalStage: null,
+        outcomeUnknown: false,
+        needsStatusCheck: false,
+        rowWriteAttempted: false,
+        status: 'error',
+        stage: 'save',
+        definitiveFailure: true,
+        path: result.path,
+      }
+    case 'pending':
+      return {
+        journalStage: null,
+        outcomeUnknown: true,
+        needsStatusCheck: true,
+        rowWriteAttempted: result.rowWriteAttempted,
+        status: 'error',
+        stage: 'save',
+        definitiveFailure: false,
+        path: result.path,
+      }
+    default: {
+      const _exhaustive: never = result.outcome
+      return _exhaustive
+    }
+  }
+}
+
+export function attemptSnapshotFromSaveResult(
+  result: AttemptMemoryDraftSaveResult,
+  values: MemoryFormValues,
+): MemoryAttemptSnapshot {
+  return {
+    memoryId: result.memoryId,
+    path: result.path,
+    payload: result.payload ?? values,
+    firstMemory: result.firstMemory,
+    rowWriteAttempted: result.rowWriteAttempted,
+  }
+}
