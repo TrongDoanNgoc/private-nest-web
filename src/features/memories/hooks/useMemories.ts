@@ -49,6 +49,7 @@ import {
   mapMemoryRow,
   throwIfAborted,
 } from '@/features/memories/services/memory.mapper'
+import { memoryMediaOverrides } from '@/features/memories/services/memory.mediaOverrides'
 import {
   deleteMemory,
   type MemoriesPage,
@@ -58,7 +59,14 @@ import {
 import type { Memory, MemoryUpdate } from '@/features/memories/types'
 import { trackEvent } from '@/lib/analytics'
 import { isSupabaseConfigured, supabaseAnonKey, supabaseUrl } from '@/lib/env'
-import { getVerifiedMediaViewer, isDirectMediaUri, SIGNED_MEDIA_URL_TTL_SEC } from '@/lib/media'
+import {
+  getMediaEpoch,
+  getVerifiedMediaViewer,
+  isDirectMediaUri,
+  isMediaEpochCurrent,
+  isVerifiedMediaViewerKnown,
+  SIGNED_MEDIA_URL_TTL_SEC,
+} from '@/lib/media'
 import { getSupabaseBrowserClient } from '@/lib/supabase/client'
 import type { Database } from '@/lib/supabase/database'
 
@@ -104,6 +112,7 @@ async function withScopedRead<T>(
   const outcome = await runScopedRead({
     viewerId,
     signal,
+    isVerifiedViewerKnown: isVerifiedMediaViewerKnown,
     getVerifiedViewerId: getVerifiedMediaViewer,
     getSession: readBrowserSession,
     read: (accessToken) => read(scopedClient(accessToken)),
@@ -112,11 +121,13 @@ async function withScopedRead<T>(
   return outcome.value
 }
 
-async function signScopedMedia(
+export async function signScopedMediaUrls(
   supabase: ScopedMemoriesClient,
   bucket: string,
   values: Array<string | null | undefined>,
+  viewerId: string,
 ): Promise<Array<string | null>> {
+  const epoch = getMediaEpoch()
   const results: Array<string | null> = new Array(values.length).fill(null)
   const pendingIndexes: number[] = []
   const pendingPaths: string[] = []
@@ -127,6 +138,11 @@ async function signScopedMedia(
     if (!value) continue
     if (isDirectMediaUri(value)) {
       results[index] = value
+      continue
+    }
+    const warm = memoryMediaOverrides.read({ bucket, path: value, viewerId, epoch })
+    if (warm) {
+      results[index] = warm
       continue
     }
     pendingIndexes.push(index)
@@ -142,10 +158,19 @@ async function signScopedMedia(
     .from(bucket)
     .createSignedUrls(pendingPaths, SIGNED_MEDIA_URL_TTL_SEC)
   if (error) throw error
+  if (!isMediaEpochCurrent(epoch) || getVerifiedMediaViewer() !== viewerId) return results
 
   const byPath = new Map<string, string>()
   for (const row of data ?? []) {
-    if (row.path && row.signedUrl && !row.error) byPath.set(row.path, row.signedUrl)
+    if (!row.path || !row.signedUrl || row.error) continue
+    byPath.set(row.path, row.signedUrl)
+    memoryMediaOverrides.remember({
+      bucket,
+      path: row.path,
+      url: row.signedUrl,
+      viewerId,
+      epoch,
+    })
   }
 
   for (const index of pendingIndexes) {
@@ -164,7 +189,7 @@ function scopedContext(
   return {
     viewerId,
     signal,
-    signer: (bucket, values) => signScopedMedia(supabase, bucket, values),
+    signer: (bucket, values) => signScopedMediaUrls(supabase, bucket, values, viewerId),
   }
 }
 
@@ -303,11 +328,12 @@ export async function runMemoriesFetchNextPage(
 ) {
   const state = queryClient.getQueryState(listInfiniteKey)
   const isForwardPageLoading = state?.fetchMeta?.fetchMore?.direction === 'forward'
-  const isBackgroundRefetching = state
-    ? state.fetchStatus === 'fetching' && state.fetchMeta?.fetchMore === undefined
+  const hasBackgroundFetch = state
+    ? (state.fetchStatus === 'fetching' || state.fetchStatus === 'paused') &&
+      state.fetchMeta?.fetchMore === undefined
     : input.isRefetching && !input.isFetchingNextPage
 
-  if (!isForwardPageLoading && isBackgroundRefetching) {
+  if (!isForwardPageLoading && hasBackgroundFetch) {
     await queryClient.cancelQueries({ queryKey: listInfiniteKey })
   }
   return fetchNextPage({ cancelRefetch: false })

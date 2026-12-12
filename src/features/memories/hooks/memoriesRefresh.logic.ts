@@ -28,8 +28,7 @@ export type MemoriesRefreshGate = {
   shouldRevalidate: (query: MemoriesRefreshQuery, now?: number) => boolean
 }
 
-function isReadOnlySettledDetail(query: MemoriesRefreshQuery): boolean {
-  if (query.state.status !== 'success') return false
+function isReadOnlyDetail(query: MemoriesRefreshQuery): boolean {
   const data = query.state.data
   if (typeof data !== 'object' || data === null) return false
   const ownerId = (data as { userId?: unknown }).userId
@@ -41,7 +40,7 @@ export function isEligibleMemoriesRefreshQuery(query: MemoriesRefreshQuery): boo
   if (queryKey[0] !== 'memories' || typeof queryKey[1] !== 'string') return false
   const kind = queryKey[2]
   if (kind === 'list') return queryKey[3] === 'infinite'
-  if (kind === 'detail') return isReadOnlySettledDetail(query)
+  if (kind === 'detail') return isReadOnlyDetail(query)
   return typeof kind === 'string' && ELIGIBLE_QUERY_KINDS.has(kind)
 }
 
@@ -113,18 +112,28 @@ export function refetchEligibleMemoriesOnFocus(
   )
 }
 
-function readTokenSubject(accessToken: string): string | null {
+type TokenClaims = {
+  subject: string | null
+  sessionId: string | null
+}
+
+function readTokenClaims(accessToken: string): TokenClaims {
   const payload = accessToken.split('.')[1]
-  if (!payload) return null
+  if (!payload) return { subject: null, sessionId: null }
   try {
     const base64 = payload.replace(/-/g, '+').replace(/_/g, '/')
     const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4)
     const data: unknown = JSON.parse(atob(padded))
-    if (typeof data !== 'object' || data === null) return null
-    const subject = (data as { sub?: unknown }).sub
-    return typeof subject === 'string' ? subject : null
+    if (typeof data !== 'object' || data === null) {
+      return { subject: null, sessionId: null }
+    }
+    const claims = data as { sub?: unknown; session_id?: unknown }
+    return {
+      subject: typeof claims.sub === 'string' ? claims.sub : null,
+      sessionId: typeof claims.session_id === 'string' ? claims.session_id : null,
+    }
   } catch {
-    return null
+    return { subject: null, sessionId: null }
   }
 }
 
@@ -132,8 +141,16 @@ export function sessionMatchesViewer(session: RefreshSession | null, viewerId: s
   return (
     session !== null &&
     session.userId === viewerId &&
-    readTokenSubject(session.accessToken) === viewerId
+    readTokenClaims(session.accessToken).subject === viewerId
   )
+}
+
+function sessionContinues(previous: RefreshSession, current: RefreshSession): boolean {
+  if (!sessionMatchesViewer(current, previous.userId)) return false
+  const before = readTokenClaims(previous.accessToken).sessionId
+  const after = readTokenClaims(current.accessToken).sessionId
+  if (before !== null && after !== null) return before === after
+  return previous.accessToken === current.accessToken
 }
 
 function abortError(): Error {
@@ -143,28 +160,32 @@ function abortError(): Error {
 export async function runScopedRead<T>(input: {
   viewerId: string
   signal?: AbortSignal
+  isVerifiedViewerKnown: () => boolean
   getVerifiedViewerId: () => string | null
   getSession: () => Promise<RefreshSession | null>
   read: (accessToken: string) => Promise<T>
 }): Promise<ScopedReadOutcome<T>> {
+  const viewerAllowsRead = () =>
+    !input.isVerifiedViewerKnown() || input.getVerifiedViewerId() === input.viewerId
+
   if (input.signal?.aborted) throw abortError()
-  if (input.getVerifiedViewerId() !== input.viewerId) return { kind: 'rejected' }
+  if (!viewerAllowsRead()) return { kind: 'rejected' }
 
   const session = await input.getSession()
+  if (input.signal?.aborted) throw abortError()
+  if (!viewerAllowsRead()) return { kind: 'rejected' }
   if (session === null || !sessionMatchesViewer(session, input.viewerId)) {
     return { kind: 'rejected' }
   }
 
   const value = await input.read(session.accessToken)
   if (input.signal?.aborted) throw abortError()
-  if (input.getVerifiedViewerId() !== input.viewerId) return { kind: 'rejected' }
+  if (!viewerAllowsRead()) return { kind: 'rejected' }
 
   const current = await input.getSession()
-  if (
-    current === null ||
-    !sessionMatchesViewer(current, input.viewerId) ||
-    current.accessToken !== session.accessToken
-  ) {
+  if (input.signal?.aborted) throw abortError()
+  if (!viewerAllowsRead()) return { kind: 'rejected' }
+  if (current === null || !sessionContinues(session, current)) {
     return { kind: 'rejected' }
   }
 

@@ -25,9 +25,10 @@ import {
   createScopedMemoriesClient,
   memoriesLifecycleRefresh,
   runMemoriesFetchNextPage,
+  signScopedMediaUrls,
 } from '@/features/memories/hooks/useMemories'
 import type { MemoriesPage } from '@/features/memories/services/memory.service'
-import { setVerifiedMediaViewer } from '@/lib/media'
+import { clearSignedMediaUrlCache, setVerifiedMediaViewer } from '@/lib/media'
 
 type QueryOverrides = {
   queryKey?: readonly unknown[]
@@ -53,12 +54,14 @@ function fakeQuery(input: QueryOverrides = {}): MemoriesRefreshQuery {
   }
 }
 
-function tokenFor(userId: string): string {
-  return `header.${Buffer.from(JSON.stringify({ sub: userId })).toString('base64url')}.signature`
+function tokenFor(userId: string, sessionId?: string, nonce = ''): string {
+  const payload: Record<string, string> = { sub: userId, nonce }
+  if (sessionId) payload.session_id = sessionId
+  return `header.${Buffer.from(JSON.stringify(payload)).toString('base64url')}.signature`
 }
 
-function sessionFor(userId: string): RefreshSession {
-  return { accessToken: tokenFor(userId), userId }
+function sessionFor(userId: string, sessionId?: string, nonce = ''): RefreshSession {
+  return { accessToken: tokenFor(userId, sessionId, nonce), userId }
 }
 
 function zeroCounts() {
@@ -275,6 +278,7 @@ test('gate reads the verified viewer at dispatch and dedupes the same query obje
 
 test('scoped reads pin the verified session and reject delayed auth notifications', async () => {
   let verified: string | null = 'user-1'
+  let known = true
   let session: RefreshSession | null = sessionFor('user-2')
   const tokens: string[] = []
   const read = async (accessToken: string) => {
@@ -284,6 +288,7 @@ test('scoped reads pin the verified session and reject delayed auth notification
   const run = () =>
     runScopedRead({
       viewerId: 'user-1',
+      isVerifiedViewerKnown: () => known,
       getVerifiedViewerId: () => verified,
       getSession: async () => session,
       read,
@@ -296,9 +301,20 @@ test('scoped reads pin the verified session and reject delayed auth notification
   assert.deepEqual(await run(), { kind: 'ok', value: { id: 'memory-1' } })
   assert.deepEqual(tokens, [sessionFor('user-1').accessToken])
 
+  known = false
+  verified = null
+  assert.deepEqual(await run(), { kind: 'ok', value: { id: 'memory-1' } })
+  known = true
+  verified = null
+  assert.deepEqual(await run(), { kind: 'rejected' })
+  verified = 'user-2'
+  assert.deepEqual(await run(), { kind: 'rejected' })
+
+  verified = 'user-1'
   const deferred: { resolve: ((value: { id: string }) => void) | null } = { resolve: null }
   const pending = runScopedRead({
     viewerId: 'user-1',
+    isVerifiedViewerKnown: () => known,
     getVerifiedViewerId: () => verified,
     getSession: async () => session,
     read: async () =>
@@ -310,6 +326,24 @@ test('scoped reads pin the verified session and reject delayed auth notification
   verified = 'user-2'
   deferred.resolve?.({ id: 'memory-2' })
   assert.deepEqual(await pending, { kind: 'rejected' })
+
+  verified = 'user-1'
+  const delayed: { resolve: ((value: RefreshSession | null) => void) | null } = { resolve: null }
+  const switching = runScopedRead({
+    viewerId: 'user-1',
+    isVerifiedViewerKnown: () => known,
+    getVerifiedViewerId: () => verified,
+    getSession: async () =>
+      await new Promise<RefreshSession | null>((resolve) => {
+        delayed.resolve = resolve
+      }),
+    read,
+  })
+  await flushMicrotasks()
+  known = true
+  verified = 'user-2'
+  delayed.resolve?.(sessionFor('user-1'))
+  assert.deepEqual(await switching, { kind: 'rejected' })
 })
 
 test('sessionMatchesViewer requires both the user id and the token subject', () => {
@@ -320,6 +354,42 @@ test('sessionMatchesViewer requires both the user id and the token subject', () 
     false,
   )
   assert.equal(sessionMatchesViewer(null, 'user-1'), false)
+})
+
+test('session continuity uses session id and falls back to the identical token', async () => {
+  const runWith = async (start: RefreshSession, next: RefreshSession) => {
+    let calls = 0
+    return runScopedRead({
+      viewerId: 'user-1',
+      isVerifiedViewerKnown: () => true,
+      getVerifiedViewerId: () => 'user-1',
+      getSession: async () => {
+        calls += 1
+        return calls === 1 ? start : next
+      },
+      read: async () => 1,
+    })
+  }
+
+  assert.deepEqual(
+    await runWith(
+      sessionFor('user-1', 'session-a', 'one'),
+      sessionFor('user-1', 'session-a', 'two'),
+    ),
+    { kind: 'ok', value: 1 },
+  )
+  assert.deepEqual(
+    await runWith(sessionFor('user-1', 'session-a'), sessionFor('user-1', 'session-b')),
+    { kind: 'rejected' },
+  )
+  assert.deepEqual(
+    await runWith(sessionFor('user-1', undefined, 'one'), sessionFor('user-1', undefined, 'two')),
+    { kind: 'rejected' },
+  )
+  assert.deepEqual(
+    await runWith(sessionFor('user-1', undefined, 'one'), sessionFor('user-1', undefined, 'one')),
+    { kind: 'ok', value: 1 },
+  )
 })
 
 test('scoped transport sends the pinned principal for row reads and media signing', async () => {
@@ -342,6 +412,84 @@ test('scoped transport sends the pinned principal for row reads and media signin
   assert.deepEqual(headers, [`Bearer ${token}`, `Bearer ${token}`])
 })
 
+test('scoped media signing reuses warm viewer-epoch URLs and never caches late results', async () => {
+  const requests: Array<{ paths: string[] }> = []
+  let behavior: 'ok' | 'fail' | 'defer' = 'ok'
+  const deferred: { respond: ((response: Response) => void) | null } = { respond: null }
+  const respondFor = (paths: string[]) =>
+    Response.json(paths.map((path) => ({ path, signedURL: `/object/sign/${path}`, error: null })))
+  const fakeFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const body =
+      typeof init?.body === 'string' ? (JSON.parse(init.body) as { paths?: string[] }) : {}
+    const paths = body.paths ?? []
+    requests.push({ paths })
+    if (behavior === 'fail') return new Response('{}', { status: 500 })
+    if (behavior === 'defer') {
+      return await new Promise<Response>((resolve) => {
+        deferred.respond = resolve
+      })
+    }
+    return respondFor(paths)
+  }) as typeof fetch
+  const client = createScopedMemoriesClient(tokenFor('user-1'), {
+    url: 'http://media.invalid',
+    key: 'anon-key',
+    fetch: fakeFetch,
+  })
+  const bucket = 'memories-photos'
+  const path = 'warm-media.jpg'
+
+  try {
+    setVerifiedMediaViewer('user-1')
+    const first = await signScopedMediaUrls(client, bucket, [path], 'user-1')
+    const afterFirst = requests.length
+    const second = await signScopedMediaUrls(client, bucket, [path], 'user-1')
+    assert.equal(requests.length, afterFirst)
+    assert.equal(second[0], first[0])
+
+    setVerifiedMediaViewer('user-2')
+    await signScopedMediaUrls(client, bucket, [path], 'user-2')
+    assert.equal(requests.length, afterFirst + 1)
+
+    setVerifiedMediaViewer('user-1')
+    const afterReturn = requests.length
+    const returned = await signScopedMediaUrls(client, bucket, [path], 'user-1')
+    assert.equal(requests.length, afterReturn + 1)
+    const reused = await signScopedMediaUrls(client, bucket, [path], 'user-1')
+    assert.equal(requests.length, afterReturn + 1)
+    assert.equal(reused[0], returned[0])
+
+    clearSignedMediaUrlCache()
+    const afterInvalidate = requests.length
+    await signScopedMediaUrls(client, bucket, [path], 'user-1')
+    assert.equal(requests.length, afterInvalidate + 1)
+
+    const latePath = 'late-media.jpg'
+    behavior = 'defer'
+    const late = signScopedMediaUrls(client, bucket, [latePath], 'user-1')
+    await waitFor(() => requests.length === afterInvalidate + 2, 'late storage request')
+    clearSignedMediaUrlCache()
+    deferred.respond?.(respondFor([latePath]))
+    await late
+    behavior = 'ok'
+    const afterLate = requests.length
+    await signScopedMediaUrls(client, bucket, [latePath], 'user-1')
+    assert.equal(requests.length, afterLate + 1)
+
+    const failPath = 'warm-fail.jpg'
+    const warm = await signScopedMediaUrls(client, bucket, [failPath], 'user-1')
+    behavior = 'fail'
+    await assert.rejects(signScopedMediaUrls(client, bucket, [failPath, 'new-fail.jpg'], 'user-1'))
+    behavior = 'ok'
+    const afterFailure = requests.length
+    const repaired = await signScopedMediaUrls(client, bucket, [failPath], 'user-1')
+    assert.equal(requests.length, afterFailure)
+    assert.equal(repaired[0], warm[0])
+  } finally {
+    setVerifiedMediaViewer(null)
+  }
+})
+
 test('a mismatched session cannot publish under the key and a matching viewer can refresh', async () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   let session: RefreshSession | null = sessionFor('user-2')
@@ -351,6 +499,7 @@ test('a mismatched session cannot publish under the key and a matching viewer ca
     queryFn: async () => {
       const outcome = await runScopedRead({
         viewerId: 'user-1',
+        isVerifiedViewerKnown: () => true,
         getVerifiedViewerId: () => 'user-1',
         getSession: async () => session,
         read: async () => 5,
@@ -503,6 +652,62 @@ test('native visibility focus and reconnect revalidate only eligible active memo
     client.unmount()
     client.clear()
     setVerifiedMediaViewer(null)
+    focusManager.setFocused(undefined)
+    onlineManager.setOnline(true)
+  }
+})
+
+test('retained read-only detail data revalidates after a failed refresh', async () => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },
+  })
+  let now = 100_000
+  const gate = createMemoriesRefreshGate({ getVerifiedViewerId: () => 'user-1', now: () => now })
+  let attempts = 0
+  const observer = new QueryObserver(client, {
+    queryKey: memoryKeys.detail('user-1', 'partner-memory'),
+    queryFn: async () => {
+      attempts += 1
+      if (attempts === 2) throw new Error('refresh_failed')
+      return { userId: 'user-2', version: attempts }
+    },
+    retry: false,
+    ...createMemoriesRefreshOptions(gate),
+  })
+  const unsubscribe = observer.subscribe(() => {})
+
+  try {
+    client.mount()
+    await waitFor(
+      () => attempts === 1 && observer.getCurrentResult().status === 'success',
+      'initial detail',
+    )
+    client.setQueryData(
+      memoryKeys.detail('user-1', 'partner-memory'),
+      { userId: 'user-2', version: 1 },
+      { updatedAt: now - MEMORIES_REFRESH_STALE_TIME_MS * 4 },
+    )
+
+    focusManager.setFocused(false)
+    focusManager.setFocused(true)
+    await waitFor(
+      () => attempts === 2 && observer.getCurrentResult().status === 'error',
+      'failed refresh',
+    )
+    assert.deepEqual(observer.getCurrentResult().data, { userId: 'user-2', version: 1 })
+
+    now += MEMORIES_REFRESH_THROTTLE_MS
+    onlineManager.setOnline(false)
+    onlineManager.setOnline(true)
+    await waitFor(
+      () => attempts === 3 && observer.getCurrentResult().status === 'success',
+      'reconnect refresh',
+    )
+    assert.deepEqual(observer.getCurrentResult().data, { userId: 'user-2', version: 3 })
+  } finally {
+    unsubscribe()
+    client.unmount()
+    client.clear()
     focusManager.setFocused(undefined)
     onlineManager.setOnline(true)
   }
@@ -717,5 +922,76 @@ test('live query fetch meta distinguishes background refresh from forward paging
   } finally {
     unsubscribe()
     client.clear()
+  }
+})
+
+test('paused background refresh is canceled for Load More and a paused forward page is preserved', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const queryKey = memoryKeys.listInfinite('user-1', 'paused-paging')
+  let nextCalls = 0
+  let cancelCount = 0
+  const cancelQueries = client.cancelQueries.bind(client)
+  client.cancelQueries = async (filters) => {
+    cancelCount += 1
+    return cancelQueries(filters)
+  }
+  const observer = new InfiniteQueryObserver(client, {
+    queryKey,
+    queryFn: async ({ pageParam }) => {
+      if (pageParam === null) {
+        return pageFixture({ memoryDate: null, createdAt: '2024-01-01T00:00:00.000Z', id: 'first' })
+      }
+      nextCalls += 1
+      return pageFixture(null)
+    },
+    initialPageParam: null as MemoriesPage['nextCursor'],
+    getNextPageParam: (lastPage) => lastPage.nextCursor,
+    retry: false,
+  })
+  const unsubscribe = observer.subscribe(() => {})
+  const state = () => client.getQueryState(queryKey)
+
+  try {
+    client.mount()
+    await waitFor(() => observer.getCurrentResult().data?.pages.length === 1, 'initial page')
+    onlineManager.setOnline(false)
+    const background = observer.refetch()
+    void background.catch(() => {})
+    await waitFor(() => state()?.fetchStatus === 'paused', 'paused background')
+
+    const loadMore = runMemoriesFetchNextPage(
+      client,
+      queryKey,
+      (options) => observer.fetchNextPage(options),
+      { isRefetching: true, isFetchingNextPage: false },
+    )
+    await waitFor(
+      () =>
+        state()?.fetchMeta?.fetchMore?.direction === 'forward' && state()?.fetchStatus === 'paused',
+      'paused forward page',
+    )
+    assert.equal(cancelCount, 1)
+    assert.equal(observer.getCurrentResult().data?.pages.length, 1)
+
+    const again = runMemoriesFetchNextPage(
+      client,
+      queryKey,
+      (options) => observer.fetchNextPage(options),
+      { isRefetching: true, isFetchingNextPage: false },
+    )
+    await flushMicrotasks()
+    assert.equal(cancelCount, 1)
+    assert.equal(observer.getCurrentResult().data?.pages.length, 1)
+
+    onlineManager.setOnline(true)
+    await loadMore
+    await again
+    assert.equal(nextCalls, 1)
+    assert.equal(observer.getCurrentResult().data?.pages.length, 2)
+  } finally {
+    unsubscribe()
+    client.unmount()
+    client.clear()
+    onlineManager.setOnline(true)
   }
 })
