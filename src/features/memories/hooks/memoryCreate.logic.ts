@@ -2,9 +2,11 @@ import type { MemoryFormValues } from '@/features/memories/schema'
 import type {
   AttemptMemoryDraftSaveResult,
   DraftJournalStage,
+  LoadPendingDraftResult,
   PendingMemoryDraft,
   ReconcileOutcome,
 } from '@/features/memories/services/memoryDraft'
+import type { OperationLock } from '@/features/memories/utils/writeGuards'
 
 export type PhotoSaveStatus = 'idle' | 'uploading' | 'uploaded' | 'saving' | 'saved' | 'error'
 export type PhotoSaveStage = 'upload' | 'save' | null
@@ -86,6 +88,126 @@ export function mergeRecoveryPath(
   activePath: string | null,
 ): string | null {
   return activePath ?? storedPath
+}
+
+export type JournalReadInterpretation =
+  | { status: 'ok'; draft: PendingMemoryDraft }
+  | { status: 'missing' }
+  | { status: 'read_failed' }
+  | { status: 'expired' }
+  | { status: 'invalid' }
+
+export type JournalMountIssue = 'read_failed' | 'expired' | 'invalid' | null
+
+export function interpretPendingJournalRead(
+  result: LoadPendingDraftResult,
+): JournalReadInterpretation {
+  if (result.ok) return { status: 'ok', draft: result.draft }
+  switch (result.reason) {
+    case 'missing':
+      return { status: 'missing' }
+    case 'storage_unavailable':
+      return { status: 'read_failed' }
+    case 'expired':
+      return { status: 'expired' }
+    case 'invalid':
+      return { status: 'invalid' }
+    default: {
+      const _exhaustive: never = result.reason
+      return _exhaustive
+    }
+  }
+}
+
+export function journalMountIssueForRead(
+  interpretation: Exclude<JournalReadInterpretation, { status: 'ok' | 'missing' }>,
+): JournalMountIssue {
+  return interpretation.status
+}
+
+export function shouldBlockSaveForJournalRead(input: {
+  journalReadFailed: boolean
+  interpretation: JournalReadInterpretation
+  hasLocalRecovery: boolean
+}): boolean {
+  if (input.journalReadFailed) return true
+  return input.interpretation.status === 'read_failed' && input.hasLocalRecovery
+}
+
+export function mergeReseedFromStoredJournal(input: {
+  stored: PendingMemoryDraft
+  attempt: MemoryAttemptSnapshot | null
+  activePath: string | null
+  activePayload: MemoryFormValues | null
+}): { formSeed: PendingMemoryDraft; attempt: MemoryAttemptSnapshot } {
+  const path = mergeRecoveryPath(
+    input.stored.path,
+    mergeRecoveryPath(input.attempt?.path ?? null, input.activePath),
+  )
+  const payload = input.activePayload ??
+    input.attempt?.payload ?? {
+      title: input.stored.title,
+      caption: input.stored.caption,
+      memoryDate: input.stored.memoryDate,
+    }
+  const formSeed: PendingMemoryDraft = {
+    ...input.stored,
+    path,
+    title: payload.title,
+    caption: payload.caption,
+    memoryDate: payload.memoryDate,
+  }
+  return {
+    formSeed,
+    attempt: {
+      memoryId: formSeed.memoryId,
+      path,
+      payload,
+      firstMemory: input.attempt?.firstMemory ?? input.stored.firstMemory,
+      rowWriteAttempted: Boolean(path) && (input.attempt?.rowWriteAttempted ?? Boolean(path)),
+    },
+  }
+}
+
+export function acquireExclusiveOperation(lock: OperationLock): boolean {
+  return lock.tryAcquire()
+}
+
+export function buildRecoveryFormGate(input: {
+  hasFile: boolean
+  path: string | null
+  status: PhotoSaveStatus
+  outcomeUnknown: boolean
+  needsStatusCheck: boolean
+  rowWriteAttempted: boolean
+  lookupFailedWithStoredPath: boolean
+  hasRecoverySnapshot: boolean
+  hasPendingJournal: boolean
+  journalReadFailed?: boolean
+}): CreateMemoryFormGate {
+  return {
+    hasDraft: true,
+    hasFile: input.hasFile,
+    hasUploadedPath: Boolean(input.path),
+    hasRecoverySnapshot: input.hasRecoverySnapshot,
+    hasPendingJournal: input.hasPendingJournal,
+    isRunning: false,
+    isReconciling: false,
+    isCheckingStatus: false,
+    isClearing: false,
+    saved: false,
+    isSelecting: false,
+    isSubmitting: false,
+    outcomeUnknown: input.outcomeUnknown,
+    status: input.status,
+    rowWriteAttempted: input.rowWriteAttempted,
+    journalStage: null,
+    lookupFailedWithStoredPath: input.lookupFailedWithStoredPath,
+    cleanupFailed: false,
+    needsStatusCheck: input.needsStatusCheck,
+    journalReadFailed: input.journalReadFailed ?? false,
+    journalMountIssue: null,
+  }
 }
 
 export function buildReconcileDraft(

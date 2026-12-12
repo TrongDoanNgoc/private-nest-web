@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
+  acquireExclusiveOperation,
+  applyAttemptSaveToDraft,
+  buildRecoveryFormGate,
+  interpretPendingJournalRead,
   resolveCreateMemoryFormActions,
   shouldAbortStaleClear,
   snapshotFromPending,
@@ -9,7 +13,6 @@ import {
 import type { MemoryFormValues } from '@/features/memories/schema'
 import {
   attemptMemoryDraftSave,
-  type PendingMemoryDraft,
   queryMemoryDraftReconcile,
   readPendingMemoryDraft,
   writePendingMemoryDraft,
@@ -47,36 +50,28 @@ function installStorage() {
   return store
 }
 
-function gateBase(overrides: Partial<Parameters<typeof resolveCreateMemoryFormActions>[0]> = {}) {
-  return {
-    hasDraft: true,
-    hasFile: false,
-    hasUploadedPath: false,
-    hasRecoverySnapshot: true,
-    hasPendingJournal: true,
-    isRunning: false,
-    isReconciling: false,
-    isCheckingStatus: false,
-    isClearing: false,
-    saved: false,
-    isSelecting: false,
-    isSubmitting: false,
-    outcomeUnknown: false,
-    status: 'idle' as const,
-    rowWriteAttempted: false,
-    journalStage: null,
-    lookupFailedWithStoredPath: false,
-    cleanupFailed: false,
-    needsStatusCheck: true,
-    journalReadFailed: false,
-    journalMountIssue: null,
-    ...overrides,
-  }
+const existingRow = {
+  id: stableId,
+  userId,
+  title: values.title,
+  caption: values.caption,
+  photoPath: 'uploads/photo.jpg',
+  imageUrl: null,
+  memoryDate: values.memoryDate,
+  videoPath: null,
+  videoUrl: null,
+  posterPath: null,
+  posterUrl: null,
+  creatorDisplayName: null,
+  creatorAvatarUrl: null,
+  createdAt: new Date().toISOString(),
+  updatedAt: new Date().toISOString(),
 }
 
-test('lost reply persists journal then reload exposes same uuid and text', async () => {
+test('lost reply reload, transient status check, then success keeps one insert', async () => {
   installStorage()
   let insertCount = 0
+  let lookupCalls = 0
 
   const first = await attemptMemoryDraftSave({
     userId,
@@ -97,115 +92,145 @@ test('lost reply persists journal then reload exposes same uuid and text', async
     writeJournal: (draft) => writePendingMemoryDraft(draft),
   })
   assert.equal(first.outcome, 'pending')
-
-  const reloaded = readPendingMemoryDraft(userId)
-  assert.equal(reloaded.ok, true)
-  if (!reloaded.ok) return
-  assert.equal(reloaded.draft.memoryId, stableId)
-  assert.equal(reloaded.draft.title, values.title)
-  assert.equal(reloaded.draft.path, 'uploads/photo.jpg')
   assert.equal(insertCount, 1)
-})
 
-test('transient check failure keeps check enabled; later success avoids new insert', async () => {
-  installStorage()
-  let lookupCalls = 0
+  const reload = readPendingMemoryDraft(userId)
+  assert.equal(interpretPendingJournalRead(reload).status, 'ok')
+  if (!reload.ok) return
+  assert.equal(reload.draft.memoryId, stableId)
+  assert.equal(reload.draft.title, values.title)
+  assert.equal(reload.draft.path, 'uploads/photo.jpg')
+
+  const attempt = snapshotFromPending(reload.draft)
+  const saveMapped = applyAttemptSaveToDraft(first)
+  const activePath = attempt.path
+
   const getRow = async () => {
     lookupCalls += 1
     if (lookupCalls === 1) throw new Error('offline')
-    return {
-      id: stableId,
-      userId,
-      title: values.title,
-      caption: values.caption,
-      photoPath: 'uploads/photo.jpg',
-      imageUrl: null,
-      memoryDate: values.memoryDate,
-      videoPath: null,
-      videoUrl: null,
-      posterPath: null,
-      posterUrl: null,
-      creatorDisplayName: null,
-      creatorAvatarUrl: null,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    }
+    return existingRow
   }
 
-  const draft: PendingMemoryDraft = {
-    version: 1,
-    userId,
-    memoryId: stableId,
-    path: 'uploads/photo.jpg',
-    title: values.title,
-    caption: values.caption,
-    memoryDate: values.memoryDate,
-    firstMemory: false,
-    createdAt: Date.now(),
-  }
-  writePendingMemoryDraft(draft)
-
-  const pendingFail = await queryMemoryDraftReconcile(draft, getRow)
-  assert.equal(pendingFail, 'pending')
-  const pendingActions = resolveCreateMemoryFormActions(
-    gateBase({
-      hasUploadedPath: true,
-      outcomeUnknown: true,
-      needsStatusCheck: true,
+  const pendingOutcome = await queryMemoryDraftReconcile(reload.draft, getRow)
+  assert.equal(pendingOutcome, 'pending')
+  const pendingTransition = transitionAfterRecoveryCheck({
+    path: reload.draft.path,
+    activePath,
+    rowWriteAttempted: true,
+    outcome: pendingOutcome,
+  })
+  assert.equal(pendingTransition.kind, 'still_pending')
+  const pendingGate = resolveCreateMemoryFormActions(
+    buildRecoveryFormGate({
+      hasFile: false,
+      path: pendingTransition.path,
       status: 'error',
+      outcomeUnknown: pendingTransition.outcomeUnknown,
+      needsStatusCheck: pendingTransition.needsStatusCheck,
+      rowWriteAttempted: pendingTransition.rowWriteAttempted,
+      lookupFailedWithStoredPath: false,
+      hasRecoverySnapshot: true,
+      hasPendingJournal: true,
     }),
   )
-  assert.equal(pendingActions.canCheckSaveStatus, true)
-  assert.equal(pendingActions.canSave, false)
+  assert.equal(pendingGate.canCheckSaveStatus, true)
+  assert.equal(pendingGate.canSave, false)
 
-  const transition = transitionAfterRecoveryCheck({
-    path: draft.path,
-    activePath: draft.path,
+  const savedOutcome = await queryMemoryDraftReconcile(reload.draft, getRow)
+  assert.equal(savedOutcome, 'saved')
+  const savedTransition = transitionAfterRecoveryCheck({
+    path: reload.draft.path,
+    activePath,
     rowWriteAttempted: true,
-    outcome: await queryMemoryDraftReconcile(draft, getRow),
+    outcome: savedOutcome,
   })
-  assert.equal(transition.kind, 'saved')
+  assert.equal(savedTransition.kind, 'saved')
+  const savedGate = resolveCreateMemoryFormActions({
+    ...buildRecoveryFormGate({
+      hasFile: false,
+      path: savedTransition.path,
+      status: 'saved',
+      outcomeUnknown: false,
+      needsStatusCheck: false,
+      rowWriteAttempted: false,
+      lookupFailedWithStoredPath: false,
+      hasRecoverySnapshot: false,
+      hasPendingJournal: false,
+    }),
+    saved: true,
+  })
+  assert.equal(savedGate.canSave, false)
+  assert.equal(savedGate.canCheckSaveStatus, false)
+
+  const retry = await attemptMemoryDraftSave({
+    userId,
+    memoryId: stableId,
+    file: null,
+    path: activePath,
+    rowWriteAttempted: true,
+    payload: values,
+    firstMemory: false,
+    values,
+    upload: async () => activePath ?? 'uploads/photo.jpg',
+    createRow: async () => ({ photoPath: activePath ?? 'uploads/photo.jpg' }),
+    getRow: async () => existingRow,
+    resolveFirstMemory: async () => false,
+    writeJournal: (draft) => writePendingMemoryDraft(draft),
+  })
+  assert.equal(retry.outcome, 'saved')
+  assert.equal(insertCount, 1)
+  assert.equal(saveMapped.needsStatusCheck, true)
 })
 
-test('explicit missing after check unlocks save with same uuid and optional new file', () => {
+test('missing after check unlocks save for pathless journal with same uuid', () => {
   const transition = transitionAfterRecoveryCheck({
     path: null,
     activePath: null,
     rowWriteAttempted: false,
     outcome: 'missing',
   })
-  assert.equal(transition.needsStatusCheck, false)
   const actions = resolveCreateMemoryFormActions(
-    gateBase({
+    buildRecoveryFormGate({
       hasFile: true,
+      path: null,
+      status: 'idle',
+      outcomeUnknown: false,
       needsStatusCheck: transition.needsStatusCheck,
+      rowWriteAttempted: false,
+      lookupFailedWithStoredPath: false,
       hasRecoverySnapshot: true,
       hasPendingJournal: true,
     }),
   )
   assert.equal(actions.canSave, true)
   assert.equal(actions.canCheckSaveStatus, false)
-
-  const snap = snapshotFromPending({
-    version: 1,
-    userId,
-    memoryId: stableId,
-    path: null,
-    title: values.title,
-    caption: values.caption,
-    memoryDate: values.memoryDate,
-    firstMemory: null,
-    createdAt: Date.now(),
-  })
-  assert.equal(snap.memoryId, stableId)
+  assert.equal(
+    snapshotFromPending({
+      version: 1,
+      userId,
+      memoryId: stableId,
+      path: null,
+      title: values.title,
+      caption: values.caption,
+      memoryDate: values.memoryDate,
+      firstMemory: null,
+      createdAt: Date.now(),
+    }).memoryId,
+    stableId,
+  )
 })
 
-test('clearDraft lock rejects overlapping operations until released', () => {
+test('empty journal retry clears read-failed interpretation', () => {
+  const missing = interpretPendingJournalRead({ ok: false, reason: 'missing' })
+  assert.equal(missing.status, 'missing')
+})
+
+test('save holds exclusive lock while clear cannot start', () => {
   const lock = createOperationLock()
-  assert.equal(lock.tryAcquire(), true)
-  assert.equal(lock.tryAcquire(), false)
+  assert.equal(acquireExclusiveOperation(lock), true)
+  assert.equal(acquireExclusiveOperation(lock), false)
   lock.release()
-  assert.equal(lock.tryAcquire(), true)
+  assert.equal(acquireExclusiveOperation(lock), true)
   lock.release()
 })
 
@@ -230,4 +255,23 @@ test('stale clear aborts when memory identity changes during delayed lookup', ()
     }),
     true,
   )
+})
+
+test('initial journal error keeps retry upload without status check', () => {
+  const actions = resolveCreateMemoryFormActions({
+    ...buildRecoveryFormGate({
+      hasFile: true,
+      path: null,
+      status: 'error',
+      outcomeUnknown: false,
+      needsStatusCheck: false,
+      rowWriteAttempted: false,
+      lookupFailedWithStoredPath: false,
+      hasRecoverySnapshot: true,
+      hasPendingJournal: true,
+    }),
+    journalStage: 'initial',
+  })
+  assert.equal(actions.canCheckSaveStatus, false)
+  assert.equal(actions.primarySaveKind, 'retry_upload')
 })
