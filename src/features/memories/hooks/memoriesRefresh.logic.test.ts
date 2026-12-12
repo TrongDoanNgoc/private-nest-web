@@ -1,0 +1,320 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import {
+  focusManager,
+  InfiniteQueryObserver,
+  onlineManager,
+  QueryClient,
+  QueryObserver,
+} from '@tanstack/react-query'
+import { memoryKeys } from '@/features/memories/api/memoryKeys'
+import {
+  createMemoriesRefreshGate,
+  isEligibleMemoriesRefreshKey,
+  MEMORIES_REFRESH_STALE_TIME_MS,
+  MEMORIES_REFRESH_THROTTLE_MS,
+  type MemoriesRefreshQuery,
+  refetchEligibleMemoriesOnFocus,
+  shouldRevalidateMemoriesQuery,
+} from '@/features/memories/hooks/memoriesRefresh.logic'
+import { memoriesLifecycleRefresh } from '@/features/memories/hooks/useMemories'
+import { setVerifiedMediaViewer } from '@/lib/media'
+
+type QueryOverrides = {
+  queryKey?: readonly unknown[]
+  data?: unknown
+  dataUpdatedAt?: number
+  fetchStatus?: 'idle' | 'fetching' | 'paused'
+  isInvalidated?: boolean
+  isActive?: boolean
+}
+
+function fakeQuery(input: QueryOverrides = {}): MemoriesRefreshQuery {
+  return {
+    queryKey: input.queryKey ?? memoryKeys.count('user-1'),
+    state: {
+      data: 'data' in input ? input.data : 1,
+      dataUpdatedAt: input.dataUpdatedAt ?? 1_000,
+      fetchStatus: input.fetchStatus ?? 'idle',
+      isInvalidated: input.isInvalidated ?? false,
+    },
+    isActive: () => input.isActive ?? true,
+  }
+}
+
+function track(
+  client: QueryClient,
+  queryKey: readonly unknown[],
+  queryFn: () => Promise<unknown>,
+  options: { enabled?: boolean; lifecycle?: boolean; detail?: boolean; subscribe?: boolean } = {},
+): () => void {
+  const observer = new QueryObserver(client, {
+    queryKey,
+    queryFn,
+    retry: false,
+    refetchOnMount: false,
+    ...(options.enabled === undefined ? {} : { enabled: options.enabled }),
+    ...(options.lifecycle ? memoriesLifecycleRefresh : {}),
+    ...(options.detail ? { refetchOnWindowFocus: false, refetchOnReconnect: false } : {}),
+  })
+  if (options.subscribe === false) return () => {}
+  return observer.subscribe(() => {})
+}
+
+async function flushMicrotasks(): Promise<void> {
+  for (let index = 0; index < 6; index += 1) await Promise.resolve()
+}
+
+async function waitFor(predicate: () => boolean, label: string): Promise<void> {
+  const startedAt = Date.now()
+  while (!predicate()) {
+    if (Date.now() - startedAt > 2_000) throw new Error(`timeout: ${label}`)
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+}
+
+function zeroCounts() {
+  return { list: 0, count: 0, detail: 0, fresh: 0, disabled: 0, inactive: 0, album: 0 }
+}
+
+test('eligible keys cover list, recent, count and album existence only', () => {
+  assert.equal(isEligibleMemoriesRefreshKey(memoryKeys.listInfinite('user-1', 'all')), true)
+  assert.equal(isEligibleMemoriesRefreshKey(memoryKeys.recent('user-1', 3)), true)
+  assert.equal(isEligibleMemoriesRefreshKey(memoryKeys.count('user-1')), true)
+  assert.equal(isEligibleMemoriesRefreshKey(memoryKeys.albumExists('user-1')), true)
+  assert.equal(isEligibleMemoriesRefreshKey(memoryKeys.detail('user-1', 'memory-1')), false)
+  assert.equal(isEligibleMemoriesRefreshKey(memoryKeys.list('user-1')), false)
+  assert.equal(isEligibleMemoriesRefreshKey(['profile', 'user-1']), false)
+})
+
+test('policy requires active, stale, viewer-matched, settled and in-scope query state', () => {
+  const base = { verifiedViewerId: 'user-1', now: 100_000 }
+  assert.equal(shouldRevalidateMemoriesQuery({ query: fakeQuery(), ...base }), true)
+  assert.equal(
+    shouldRevalidateMemoriesQuery({ query: fakeQuery({ dataUpdatedAt: 99_000 }), ...base }),
+    false,
+  )
+  assert.equal(
+    shouldRevalidateMemoriesQuery({
+      query: fakeQuery({ dataUpdatedAt: 100_000 - MEMORIES_REFRESH_STALE_TIME_MS }),
+      ...base,
+    }),
+    true,
+  )
+  assert.equal(
+    shouldRevalidateMemoriesQuery({
+      query: fakeQuery({ dataUpdatedAt: 99_000, isInvalidated: true }),
+      ...base,
+    }),
+    true,
+  )
+  assert.equal(
+    shouldRevalidateMemoriesQuery({ query: fakeQuery({ isActive: false }), ...base }),
+    false,
+  )
+  assert.equal(
+    shouldRevalidateMemoriesQuery({ query: fakeQuery(), verifiedViewerId: null, now: 100_000 }),
+    false,
+  )
+  assert.equal(
+    shouldRevalidateMemoriesQuery({
+      query: fakeQuery({ queryKey: memoryKeys.count('user-2') }),
+      ...base,
+    }),
+    false,
+  )
+  assert.equal(
+    shouldRevalidateMemoriesQuery({ query: fakeQuery({ data: undefined }), ...base }),
+    false,
+  )
+  assert.equal(
+    shouldRevalidateMemoriesQuery({ query: fakeQuery({ fetchStatus: 'fetching' }), ...base }),
+    false,
+  )
+  assert.equal(
+    shouldRevalidateMemoriesQuery({
+      query: fakeQuery({ queryKey: memoryKeys.detail('user-1', 'memory-1') }),
+      ...base,
+    }),
+    false,
+  )
+})
+
+test('gate reads the verified viewer at dispatch and dedupes the same query object', () => {
+  let viewer: string | null = 'user-2'
+  let now = 100_000
+  const gate = createMemoriesRefreshGate({ getVerifiedViewerId: () => viewer, now: () => now })
+  const query = fakeQuery()
+
+  assert.equal(gate.shouldRevalidate(query), false)
+  viewer = 'user-1'
+  assert.equal(gate.shouldRevalidate(query), true)
+  assert.equal(gate.shouldRevalidate(query), false)
+  now += MEMORIES_REFRESH_THROTTLE_MS
+  assert.equal(gate.shouldRevalidate(query), true)
+  assert.equal(gate.shouldRevalidate(fakeQuery()), true)
+})
+
+test('native visibility focus and reconnect revalidate only eligible active memories', async () => {
+  const client = new QueryClient({
+    defaultOptions: {
+      queries: {
+        retry: false,
+        refetchOnWindowFocus: false,
+        staleTime: MEMORIES_REFRESH_STALE_TIME_MS,
+      },
+    },
+  })
+  const counts = zeroCounts()
+  const expectCounts = (overrides: Partial<ReturnType<typeof zeroCounts>>) =>
+    assert.deepEqual(counts, { ...zeroCounts(), ...overrides })
+  const listKey = memoryKeys.listInfinite('user-1', 'native-focus')
+  const countKey = memoryKeys.count('user-1')
+  const detailKey = memoryKeys.detail('user-1', 'native-focus-memory')
+  const freshKey = memoryKeys.recent('user-1', 3)
+  const disabledKey = memoryKeys.recent('user-1', 4)
+  const inactiveKey = memoryKeys.recent('user-1', 5)
+  const albumKey = memoryKeys.albumExists('user-1')
+  const loader = (key: keyof ReturnType<typeof zeroCounts>, value: unknown) => async () => {
+    counts[key] += 1
+    return value
+  }
+  const staleAt = () => Date.now() - MEMORIES_REFRESH_STALE_TIME_MS * 4
+  const preload = async (
+    queryKey: readonly unknown[],
+    queryFn: () => Promise<unknown>,
+    stale = true,
+  ) => {
+    const value = await client.fetchQuery({ queryKey, queryFn })
+    if (stale) client.setQueryData(queryKey, value, { updatedAt: staleAt() })
+  }
+
+  await preload(
+    listKey,
+    loader('list', { pages: [{ items: [], nextCursor: null }], pageParams: [null] }),
+  )
+  await preload(countKey, loader('count', 0))
+  await preload(detailKey, loader('detail', { id: 'native-focus-memory' }))
+  await preload(freshKey, loader('fresh', []), false)
+  await preload(disabledKey, loader('disabled', []))
+  await preload(inactiveKey, loader('inactive', []))
+
+  const unsubscribes = [
+    track(client, countKey, loader('count', 0), { lifecycle: true }),
+    track(client, detailKey, loader('detail', { id: 'native-focus-memory' }), { detail: true }),
+    track(client, freshKey, loader('fresh', []), { lifecycle: true }),
+    track(client, disabledKey, loader('disabled', []), { lifecycle: true, enabled: false }),
+  ]
+  const listObserver = new InfiniteQueryObserver(client, {
+    queryKey: listKey,
+    queryFn: loader('list', { items: [], nextCursor: null }),
+    initialPageParam: null,
+    getNextPageParam: () => null,
+    retry: false,
+    refetchOnMount: false,
+    ...memoriesLifecycleRefresh,
+  })
+  unsubscribes.push(listObserver.subscribe(() => {}))
+
+  try {
+    client.mount()
+    setVerifiedMediaViewer('user-2')
+    focusManager.setFocused(false)
+    focusManager.setFocused(true)
+    await flushMicrotasks()
+    expectCounts({ list: 1, count: 1, detail: 1, fresh: 1, disabled: 1, inactive: 1 })
+
+    setVerifiedMediaViewer('user-1')
+    focusManager.setFocused(false)
+    focusManager.setFocused(true)
+    await waitFor(() => counts.list === 2 && counts.count === 2, 'native focus revalidation')
+    expectCounts({ list: 2, count: 2, detail: 1, fresh: 1, disabled: 1, inactive: 1 })
+
+    await preload(albumKey, loader('album', false))
+    unsubscribes.push(track(client, albumKey, loader('album', false), { lifecycle: true }))
+
+    onlineManager.setOnline(false)
+    onlineManager.setOnline(true)
+    await waitFor(() => counts.album === 2, 'native reconnect revalidation')
+    expectCounts({ list: 2, count: 2, detail: 1, fresh: 1, disabled: 1, inactive: 1, album: 2 })
+  } finally {
+    for (const unsubscribe of unsubscribes) unsubscribe()
+    client.unmount()
+    client.clear()
+    setVerifiedMediaViewer(null)
+    focusManager.setFocused(undefined)
+    onlineManager.setOnline(true)
+  }
+})
+
+test('explicit window focus path shares the policy and suppresses in-flight fetches', async () => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },
+  })
+  let now = 100_000
+  const gate = createMemoriesRefreshGate({ getVerifiedViewerId: () => 'user-1', now: () => now })
+  const eligibleKey = memoryKeys.count('user-1')
+  const disabledKey = memoryKeys.recent('user-1', 6)
+  const inFlightKey = memoryKeys.recent('user-1', 8)
+  const inactiveKey = memoryKeys.recent('user-1', 7)
+  const counts = { eligible: 0, disabled: 0, inactive: 0 }
+  const inFlight: { attempts: number; resolve: ((value: { id: string }) => void) | null } = {
+    attempts: 0,
+    resolve: null,
+  }
+  const loader = (key: keyof typeof counts, value: unknown) => async () => {
+    counts[key] += 1
+    return value
+  }
+  const staleAt = now - MEMORIES_REFRESH_STALE_TIME_MS - 1
+  const preload = async (queryKey: readonly unknown[], queryFn: () => Promise<unknown>) => {
+    const value = await client.fetchQuery({ queryKey, queryFn })
+    client.setQueryData(queryKey, value, { updatedAt: staleAt })
+  }
+
+  await preload(eligibleKey, loader('eligible', 0))
+  await preload(disabledKey, loader('disabled', []))
+  await preload(inactiveKey, loader('inactive', []))
+  await client.fetchQuery({ queryKey: inFlightKey, queryFn: async () => ({ id: 'initial' }) })
+  client.setQueryData(inFlightKey, { id: 'initial' }, { updatedAt: now })
+
+  const unsubscribes = [
+    track(client, eligibleKey, loader('eligible', 0)),
+    track(client, disabledKey, loader('disabled', []), { enabled: false }),
+    track(client, inactiveKey, loader('inactive', []), { subscribe: false }),
+    track(client, inFlightKey, async () => {
+      inFlight.attempts += 1
+      if (inFlight.attempts === 1) {
+        return await new Promise<{ id: string }>((resolve) => {
+          inFlight.resolve = resolve
+        })
+      }
+      return { id: 'again' }
+    }),
+  ]
+
+  try {
+    await refetchEligibleMemoriesOnFocus(client, gate)
+    assert.deepEqual(counts, { eligible: 2, disabled: 1, inactive: 1 })
+    assert.equal(inFlight.attempts, 0)
+
+    client.setQueryData(eligibleKey, 0, { updatedAt: now })
+    client.setQueryData(inFlightKey, { id: 'initial' }, { updatedAt: staleAt })
+    now += MEMORIES_REFRESH_THROTTLE_MS
+    const inFlightPass = refetchEligibleMemoriesOnFocus(client, gate)
+    await waitFor(() => inFlight.attempts === 1, 'explicit focus fetch')
+    await refetchEligibleMemoriesOnFocus(client, gate)
+    assert.equal(inFlight.attempts, 1)
+
+    inFlight.resolve?.({ id: 'refetched' })
+    await inFlightPass
+    now += MEMORIES_REFRESH_THROTTLE_MS
+    client.setQueryData(inFlightKey, { id: 'refetched' }, { updatedAt: staleAt })
+    await refetchEligibleMemoriesOnFocus(client, gate)
+    assert.equal(inFlight.attempts, 2)
+    assert.deepEqual(counts, { eligible: 2, disabled: 1, inactive: 1 })
+  } finally {
+    for (const unsubscribe of unsubscribes) unsubscribe()
+    client.clear()
+  }
+})

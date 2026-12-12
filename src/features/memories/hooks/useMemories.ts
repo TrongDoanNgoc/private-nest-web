@@ -23,6 +23,11 @@ import {
   scopeToQueryKey,
 } from '@/features/memories/hooks/memoriesList.logic'
 import {
+  createMemoriesRefreshGate,
+  createMemoriesRefreshOptions,
+  MEMORIES_REFRESH_STALE_TIME_MS,
+} from '@/features/memories/hooks/memoriesRefresh.logic'
+import {
   acceptMediaRetry,
   type MemoryMediaRetryRequest,
   mergeRefreshedMemoryMedia,
@@ -41,6 +46,13 @@ import {
 import type { Memory, MemoryUpdate } from '@/features/memories/types'
 import { trackEvent } from '@/lib/analytics'
 import { isSupabaseConfigured } from '@/lib/env'
+import { getVerifiedMediaViewer } from '@/lib/media'
+
+export const memoriesRefreshGate = createMemoriesRefreshGate({
+  getVerifiedViewerId: getVerifiedMediaViewer,
+})
+
+export const memoriesLifecycleRefresh = createMemoriesRefreshOptions(memoriesRefreshGate)
 
 export async function runMemoriesFetchNextPage(
   queryClient: QueryClient,
@@ -75,9 +87,10 @@ export function useMemories(scope: MemoriesListScope) {
     initialPageParam: null as MemoriesPageCursor | null,
     getNextPageParam: (lastPage: MemoriesPage) => lastPage.nextCursor,
     enabled: isSupabaseConfigured && Boolean(userId) && scopeEnabled,
-    staleTime: 15_000,
+    staleTime: MEMORIES_REFRESH_STALE_TIME_MS,
     placeholderData: () =>
       placeholderFromLegacyFlatList(queryClient.getQueryData(memoryKeys.list(userId)), scope),
+    ...memoriesLifecycleRefresh,
   })
 }
 
@@ -88,7 +101,8 @@ export function useScopedAlbumExistence(enabled: boolean) {
     queryKey: memoryKeys.albumExists(userId),
     queryFn: ({ signal }) => existsAccessibleMemories({ signal }),
     enabled: isSupabaseConfigured && Boolean(userId) && enabled,
-    staleTime: 15_000,
+    staleTime: MEMORIES_REFRESH_STALE_TIME_MS,
+    ...memoriesLifecycleRefresh,
   })
 }
 
@@ -98,7 +112,8 @@ export function useRecentMemories(limit: number) {
     queryKey: memoryKeys.recent(userId, limit),
     queryFn: ({ signal }) => listAccessibleMemories(limit, { viewerId: userId, signal }),
     enabled: isSupabaseConfigured && Boolean(userId),
-    staleTime: 15_000,
+    staleTime: MEMORIES_REFRESH_STALE_TIME_MS,
+    ...memoriesLifecycleRefresh,
   })
 }
 
@@ -108,7 +123,9 @@ export function useMemory(memoryId: string) {
     queryKey: memoryKeys.detail(userId, memoryId),
     queryFn: ({ signal }) => getAccessibleMemory(memoryId, { viewerId: userId, signal }),
     enabled: isSupabaseConfigured && Boolean(userId) && Boolean(memoryId),
-    staleTime: 15_000,
+    staleTime: MEMORIES_REFRESH_STALE_TIME_MS,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
   })
 }
 
@@ -118,7 +135,8 @@ export function useMemoryCount() {
     queryKey: memoryKeys.count(userId),
     queryFn: ({ signal }) => countAccessibleMemories({ signal }),
     enabled: isSupabaseConfigured && Boolean(userId),
-    staleTime: 15_000,
+    staleTime: MEMORIES_REFRESH_STALE_TIME_MS,
+    ...memoriesLifecycleRefresh,
   })
 }
 
