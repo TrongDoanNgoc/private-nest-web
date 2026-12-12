@@ -27,8 +27,11 @@ import {
   useUpdateMemory,
 } from '@/features/memories/hooks/useMemories'
 import {
+  beginMediaRetry,
   type MemoryMediaKind,
   type MemoryMediaLoadFailure,
+  type MemoryMediaRetryRequest,
+  settleMediaRetry,
   withMediaLoadFailure,
 } from '@/features/memories/media.logic'
 import {
@@ -254,6 +257,11 @@ export function MemoryDetailView({
   const retryMediaPending =
     retryMemoryMedia.isPending && retryMemoryMedia.variables?.memory.id === memory?.id
   const previousScopeKeyRef = useRef(viewerScopeKey)
+  const retryRequestRef = useRef<MemoryMediaRetryRequest | null>(null)
+  const currentViewerScopeKeyRef = useRef(viewerScopeKey)
+  currentViewerScopeKeyRef.current = viewerScopeKey
+  const currentMemoryRef = useRef<Memory | null>(memory ?? null)
+  currentMemoryRef.current = memory ?? null
 
   useEffect(() => {
     if (previousScopeKeyRef.current === viewerScopeKey) return
@@ -331,9 +339,29 @@ export function MemoryDetailView({
   }
 
   function retryMedia(target: Memory) {
-    setMediaFailure((current) => (current && current.scopeKey === viewerScopeKey ? null : current))
-    setMediaRetryVersion((version) => version + 1)
-    retryMemoryMedia.mutate({ memory: target, viewerId: userId })
+    const request = beginMediaRetry({
+      attempt: retryRequestRef.current?.attempt ?? 0,
+      viewerScopeKey,
+      memory: target,
+    })
+    retryRequestRef.current = request
+    retryMemoryMedia.mutate(
+      { memory: target, viewerId: userId },
+      {
+        onSuccess: (refreshed) => {
+          const applied = settleMediaRetry({
+            request,
+            latestAttempt: retryRequestRef.current?.attempt ?? 0,
+            currentViewerScopeKey: currentViewerScopeKeyRef.current,
+            currentMemory: currentMemoryRef.current,
+            refreshed,
+          })
+          if (!applied) return
+          setMediaFailure(null)
+          setMediaRetryVersion((version) => version + 1)
+        },
+      },
+    )
   }
 
   function openEditModal() {

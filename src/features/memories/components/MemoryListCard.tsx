@@ -2,15 +2,18 @@
 
 import { Button, Card, Spinner } from '@heroui/react'
 import Link from 'next/link'
-import { useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import { Icon } from '@/components/ui/Icon'
 import { MemoryImage } from '@/components/ui/MemoryImage'
 import { useRetryMemoryMedia } from '@/features/memories/hooks/useMemories'
 import {
+  beginMediaRetry,
   type MemoryListPreview,
   type MemoryMediaKind,
+  type MemoryMediaRetryRequest,
   type MemoryPreviewLoadFailure,
   resolveMemoryListPreview,
+  settleMediaRetry,
 } from '@/features/memories/media.logic'
 import type { Memory } from '@/features/memories/types'
 import { formatDate } from '@/lib/format'
@@ -51,6 +54,12 @@ export function MemoryListCard({ memory, currentUserId, partnerId, href }: Memor
   const retryMemoryMedia = useRetryMemoryMedia()
   const [previewFailure, setPreviewFailure] = useState<MemoryPreviewLoadFailure | null>(null)
   const [retryVersion, setRetryVersion] = useState(0)
+  const retryRequestRef = useRef<MemoryMediaRetryRequest | null>(null)
+  const currentUserIdRef = useRef(currentUserId)
+  currentUserIdRef.current = currentUserId
+  const currentMemoryRef = useRef<Memory>(memory)
+  currentMemoryRef.current = memory
+  const failureId = useId()
   const preview = resolveMemoryListPreview(memory, previewFailure)
   const isRetrying = retryMemoryMedia.isPending
   const isOwn = memory.userId === currentUserId
@@ -78,9 +87,29 @@ export function MemoryListCard({ memory, currentUserId, partnerId, href }: Memor
   }
 
   function retryPreview() {
-    setPreviewFailure(null)
-    setRetryVersion((version) => version + 1)
-    retryMemoryMedia.mutate({ memory, viewerId: currentUserId })
+    const request = beginMediaRetry({
+      attempt: retryRequestRef.current?.attempt ?? 0,
+      viewerScopeKey: currentUserId,
+      memory,
+    })
+    retryRequestRef.current = request
+    retryMemoryMedia.mutate(
+      { memory, viewerId: currentUserId },
+      {
+        onSuccess: (refreshed) => {
+          const applied = settleMediaRetry({
+            request,
+            latestAttempt: retryRequestRef.current?.attempt ?? 0,
+            currentViewerScopeKey: currentUserIdRef.current,
+            currentMemory: currentMemoryRef.current,
+            refreshed,
+          })
+          if (!applied) return
+          setPreviewFailure(null)
+          setRetryVersion((version) => version + 1)
+        },
+      },
+    )
   }
 
   return (
@@ -145,7 +174,11 @@ export function MemoryListCard({ memory, currentUserId, partnerId, href }: Memor
       </Link>
       {preview.kind === 'failed' ? (
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 px-1">
-          <span className="inline-flex min-w-0 items-center gap-1 text-xs text-danger-soft-foreground">
+          <span
+            className="inline-flex min-w-0 items-center gap-1 text-xs text-danger-soft-foreground"
+            id={failureId}
+            role="alert"
+          >
             <Icon name="CircleAlert" size="sm" />
             <span className="truncate">
               {preview.media === 'photo' ? t('memories.image_locked') : t('common.error_title')}
@@ -153,6 +186,8 @@ export function MemoryListCard({ memory, currentUserId, partnerId, href }: Memor
           </span>
           <Button
             aria-busy={isRetrying || undefined}
+            aria-describedby={failureId}
+            aria-label={`${previewRetryLabel(preview.media, isRetrying)}: ${memory.title}`}
             isPending={isRetrying}
             onPress={retryPreview}
             size="sm"

@@ -18,10 +18,10 @@ import {
   MEMORY_SELECT,
   type MemoryQueryContext,
   mapMemoryRow,
+  resolveFreshMemoryMediaUrls,
   throwIfAborted,
 } from '@/features/memories/services/memory.mapper'
 import type { Memory, MemoryInput, MemoryRow, MemoryUpdate } from '@/features/memories/types'
-import { invalidateSignedMediaPaths } from '@/lib/media'
 import { getSupabaseBrowserClient } from '@/lib/supabase/client'
 
 const TABLE = 'memories'
@@ -124,8 +124,10 @@ export async function resignMemoryMedia(
   throwIfAborted(context.signal)
   const paths = memoryMediaPaths(memory)
   if (paths.length === 0) return memory
-  invalidateSignedMediaPaths(paths)
-  const [refreshed] = await hydrateMemoryMedia([memory], context)
+  const [refreshed] = await hydrateMemoryMedia([memory], {
+    ...context,
+    signer: context.signer ?? resolveFreshMemoryMediaUrls,
+  })
   return refreshed ?? memory
 }
 

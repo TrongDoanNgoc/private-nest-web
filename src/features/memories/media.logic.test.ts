@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
+  beginMediaRetry,
   type MemoryMediaFields,
   type MemoryMediaLoadFailure,
   memoryMediaPaths,
   mergeRefreshedMemoryMedia,
   resolveMemoryListPreview,
   resolveMemoryMedia,
+  settleMediaRetry,
   withMediaLoadFailure,
 } from '@/features/memories/media.logic'
 import type { Memory } from '@/features/memories/types'
@@ -377,4 +379,152 @@ test('a failed photo signature and cached load failure both stay retryable', () 
 
 test('no stored media stays none for the list preview', () => {
   assert.deepEqual(resolveMemoryListPreview(memory({ id: 'memory-a' }), null), { kind: 'none' })
+})
+
+test('a deferred retry settles only for its latest attempt and current scope', () => {
+  const base = { photoPath: 'a.jpg', imageUrl: 'https://signed/a.jpg' }
+  const ready = {
+    kind: 'ready' as const,
+    media: 'photo' as const,
+    url: 'https://signed/a.jpg',
+    posterUrl: null,
+  }
+  const memoryA = memory({ id: 'memory-a', ...base, media: ready })
+  const memoryB = memory({
+    id: 'memory-b',
+    photoPath: 'b.jpg',
+    imageUrl: 'https://signed/b.jpg',
+    media: { ...ready, url: 'https://signed/b.jpg' },
+  })
+  const requestA = beginMediaRetry({
+    attempt: 0,
+    viewerScopeKey: 'viewer:memory-a',
+    memory: memoryA,
+  })
+  const requestB = beginMediaRetry({
+    attempt: requestA.attempt,
+    viewerScopeKey: 'viewer:memory-b',
+    memory: memoryB,
+  })
+
+  assert.equal(
+    settleMediaRetry({
+      request: requestA,
+      latestAttempt: requestB.attempt,
+      currentViewerScopeKey: 'viewer:memory-b',
+      currentMemory: memoryB,
+      refreshed: memoryB,
+    }),
+    false,
+  )
+  assert.equal(
+    settleMediaRetry({
+      request: requestA,
+      latestAttempt: requestA.attempt,
+      currentViewerScopeKey: 'viewer:memory-b',
+      currentMemory: memoryB,
+      refreshed: memoryA,
+    }),
+    false,
+  )
+  assert.equal(
+    settleMediaRetry({
+      request: requestB,
+      latestAttempt: requestB.attempt,
+      currentViewerScopeKey: 'viewer:memory-b',
+      currentMemory: memoryB,
+      refreshed: memoryB,
+    }),
+    true,
+  )
+})
+
+test('a retry that re-signs the same URL still commits for one remount', () => {
+  const current = memory({
+    id: 'memory-a',
+    photoPath: 'a.jpg',
+    imageUrl: 'https://signed/a.jpg',
+    media: {
+      kind: 'ready',
+      media: 'photo',
+      url: 'https://signed/a.jpg',
+      posterUrl: null,
+    },
+  })
+  const request = beginMediaRetry({
+    attempt: 0,
+    viewerScopeKey: 'viewer:memory-a',
+    memory: current,
+  })
+
+  assert.equal(
+    settleMediaRetry({
+      request,
+      latestAttempt: request.attempt,
+      currentViewerScopeKey: 'viewer:memory-a',
+      currentMemory: current,
+      refreshed: memory({ ...current }),
+    }),
+    true,
+  )
+})
+
+test('a repeated signing failure keeps the failure state instead of committing', () => {
+  const current = memory({ id: 'memory-a', photoPath: 'a.jpg' })
+  const request = beginMediaRetry({
+    attempt: 0,
+    viewerScopeKey: 'viewer:memory-a',
+    memory: current,
+  })
+  assert.equal(
+    settleMediaRetry({
+      request,
+      latestAttempt: request.attempt,
+      currentViewerScopeKey: 'viewer:memory-a',
+      currentMemory: current,
+      refreshed: memory({ ...current }),
+    }),
+    false,
+  )
+})
+
+test('a retry settles only while the same media identity is still current', () => {
+  const current = memory({
+    id: 'memory-a',
+    photoPath: 'a.jpg',
+    imageUrl: 'https://signed/a.jpg',
+    media: {
+      kind: 'ready',
+      media: 'photo',
+      url: 'https://signed/a.jpg',
+      posterUrl: null,
+    },
+  })
+  const request = beginMediaRetry({
+    attempt: 0,
+    viewerScopeKey: 'viewer:memory-a',
+    memory: current,
+  })
+  const changed = memory({
+    ...current,
+    photoPath: 'replaced.jpg',
+    imageUrl: 'https://signed/replaced.jpg',
+    media: {
+      kind: 'ready',
+      media: 'photo',
+      url: 'https://signed/replaced.jpg',
+      posterUrl: null,
+    },
+  })
+
+  assert.equal(
+    settleMediaRetry({
+      request,
+      latestAttempt: request.attempt,
+      currentViewerScopeKey: 'viewer:memory-a',
+      currentMemory: changed,
+      refreshed: changed,
+    }),
+    false,
+  )
 })

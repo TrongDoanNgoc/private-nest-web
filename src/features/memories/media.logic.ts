@@ -74,7 +74,10 @@ export type MemoryMediaHolder = MemoryMediaFields & {
   media: MemoryMediaState
 }
 
-function hasSameMediaPaths(current: MemoryMediaFields, refreshed: MemoryMediaFields): boolean {
+function hasSameMediaPaths(
+  current: MemoryMediaPathFields,
+  refreshed: MemoryMediaPathFields,
+): boolean {
   return (
     current.photoPath === refreshed.photoPath &&
     current.videoPath === refreshed.videoPath &&
@@ -133,4 +136,45 @@ export function resolveMemoryListPreview(
     return { kind: 'poster_unavailable' }
   }
   return { kind: 'ready', url: state.posterUrl, posterOnly: true }
+}
+
+export type MemoryMediaRetryRequest = {
+  attempt: number
+  viewerScopeKey: string
+  memoryId: string
+  mediaPaths: MemoryMediaPathFields
+}
+
+export function beginMediaRetry(input: {
+  attempt: number
+  viewerScopeKey: string
+  memory: MemoryMediaHolder
+}): MemoryMediaRetryRequest {
+  return {
+    attempt: input.attempt + 1,
+    viewerScopeKey: input.viewerScopeKey,
+    memoryId: input.memory.id,
+    mediaPaths: {
+      photoPath: input.memory.photoPath,
+      videoPath: input.memory.videoPath,
+      posterPath: input.memory.posterPath,
+    },
+  }
+}
+
+export function settleMediaRetry(input: {
+  request: MemoryMediaRetryRequest
+  latestAttempt: number
+  currentViewerScopeKey: string
+  currentMemory: MemoryMediaHolder | null
+  refreshed: MemoryMediaHolder
+}): boolean {
+  if (input.refreshed.media.kind !== 'ready') return false
+  if (input.refreshed.id !== input.request.memoryId) return false
+  if (!hasSameMediaPaths(input.request.mediaPaths, input.refreshed)) return false
+  if (input.request.attempt !== input.latestAttempt) return false
+  if (input.request.viewerScopeKey !== input.currentViewerScopeKey) return false
+  const current = input.currentMemory
+  if (!current || current.id !== input.request.memoryId) return false
+  return hasSameMediaPaths(input.request.mediaPaths, current)
 }
