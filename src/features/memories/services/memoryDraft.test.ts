@@ -251,6 +251,39 @@ test('a continuation cannot overwrite another memory journal', () => {
   assert.equal(stored.draft.memoryId, 'memory-b')
 })
 
+test('a same-id continuation from another attempt is superseded', () => {
+  installStorage()
+  assert.equal(
+    writePendingMemoryDraft(pendingDraft({ memoryId: 'memory-a', attemptId: 'attempt-a' })).ok,
+    true,
+  )
+  assert.deepEqual(
+    writePendingMemoryDraft(
+      pendingDraft({ memoryId: 'memory-a', attemptId: 'attempt-b' }),
+      'continue',
+    ),
+    { ok: false, error: 'superseded' },
+  )
+  const stored = readPendingMemoryDraft(userId)
+  assert.equal(stored.ok, true)
+  if (!stored.ok) return
+  assert.equal(stored.draft.attemptId, 'attempt-a')
+})
+
+test('a tagged journal is only cleared by its attempt owner', () => {
+  installStorage()
+  assert.equal(writePendingMemoryDraft(pendingDraft({ attemptId: 'attempt-a' })).ok, true)
+  assert.equal(removePendingMemoryDraft(userId, memoryId).ok, false)
+  assert.equal(removePendingMemoryDraft(userId, memoryId, 'attempt-b').ok, false)
+  assert.equal(removePendingMemoryDraft(userId, memoryId, 'attempt-a').ok, true)
+})
+
+test('a legacy untagged journal remains recoverable without an attempt owner', () => {
+  installStorage()
+  assert.equal(writePendingMemoryDraft(pendingDraft()).ok, true)
+  assert.equal(removePendingMemoryDraft(userId, memoryId).ok, true)
+})
+
 test('a continuation with unreadable journal data refuses to clobber it', () => {
   const store = installStorage()
   store.set(`pn_memory_pending_draft:${userId}`, '{not-json')

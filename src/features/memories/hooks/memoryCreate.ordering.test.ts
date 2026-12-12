@@ -11,6 +11,7 @@ import {
   isPhotoSelectionCurrent,
   isSelectionAttemptCurrent,
   mergeReseedFromStoredJournal,
+  observePhotoSelectionAuthority,
   resolveCreateMemoryFormActions,
 } from '@/features/memories/hooks/memoryCreate.logic'
 import type { MemoryFormValues } from '@/features/memories/schema'
@@ -401,6 +402,56 @@ test('conflict discard drops the journal and retries the local photo under a fre
   assert.deepEqual(inserts, [{ memoryId: localPhotoId, path: localPath }])
 })
 
+test('a remount of the same photo keeps authority and persists its late upload', async () => {
+  const remountUserId = 'user-remount-authority'
+  installStorage()
+
+  const selectionEpoch = beginPhotoSelectionEpoch(remountUserId)
+  const memoryId = createPhotoSelectionId()
+  const upload = deferred<string>()
+  const inserts: string[] = []
+  const save = attemptMemoryDraftSave({
+    userId: remountUserId,
+    memoryId,
+    file: localPhoto(),
+    path: null,
+    rowWriteAttempted: false,
+    payload: null,
+    firstMemory: false,
+    values,
+    upload: () => upload.promise,
+    createRow: async ({ path }) => {
+      inserts.push(path)
+      return { photoPath: path }
+    },
+    getRow: async () => null,
+    resolveFirstMemory: async () => false,
+    isCurrent: () => isPhotoSelectionCurrent(remountUserId, selectionEpoch),
+  })
+
+  const initial = readPendingMemoryDraft(remountUserId)
+  assert.equal(initial.ok, true)
+  if (!initial.ok) return
+  assert.equal(initial.draft.memoryId, memoryId)
+  assert.equal(initial.draft.path, null)
+
+  const observed = observePhotoSelectionAuthority(remountUserId)
+  assert.equal(observed, selectionEpoch)
+  assert.equal(isPhotoSelectionCurrent(remountUserId, observed), true)
+  const remounted = readPendingMemoryDraft(remountUserId)
+  assert.equal(remounted.ok, true)
+  if (!remounted.ok) return
+  assert.equal(remounted.draft.memoryId, memoryId)
+  assert.equal(remounted.draft.path, null)
+
+  const path = `user-remount/${memoryId}.jpg`
+  upload.resolve(path)
+  const result = await save
+  assert.equal(result.outcome, 'saved')
+  assert.deepEqual(inserts, [path])
+  assert.equal(readPendingMemoryDraft(remountUserId).ok, false)
+})
+
 test('a replacement selection gets a fresh id and a late upload cannot clobber its journal', async () => {
   const overlapUserId = 'user-ownership-overlap'
   installStorage()
@@ -434,7 +485,6 @@ test('a replacement selection gets a fresh id and a late upload cannot clobber i
   assert.equal(recovered.draft.memoryId, firstId)
   assert.equal(recovered.draft.path, null)
 
-  beginPhotoSelectionEpoch(overlapUserId)
   const replacementEpoch = beginPhotoSelectionEpoch(overlapUserId)
   const replacementId = createPhotoSelectionId()
   assert.notEqual(replacementId, recovered.draft.memoryId)
@@ -515,7 +565,6 @@ test('a stale row lookup cannot reclaim the journal after a replacement selectio
   })
   assert.equal(readPendingMemoryDraft(overlapUserId).ok, false)
 
-  beginPhotoSelectionEpoch(overlapUserId)
   const replacementEpoch = beginPhotoSelectionEpoch(overlapUserId)
   const replacementId = createPhotoSelectionId()
   const replacementUpload = deferred<string>()
@@ -557,4 +606,78 @@ test('a stale row lookup cannot reclaim the journal after a replacement selectio
   const replacementResult = await replacementSave
   assert.equal(replacementResult.outcome, 'saved')
   assert.deepEqual(replacementInserts, [replacementPath])
+})
+
+test('an old successful insert cannot clear a newer same-id attempt journal', async () => {
+  const sameIdUser = 'user-same-id-attempt'
+  installStorage()
+
+  const authority = beginPhotoSelectionEpoch(sameIdUser)
+  const memoryId = createPhotoSelectionId()
+  const insertStarted = deferred<void>()
+  const insertReply = deferred<{ photoPath: string }>()
+  const firstPath = `user-same-id/${memoryId}.jpg`
+  const firstSave = attemptMemoryDraftSave({
+    userId: sameIdUser,
+    memoryId,
+    file: localPhoto(),
+    path: null,
+    rowWriteAttempted: false,
+    payload: null,
+    firstMemory: false,
+    values,
+    upload: async () => firstPath,
+    createRow: () => {
+      insertStarted.resolve()
+      return insertReply.promise
+    },
+    getRow: async () => null,
+    resolveFirstMemory: async () => false,
+    isCurrent: () => isPhotoSelectionCurrent(sameIdUser, authority),
+  })
+
+  await insertStarted.promise
+  const firstJournal = readPendingMemoryDraft(sameIdUser)
+  assert.equal(firstJournal.ok, true)
+  if (!firstJournal.ok) return
+  const firstAttemptId = firstJournal.draft.attemptId
+  assert.equal(typeof firstAttemptId, 'string')
+
+  const retryUpload = deferred<string>()
+  const retryPath = `user-same-id/${memoryId}-retry.jpg`
+  const retrySave = attemptMemoryDraftSave({
+    userId: sameIdUser,
+    memoryId,
+    file: localPhoto(),
+    path: null,
+    rowWriteAttempted: false,
+    payload: null,
+    firstMemory: false,
+    values,
+    upload: () => retryUpload.promise,
+    createRow: async ({ path }) => ({ photoPath: path }),
+    getRow: async () => null,
+    resolveFirstMemory: async () => false,
+    isCurrent: () => isPhotoSelectionCurrent(sameIdUser, authority),
+  })
+
+  const retryJournal = readPendingMemoryDraft(sameIdUser)
+  assert.equal(retryJournal.ok, true)
+  if (!retryJournal.ok) return
+  const retryAttemptId = retryJournal.draft.attemptId
+  assert.equal(typeof retryAttemptId, 'string')
+  assert.notEqual(retryAttemptId, firstAttemptId)
+
+  insertReply.resolve({ photoPath: firstPath })
+  const firstResult = await firstSave
+  assert.equal(firstResult.outcome, 'saved')
+  const afterFirst = readPendingMemoryDraft(sameIdUser)
+  assert.equal(afterFirst.ok, true)
+  if (!afterFirst.ok) return
+  assert.equal(afterFirst.draft.attemptId, retryAttemptId)
+
+  retryUpload.resolve(retryPath)
+  const retryResult = await retrySave
+  assert.equal(retryResult.outcome, 'saved')
+  assert.equal(readPendingMemoryDraft(sameIdUser).ok, false)
 })

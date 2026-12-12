@@ -261,11 +261,35 @@ function parsePngMetadata(bytes: Uint8Array): SourceImageInfo | null {
   for (let index = 0; index < PNG_SIGNATURE.length; index += 1) {
     if (bytes[index] !== PNG_SIGNATURE[index]) return null
   }
-  if (readAscii(bytes, 12, 4) !== 'IHDR') return null
-  const width = readU32BE(bytes, 16)
-  const height = readU32BE(bytes, 20)
+
+  let width = 0
+  let height = 0
+  let orientation: ExifOrientation = 1
+  let offset = PNG_SIGNATURE.length
+
+  while (offset + 12 <= bytes.length) {
+    const length = readU32BE(bytes, offset)
+    const type = readAscii(bytes, offset + 4, 4)
+    if (length === null || type === null) return null
+    const dataStart = offset + 8
+    const dataEnd = dataStart + length
+    if (dataEnd + 4 > bytes.length) return null
+
+    if (type === 'IHDR' && length >= 8) {
+      width = readU32BE(bytes, dataStart) ?? 0
+      height = readU32BE(bytes, dataStart + 4) ?? 0
+    } else if (type === 'eXIf') {
+      const exifStart =
+        readAscii(bytes, dataStart, 6) === 'Exif\u0000\u0000' ? dataStart + 6 : dataStart
+      orientation = parseTiffOrientation(bytes, exifStart) ?? orientation
+    }
+
+    offset = dataEnd + 4
+    if (type === 'IEND') break
+  }
+
   if (!width || !height) return null
-  return { width, height, orientation: 1 }
+  return { width, height, orientation }
 }
 
 function parseWebpMetadata(bytes: Uint8Array): SourceImageInfo | null {
@@ -330,6 +354,7 @@ function walkIsoBoxes(
     if (type === null || size === null) return
     let header = 8
     if (size === 1) {
+      if (offset + 16 > end) return
       const high = readU32BE(bytes, offset + 8)
       const low = readU32BE(bytes, offset + 12)
       if (high === null || low === null || high !== 0) return
@@ -357,9 +382,12 @@ type IsoProperty = {
 }
 
 function parsePitm(bytes: Uint8Array, start: number, end: number): number | null {
-  if (end - start < 6) return null
+  if (end - start < 4) return null
   const version = bytes[start] ?? 0
-  return version === 0 ? readU16BE(bytes, start + 4) : readU32BE(bytes, start + 4)
+  if (version === 0) {
+    return end - start >= 6 ? readU16BE(bytes, start + 4) : null
+  }
+  return end - start >= 8 ? readU32BE(bytes, start + 4) : null
 }
 
 function parseIpcoProperties(bytes: Uint8Array, start: number, end: number): IsoProperty[] {
@@ -377,39 +405,49 @@ function parseIpcoProperties(bytes: Uint8Array, start: number, end: number): Iso
 }
 
 function parseIpma(bytes: Uint8Array, start: number, end: number): Map<number, number[]> | null {
-  if (end - start < 8) return null
-  const version = bytes[start] ?? 0
-  const flags =
-    ((bytes[start + 1] ?? 0) << 16) | ((bytes[start + 2] ?? 0) << 8) | (bytes[start + 3] ?? 0)
-  const largeIndex = (flags & 1) !== 0
+  let offset = start
+  const readByte = (): number | null => {
+    if (offset + 1 > end) return null
+    const value = bytes[offset] ?? null
+    offset += 1
+    return value
+  }
+  const read16 = (): number | null => {
+    if (offset + 2 > end) return null
+    const value = readU16BE(bytes, offset)
+    offset += 2
+    return value
+  }
+  const read32 = (): number | null => {
+    if (offset + 4 > end) return null
+    const value = readU32BE(bytes, offset)
+    offset += 4
+    return value
+  }
+
+  const version = readByte()
+  const flagsHigh = readByte()
+  const flagsMid = readByte()
+  const flagsLow = readByte()
+  if (version === null || flagsHigh === null || flagsMid === null || flagsLow === null) return null
+  const largeIndex = (((flagsHigh << 16) | (flagsMid << 8) | flagsLow) & 1) !== 0
   const itemIdBytes = version === 0 ? 2 : 4
-  const entryCount = readU32BE(bytes, start + 4)
+  const entryCount = read32()
   if (entryCount === null) return null
 
   const associations = new Map<number, number[]>()
-  let offset = start + 8
   for (let entry = 0; entry < entryCount; entry += 1) {
-    const itemId = itemIdBytes === 2 ? readU16BE(bytes, offset) : readU32BE(bytes, offset)
+    const itemId = itemIdBytes === 2 ? read16() : read32()
     if (itemId === null) return null
-    offset += itemIdBytes
 
-    const associationCount = byteAt(bytes, offset)
+    const associationCount = readByte()
     if (associationCount === null) return null
-    offset += 1
 
     const indices: number[] = []
     for (let index = 0; index < associationCount; index += 1) {
-      if (largeIndex) {
-        const value = readU16BE(bytes, offset)
-        if (value === null) return null
-        indices.push(value & 0x7fff)
-        offset += 2
-      } else {
-        const value = byteAt(bytes, offset)
-        if (value === null) return null
-        indices.push(value & 0x7f)
-        offset += 1
-      }
+      const value = largeIndex ? read16() : readByte()
+      if (value === null) return null
+      indices.push(value & (largeIndex ? 0x7fff : 0x7f))
     }
     associations.set(itemId, indices)
   }
@@ -436,7 +474,15 @@ function parseIsoBmffMetadata(bytes: Uint8Array): SourceImageInfo | null {
     primaryItemId: number | null
     properties: IsoProperty[]
     associations: Map<number, number[]>
-  } = { primaryItemId: null, properties: [], associations: new Map() }
+    ipmaSeen: boolean
+    ipmaInvalid: boolean
+  } = {
+    primaryItemId: null,
+    properties: [],
+    associations: new Map(),
+    ipmaSeen: false,
+    ipmaInvalid: false,
+  }
 
   walkIsoBoxes(
     bytes,
@@ -446,14 +492,18 @@ function parseIsoBmffMetadata(bytes: Uint8Array): SourceImageInfo | null {
       if (type === 'pitm') found.primaryItemId = parsePitm(bytes, start, end) ?? found.primaryItemId
       if (type === 'ipco') found.properties = parseIpcoProperties(bytes, start, end)
       if (type === 'ipma') {
+        found.ipmaSeen = true
         const parsed = parseIpma(bytes, start, end)
-        if (parsed) {
-          for (const [itemId, indices] of parsed) found.associations.set(itemId, indices)
+        if (!parsed) {
+          found.ipmaInvalid = true
+          return
         }
+        for (const [itemId, indices] of parsed) found.associations.set(itemId, indices)
       }
     },
     0,
   )
+  if (found.ipmaInvalid) return null
 
   const primaryIndices =
     found.primaryItemId === null ? null : found.associations.get(found.primaryItemId)
@@ -467,6 +517,8 @@ function parseIsoBmffMetadata(bytes: Uint8Array): SourceImageInfo | null {
       if (property.type === 'ispe') extent = extent ?? readIsoExtent(bytes, property)
       if (property.type === 'irot') rotation = readIsoRotation(bytes, property)
     }
+  } else if (found.ipmaSeen) {
+    return null
   } else {
     const extents = found.properties.filter((property) => property.type === 'ispe')
     const rotations = found.properties.filter((property) => property.type === 'irot')

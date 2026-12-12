@@ -91,15 +91,16 @@ function jpegText(width: number, height: number, orientation = 1): Uint8Array {
   )
 }
 
-function pngText(width: number, height: number): Uint8Array {
+function pngChunk(type: string, data: Uint8Array): Uint8Array {
+  return concatBytes(u32be(data.length), ascii(type), data, u32be(0))
+}
+
+function pngText(width: number, height: number, orientation?: number): Uint8Array {
   return concatBytes(
     Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a),
-    u32be(13),
-    ascii('IHDR'),
-    u32be(width),
-    u32be(height),
-    Uint8Array.of(8, 6, 0, 0, 0),
-    Uint8Array.of(0, 0, 0, 0),
+    pngChunk('IHDR', concatBytes(u32be(width), u32be(height), Uint8Array.of(8, 6, 0, 0, 0))),
+    orientation === undefined ? new Uint8Array() : pngChunk('eXIf', tiffOrientation(orientation)),
+    pngChunk('IEND', new Uint8Array()),
   )
 }
 
@@ -182,6 +183,19 @@ function heifText(
   return concatBytes(ftyp, meta)
 }
 
+function malformedIpmaHeifText(): Uint8Array {
+  const ipco = isoBox('ipco', ispeBox(4032, 3024))
+  const truncatedIpma = isoBox(
+    'ipma',
+    concatBytes(u32be(0), u32be(1), u16be(1), Uint8Array.of(2, 2)),
+  )
+  const iprp = isoBox('iprp', concatBytes(ipco, truncatedIpma))
+  const pitm = isoBox('pitm', concatBytes(Uint8Array.of(0, 0, 0, 0), u16be(1)))
+  const meta = isoBox('meta', concatBytes(Uint8Array.of(0, 0, 0, 0), pitm, iprp))
+  const ftyp = isoBox('ftyp', concatBytes(ascii('heic'), u32be(0), ascii('mif1')))
+  return concatBytes(ftyp, meta, u32be(0x01000000), ascii('free'))
+}
+
 test('JPEG metadata reads SOF dimensions and EXIF orientation', () => {
   assert.deepEqual(parseImageMetadata(jpegText(4000, 3000, 6), 'image/jpeg'), {
     width: 4000,
@@ -233,6 +247,21 @@ test('HEIF version 1 associations and 15-bit property indices resolve the primar
     ),
     { width: 4032, height: 3024, orientation: 6 },
   )
+})
+
+test('a truncated primary ipma association is rejected even with sibling bytes', () => {
+  assert.equal(parseImageMetadata(malformedIpmaHeifText(), 'image/heic'), null)
+})
+
+test('PNG eXIf orientation chooses the portrait resize axis before decode', () => {
+  const png = pngText(4000, 3000, 6)
+  const source = parseImageMetadata(png, 'image/png')
+  assert.deepEqual(source, { width: 4000, height: 3000, orientation: 6 })
+  if (!source) return
+  assert.deepEqual(planImageDecode(source), {
+    oriented: { width: 3000, height: 4000 },
+    resizeHeight: MAX_DECODED_EDGE,
+  })
 })
 
 test('malformed or unsupported metadata is rejected before decode', () => {

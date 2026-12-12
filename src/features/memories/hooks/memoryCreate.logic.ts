@@ -240,6 +240,10 @@ export function currentPhotoSelectionEpoch(userId: string): number {
   return photoSelectionEpochs.get(userId) ?? 0
 }
 
+export function observePhotoSelectionAuthority(userId: string): number {
+  return currentPhotoSelectionEpoch(userId)
+}
+
 export function isPhotoSelectionCurrent(userId: string, epoch: number): boolean {
   return currentPhotoSelectionEpoch(userId) === epoch
 }

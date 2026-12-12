@@ -6,6 +6,7 @@ export type PendingMemoryDraft = {
   version: 1
   userId: string
   memoryId: string
+  attemptId?: string
   path: string | null
   title: string
   caption: string
@@ -61,6 +62,7 @@ function isPendingDraft(value: unknown): value is PendingMemoryDraft {
     draft.version === 1 &&
     typeof draft.userId === 'string' &&
     typeof draft.memoryId === 'string' &&
+    (draft.attemptId === undefined || typeof draft.attemptId === 'string') &&
     (draft.path === null || typeof draft.path === 'string') &&
     typeof draft.title === 'string' &&
     typeof draft.caption === 'string' &&
@@ -73,7 +75,7 @@ function isPendingDraft(value: unknown): value is PendingMemoryDraft {
 type StoredDraftOwner =
   | { status: 'missing' }
   | { status: 'invalid' }
-  | { status: 'ok'; memoryId: string }
+  | { status: 'ok'; memoryId: string; attemptId?: string }
 
 function readStoredDraftOwner(storage: Storage, userId: string): StoredDraftOwner {
   const raw = storage.getItem(storageKey(userId))
@@ -85,7 +87,7 @@ function readStoredDraftOwner(storage: Storage, userId: string): StoredDraftOwne
     return { status: 'invalid' }
   }
   if (!isPendingDraft(parsed)) return { status: 'invalid' }
-  return { status: 'ok', memoryId: parsed.memoryId }
+  return { status: 'ok', memoryId: parsed.memoryId, attemptId: parsed.attemptId }
 }
 
 export function writePendingMemoryDraft(
@@ -103,8 +105,11 @@ export function writePendingMemoryDraft(
       return { ok: false, error: 'storage_unavailable' }
     }
     if (stored.status === 'invalid') return { ok: false, error: 'superseded' }
-    if (stored.status === 'ok' && stored.memoryId !== draft.memoryId) {
-      return { ok: false, error: 'superseded' }
+    if (stored.status === 'ok') {
+      if (stored.memoryId !== draft.memoryId) return { ok: false, error: 'superseded' }
+      if (stored.attemptId !== undefined && stored.attemptId !== draft.attemptId) {
+        return { ok: false, error: 'superseded' }
+      }
     }
   }
 
@@ -146,6 +151,7 @@ export function readPendingMemoryDraft(userId: string): LoadPendingDraftResult {
 export function removePendingMemoryDraft(
   userId: string,
   expectedMemoryId: string,
+  expectedAttemptId?: string,
 ): RemovePendingDraftResult {
   const storage = getStorage()
   if (!storage) return { ok: false, error: 'storage_unavailable' }
@@ -164,6 +170,9 @@ export function removePendingMemoryDraft(
     return { ok: false, error: 'missing' }
   }
   if (!isPendingDraft(parsed) || parsed.memoryId !== expectedMemoryId) {
+    return { ok: false, error: 'mismatch' }
+  }
+  if (parsed.attemptId !== undefined && parsed.attemptId !== expectedAttemptId) {
     return { ok: false, error: 'mismatch' }
   }
   try {
@@ -206,6 +215,7 @@ export async function queryMemoryDraftReconcile(
 export type AttemptMemoryDraftSaveInput = {
   userId: string
   memoryId: string
+  attemptId?: string
   file: File | null
   path: string | null
   rowWriteAttempted: boolean
@@ -229,6 +239,7 @@ export type AttemptMemoryDraftSaveResult = {
   outcome: DraftOutcome
   journalStage: DraftJournalStage | null
   memoryId: string
+  attemptId: string
   path: string | null
   payload: MemoryFormValues | null
   firstMemory: boolean | null
@@ -237,6 +248,7 @@ export type AttemptMemoryDraftSaveResult = {
 
 function draftFromInput(
   input: AttemptMemoryDraftSaveInput,
+  attemptId: string,
   path: string | null,
   values: MemoryFormValues,
   firstMemory: boolean | null,
@@ -245,6 +257,7 @@ function draftFromInput(
     version: 1,
     userId: input.userId,
     memoryId: input.memoryId,
+    attemptId,
     path,
     title: values.title,
     caption: values.caption,
@@ -280,14 +293,40 @@ function superseded(
   }
 }
 
+function removeJournalForConflictedAttempt(
+  input: AttemptMemoryDraftSaveInput,
+  attemptId: string,
+): void {
+  const stored = readPendingMemoryDraft(input.userId)
+  if (!stored.ok || stored.draft.memoryId !== input.memoryId) return
+  const pending = stored.draft
+  if (pending.attemptId !== undefined && pending.attemptId !== attemptId) return
+  removePendingMemoryDraft(input.userId, input.memoryId, pending.attemptId)
+}
+
+function removeVerifiedSavedJournal(input: AttemptMemoryDraftSaveInput, row: Memory): void {
+  const stored = readPendingMemoryDraft(input.userId)
+  if (!stored.ok || stored.draft.memoryId !== input.memoryId) return
+  const pending = stored.draft
+  const pendingValues: MemoryFormValues = {
+    title: pending.title,
+    caption: pending.caption,
+    memoryDate: pending.memoryDate,
+  }
+  if (!rowMatchesDraft(row, pending) || !rowMatchesPayload(row, pendingValues)) return
+  removePendingMemoryDraft(input.userId, input.memoryId, pending.attemptId)
+}
+
 export async function attemptMemoryDraftSave(
   input: AttemptMemoryDraftSaveInput,
 ): Promise<AttemptMemoryDraftSaveResult> {
   const persistJournal = input.writeJournal ?? writePendingMemoryDraft
   const isSuperseded = () => input.isCurrent !== undefined && !input.isCurrent()
+  const attemptId = input.attemptId ?? crypto.randomUUID()
   const base = {
     journalStage: null as DraftJournalStage | null,
     memoryId: input.memoryId,
+    attemptId,
     path: input.path,
     payload: input.payload,
     firstMemory: input.firstMemory,
@@ -307,10 +346,14 @@ export async function attemptMemoryDraftSave(
     if (existing) {
       const matches =
         rowMatchesDraft(existing, {
-          ...draftFromInput(input, input.path, input.values, input.firstMemory),
+          ...draftFromInput(input, attemptId, input.path, input.values, input.firstMemory),
         }) && rowMatchesPayload(existing, input.payload ?? input.values)
       if (isSuperseded()) return superseded(base, { rowWriteAttempted: true })
-      removePendingMemoryDraft(input.userId, input.memoryId)
+      if (matches) {
+        removeVerifiedSavedJournal(input, existing)
+      } else {
+        removeJournalForConflictedAttempt(input, attemptId)
+      }
       return { ...base, outcome: matches ? 'saved' : 'conflict', rowWriteAttempted: false }
     }
   }
@@ -319,7 +362,7 @@ export async function attemptMemoryDraftSave(
   const payload = { ...input.values }
   base.payload = payload
   const initialJournal = persistJournal(
-    draftFromInput(input, input.path, payload, input.firstMemory),
+    draftFromInput(input, attemptId, input.path, payload, input.firstMemory),
     'claim',
   )
   if (!initialJournal.ok) {
@@ -341,7 +384,7 @@ export async function attemptMemoryDraftSave(
     input.onState?.('uploaded')
     if (isSuperseded()) return superseded(base, { path, payload })
     const postUploadJournal = persistJournal(
-      draftFromInput(input, path, payload, input.firstMemory),
+      draftFromInput(input, attemptId, path, payload, input.firstMemory),
       'continue',
     )
     if (!postUploadJournal.ok) {
@@ -369,7 +412,7 @@ export async function attemptMemoryDraftSave(
   if (isSuperseded()) return superseded(base, { path, payload, firstMemory })
 
   const preInsertJournal = persistJournal(
-    draftFromInput(input, path, payload, firstMemory),
+    draftFromInput(input, attemptId, path, payload, firstMemory),
     'continue',
   )
   if (!preInsertJournal.ok) {
@@ -392,11 +435,12 @@ export async function attemptMemoryDraftSave(
     if (row.photoPath !== path) {
       throw new Error('memory_photo_mismatch')
     }
-    removePendingMemoryDraft(input.userId, input.memoryId)
+    removePendingMemoryDraft(input.userId, input.memoryId, attemptId)
     return {
       outcome: 'saved',
       journalStage: null,
       memoryId: input.memoryId,
+      attemptId,
       path,
       payload,
       firstMemory,
@@ -411,6 +455,7 @@ export async function attemptMemoryDraftSave(
         outcome: 'pending',
         journalStage: null,
         memoryId: input.memoryId,
+        attemptId,
         path,
         payload,
         firstMemory,
@@ -433,6 +478,7 @@ export async function attemptMemoryDraftSave(
         outcome: 'pending',
         journalStage: null,
         memoryId: input.memoryId,
+        attemptId,
         path,
         payload,
         firstMemory,
@@ -442,11 +488,16 @@ export async function attemptMemoryDraftSave(
 
     if (existing) {
       const matches = existing.photoPath === path && rowMatchesPayload(existing, payload)
-      removePendingMemoryDraft(input.userId, input.memoryId)
+      if (matches) {
+        removeVerifiedSavedJournal(input, existing)
+      } else {
+        removeJournalForConflictedAttempt(input, attemptId)
+      }
       return {
         outcome: matches ? 'saved' : 'conflict',
         journalStage: null,
         memoryId: input.memoryId,
+        attemptId,
         path,
         payload,
         firstMemory,
@@ -458,6 +509,7 @@ export async function attemptMemoryDraftSave(
       outcome: 'failed',
       journalStage: null,
       memoryId: input.memoryId,
+      attemptId,
       path,
       payload,
       firstMemory,
