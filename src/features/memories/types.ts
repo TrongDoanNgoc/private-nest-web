@@ -1,3 +1,4 @@
+import type { MemoryMediaState } from '@/features/memories/media.logic'
 import type { Database } from '@/lib/supabase/database'
 
 export type MemoryRow = Database['public']['Tables']['memories']['Row']
@@ -13,6 +14,7 @@ export type Memory = {
   videoUrl: string | null
   posterPath: string | null
   posterUrl: string | null
+  media: MemoryMediaState
   memoryDate: string | null
   creatorDisplayName: string | null
   creatorAvatarUrl: string | null

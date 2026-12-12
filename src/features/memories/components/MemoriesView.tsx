@@ -5,13 +5,13 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useEffect } from 'react'
 import { Icon } from '@/components/ui/Icon'
-import { MemoryCard } from '@/components/ui/MemoryCard'
 import { PageHeader } from '@/components/ui/PageHeader'
 import { StatePanel } from '@/components/ui/StatePanel'
 import { useCurrentUser } from '@/features/auth/context/CurrentUserContext'
 import { useRelationship } from '@/features/auth/hooks/useProfile'
 import { resolveRelationshipState } from '@/features/auth/relationship.logic'
 import { memoryKeys } from '@/features/memories/api/memoryKeys'
+import { MemoryListCard } from '@/features/memories/components/MemoryListCard'
 import {
   flattenMemoryPages,
   hasConfirmedMemoriesPages,
@@ -282,7 +282,7 @@ export function MemoriesView({ initialFilter }: { initialFilter?: string }) {
         <div className="flex flex-col gap-6">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {visible.map((memory) => (
-              <MemoryCard
+              <MemoryListCard
                 currentUserId={userId}
                 href={
                   filter === 'all'
