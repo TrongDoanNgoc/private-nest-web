@@ -359,6 +359,7 @@ test('conflict discard drops the journal and retries the local photo under a fre
         videoUrl: null,
         posterPath: null,
         posterUrl: null,
+        media: { kind: 'none' as const },
         memoryDate: values.memoryDate,
         creatorDisplayName: null,
         creatorAvatarUrl: null,
