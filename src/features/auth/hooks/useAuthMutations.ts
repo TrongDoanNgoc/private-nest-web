@@ -3,6 +3,10 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useRouter } from 'next/navigation'
 import { authKeys } from '@/features/auth/api/authKeys'
+import {
+  clearOAuthAttribution,
+  recordOAuthAttribution,
+} from '@/features/auth/attributionStorage.logic'
 import { ensureProfile, updateDisplayName } from '@/features/auth/services/profile.service'
 import { trackEvent } from '@/lib/analytics'
 import { buildAuthCallbackUrl, isSupabaseConfigured } from '@/lib/env'
@@ -50,7 +54,7 @@ export function useLogin() {
   return useMutation({
     mutationFn: async (input: LoginInput) => {
       const supabase = getSupabaseBrowserClient()
-      window.sessionStorage.removeItem('pn_oauth_initiated')
+      clearOAuthAttribution()
       const { data, error } = await supabase.auth.signInWithPassword({
         email: input.email.trim(),
         password: input.password,
@@ -74,7 +78,7 @@ export function useRegister() {
   return useMutation({
     mutationFn: async (input: RegisterInput): Promise<RegisterResult> => {
       const supabase = getSupabaseBrowserClient()
-      window.sessionStorage.removeItem('pn_oauth_initiated')
+      clearOAuthAttribution()
       const email = input.email.trim()
       const { data, error } = await supabase.auth.signUp({
         email,
@@ -178,10 +182,7 @@ export function useOAuthSignIn() {
       })
       if (error) throw error
       if (!data.url) throw new Error('oauth_missing_url')
-      window.sessionStorage.setItem(
-        'pn_oauth_initiated',
-        JSON.stringify({ provider: input.provider, at: Date.now() }),
-      )
+      recordOAuthAttribution(input.provider, Date.now())
       window.location.assign(data.url)
       return true
     },
