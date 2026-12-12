@@ -10,7 +10,8 @@
     "lint": "biome check .",
     "lint:fix": "biome check . --write",
     "typecheck": "tsc --noEmit",
-    "quality": "bun run lint && bun run typecheck"
+    "quality": "bun run lint && bun run typecheck",
+    "verify:built-boot": "bun run scripts/verify-built-boot.ts"
   },
   "dependencies": {
     "@gravity-ui/icons": "2.24.1",
