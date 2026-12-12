@@ -13,6 +13,7 @@ type ControlledFieldProps<T extends FieldValues> = {
   description?: string
   isRequired?: boolean
   isDisabled?: boolean
+  isReadOnly?: boolean
   multiline?: boolean
   rows?: number
 }
@@ -27,6 +28,7 @@ export function ControlledField<T extends FieldValues>({
   description,
   isRequired,
   isDisabled,
+  isReadOnly,
   multiline = false,
   rows,
 }: ControlledFieldProps<T>) {
@@ -39,6 +41,7 @@ export function ControlledField<T extends FieldValues>({
           className="min-w-0"
           isDisabled={isDisabled}
           isInvalid={Boolean(fieldState.error)}
+          isReadOnly={isReadOnly}
           isRequired={isRequired}
           name={field.name}
           onChange={field.onChange}

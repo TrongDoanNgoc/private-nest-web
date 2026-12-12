@@ -33,8 +33,12 @@ function emptyToNull(value: string | null): string | null {
   return trimmed ? trimmed : null
 }
 
-function normalizeTitle(value: string): string {
-  return value.trim()
+export function normalizeMemoryEditValues(values: MemoryEditValues): MemoryEditValues {
+  return {
+    title: values.title.trim(),
+    caption: emptyToNull(values.caption),
+    memoryDate: emptyToNull(values.memoryDate),
+  }
 }
 
 export function revisionFromMemory(
@@ -52,14 +56,13 @@ export function buildMemoryUpdatePlan(
   values: MemoryEditValues,
   revision: MemoryEditRevision,
 ): MemoryUpdatePlan {
-  const title = normalizeTitle(values.title)
-  const caption = emptyToNull(values.caption)
-  const memoryDate = emptyToNull(values.memoryDate)
+  const normalized = normalizeMemoryEditValues(values)
+  const baseline = normalizeMemoryEditValues(revision)
   const row: MemoryUpdateRow = {}
 
-  if (title !== normalizeTitle(revision.title)) row.title = title
-  if (caption !== emptyToNull(revision.caption)) row.caption = caption
-  if (memoryDate !== emptyToNull(revision.memoryDate)) row.memory_date = memoryDate
+  if (normalized.title !== baseline.title) row.title = normalized.title
+  if (normalized.caption !== baseline.caption) row.caption = normalized.caption
+  if (normalized.memoryDate !== baseline.memoryDate) row.memory_date = normalized.memoryDate
 
   return Object.keys(row).length === 0 ? { kind: 'unchanged' } : { kind: 'update', row }
 }

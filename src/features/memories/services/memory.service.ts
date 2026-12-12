@@ -22,7 +22,10 @@ import {
   resolveFreshMemoryMediaUrls,
   throwIfAborted,
 } from '@/features/memories/services/memory.mapper'
-import { settleWithinBudget } from '@/features/memories/services/memoryCountBudget.logic'
+import {
+  FIRST_MEMORY_COUNT_TIMEOUT_MS,
+  settleWithinBudget,
+} from '@/features/memories/services/memoryCountBudget.logic'
 import {
   buildMemoryUpdatePlan,
   type MemoryEditRevision,
@@ -206,16 +209,20 @@ export async function countOwnMemories(
 ): Promise<number | null> {
   throwIfAborted(context.signal)
   const supabase = getSupabaseBrowserClient()
-  const outcome = await settleWithinBudget(async (signal) => {
-    const { count, error } = await supabase
-      .from(TABLE)
-      .select('id', { count: 'exact', head: true })
-      .eq('user_id', userId)
-      .abortSignal(signal)
+  const outcome = await settleWithinBudget(
+    async (signal) => {
+      const { count, error } = await supabase
+        .from(TABLE)
+        .select('id', { count: 'exact', head: true })
+        .eq('user_id', userId)
+        .abortSignal(signal)
 
-    if (error) throw error
-    return parseMemoryCount(count)
-  })
+      if (error) throw error
+      return parseMemoryCount(count)
+    },
+    FIRST_MEMORY_COUNT_TIMEOUT_MS,
+    context.signal,
+  )
 
   return outcome.kind === 'value' ? outcome.value : null
 }
