@@ -30,11 +30,14 @@ export function rebaseMemoryEdit(input: {
   local: MemoryEditValues
   remote: MemoryEditValues | null
 }): MemoryEditRebase {
-  const local = normalizeMemoryEditValues(input.local)
-  if (!input.remote) return { kind: 'deleted', local }
+  if (!input.remote) return { kind: 'deleted', local: input.local }
 
-  const base = normalizeMemoryEditValues(input.base)
-  const remote = normalizeMemoryEditValues(input.remote)
+  const base = input.base
+  const local = input.local
+  const remote = input.remote
+  const baseNormalized = normalizeMemoryEditValues(base)
+  const localNormalized = normalizeMemoryEditValues(local)
+  const remoteNormalized = normalizeMemoryEditValues(remote)
   const merged: Record<MemoryEditField, string | null> = {
     title: local.title,
     caption: local.caption,
@@ -46,14 +49,33 @@ export function rebaseMemoryEdit(input: {
     const baseValue = base[field]
     const localValue = local[field]
     const remoteValue = remote[field]
+    const baseContent = baseNormalized[field]
+    const localContent = localNormalized[field]
+    const remoteContent = remoteNormalized[field]
 
     if (localValue === baseValue) {
       merged[field] = remoteValue
-    } else if (remoteValue === baseValue || localValue === remoteValue) {
-      merged[field] = localValue
-    } else {
-      divergent.push({ field, local: display(localValue), remote: display(remoteValue) })
+      continue
     }
+
+    const localChangedContent = localContent !== baseContent
+    const remoteChangedContent = remoteContent !== baseContent
+
+    if (!localChangedContent) {
+      if (!remoteChangedContent) {
+        merged[field] = localValue
+        continue
+      }
+      divergent.push({ field, local: display(localValue), remote: display(remoteValue) })
+      continue
+    }
+
+    if (!remoteChangedContent || localContent === remoteContent) {
+      merged[field] = localValue
+      continue
+    }
+
+    divergent.push({ field, local: display(localValue), remote: display(remoteValue) })
   }
 
   return {

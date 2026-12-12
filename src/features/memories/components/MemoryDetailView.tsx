@@ -2,6 +2,7 @@
 
 import { Alert, Avatar, Button, Modal, Spinner } from '@heroui/react'
 import { zodResolver } from '@hookform/resolvers/zod'
+import { useQueryClient } from '@tanstack/react-query'
 import { animate } from 'motion/react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
@@ -20,11 +21,13 @@ import { MemoryImage } from '@/components/ui/MemoryImage'
 import { StatePanel } from '@/components/ui/StatePanel'
 import { useCurrentUser } from '@/features/auth/context/CurrentUserContext'
 import { useRelationship } from '@/features/auth/hooks/useProfile'
+import { memoryKeys } from '@/features/memories/api/memoryKeys'
 import {
   type MemoryEditDivergence,
   type MemoryEditField,
   rebaseMemoryEdit,
 } from '@/features/memories/components/memoryEditRebase.logic'
+import { isCurrentMemoryReload } from '@/features/memories/components/memoryEditReload.logic'
 import {
   useDeleteMemory,
   useMemory,
@@ -45,6 +48,7 @@ import {
   memoryFormSchema,
 } from '@/features/memories/schema'
 import {
+  getAccessibleMemory,
   isMemoryUpdateConflict,
   type MemoryUpdateInput,
 } from '@/features/memories/services/memory.service'
@@ -261,6 +265,7 @@ export function MemoryDetailView({
 }) {
   const router = useRouter()
   const searchParams = useSearchParams()
+  const queryClient = useQueryClient()
   const { userId } = useCurrentUser()
   const relationship = useRelationship(userId)
   const memoryQuery = useMemory(memoryId)
@@ -307,17 +312,20 @@ export function MemoryDetailView({
   currentMemoryRef.current = memory ?? null
   const mountedRef = useRef(true)
   const editSessionRef = useRef(0)
+  const editReloadAbortRef = useRef<AbortController | null>(null)
 
   useEffect(() => {
     mountedRef.current = true
     return () => {
       mountedRef.current = false
+      editReloadAbortRef.current?.abort()
     }
   }, [])
 
   useEffect(() => {
     if (previousScopeKeyRef.current === viewerScopeKey) return
     previousScopeKeyRef.current = viewerScopeKey
+    editReloadAbortRef.current?.abort()
     editSessionRef.current += 1
     setEditOpen(false)
     setEditRevision(null)
@@ -486,16 +494,37 @@ export function MemoryDetailView({
   async function reloadEditAfterConflict() {
     if (update.isPending || conflictReloading || !editRevision || editRowMissing) return
     const session = editSessionRef.current
+    const scopeKey = viewerScopeKey
+    const controller = new AbortController()
+    const stillCurrent = () =>
+      isCurrentMemoryReload({
+        mounted: mountedRef.current,
+        session,
+        currentSession: editSessionRef.current,
+        scopeKey,
+        currentScopeKey: currentViewerScopeKeyRef.current,
+      })
+
+    editReloadAbortRef.current?.abort()
+    editReloadAbortRef.current = controller
     setConflictReloading(true)
+
     try {
-      const result = await memoryQuery.refetch()
-      if (editSessionRef.current !== session) return
-      if (result.error) {
-        setConflictReloadFailed(true)
+      let latest: Memory | null
+      try {
+        latest = await getAccessibleMemory(memoryId, {
+          viewerId: userId,
+          signal: controller.signal,
+        })
+      } catch {
+        if (!controller.signal.aborted && stillCurrent()) setConflictReloadFailed(true)
         return
       }
 
-      const latest = result.data
+      if (controller.signal.aborted || !stillCurrent()) return
+
+      queryClient.setQueryData(memoryKeys.detail(userId, memoryId), latest)
+
       const rebase = rebaseMemoryEdit({
         base: editRevision,
         local: editValuesFromForm(form.getValues()),
@@ -516,6 +545,7 @@ export function MemoryDetailView({
       if (latest) setEditRevision(revisionFromMemory(latest))
       setEditDivergences(rebase.divergent)
     } finally {
+      if (editReloadAbortRef.current === controller) editReloadAbortRef.current = null
       setConflictReloading(false)
     }
   }

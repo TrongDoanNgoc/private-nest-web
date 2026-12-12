@@ -69,16 +69,16 @@ test('divergent same-field edits keep the local value and ask the user to choose
   )
 })
 
-test('a deleted memory keeps the whole local draft instead of rebasing it', () => {
+test('a deleted memory keeps the exact raw local draft', () => {
   assert.deepEqual(
     rebaseMemoryEdit({
       base,
-      local: { ...base, title: 'Bản của tôi', caption: null },
+      local: { ...base, title: 'Bản của tôi', caption: 'Dòng một\n' },
       remote: null,
     }),
     {
       kind: 'deleted',
-      local: { ...base, title: 'Bản của tôi', caption: null },
+      local: { ...base, title: 'Bản của tôi', caption: 'Dòng một\n' },
     },
   )
 })
@@ -119,19 +119,77 @@ test('fields rebase independently and nulls display as empty', () => {
   )
 })
 
-test('whitespace-only baseline differences are not treated as local edits', () => {
-  const legacy: MemoryEditValues = { ...base, title: '  Tiêu đề cũ  ', caption: '  Chú thích cũ  ' }
-
+test('a locally edited trailing newline survives a remote-only change elsewhere', () => {
   assert.deepEqual(
     rebaseMemoryEdit({
-      base: legacy,
-      local: { ...base, title: 'Tiêu đề cũ', caption: 'Chú thích cũ' },
+      base,
+      local: { ...base, caption: 'Chú thích cũ\n' },
       remote: { ...base, title: 'Tiêu đề mới' },
     }),
     {
       kind: 'merged',
-      values: { ...base, title: 'Tiêu đề mới' },
+      values: { ...base, title: 'Tiêu đề mới', caption: 'Chú thích cũ\n' },
       divergent: [],
+    },
+  )
+})
+
+test('a divergent overlap shows the exact raw local and remote values', () => {
+  assert.deepEqual(
+    rebaseMemoryEdit({
+      base,
+      local: { ...base, caption: 'Chú thích cũ\n' },
+      remote: { ...base, caption: 'Chú thích mới' },
+    }),
+    {
+      kind: 'merged',
+      values: { ...base, caption: 'Chú thích cũ\n' },
+      divergent: [{ field: 'caption', local: 'Chú thích cũ\n', remote: 'Chú thích mới' }],
+    },
+  )
+})
+
+test('formatting-only differences on both sides are not a conflict', () => {
+  assert.deepEqual(
+    rebaseMemoryEdit({
+      base,
+      local: { ...base, caption: 'Chú thích cũ\n' },
+      remote: { ...base, caption: '  Chú thích cũ  ' },
+    }),
+    {
+      kind: 'merged',
+      values: { ...base, caption: 'Chú thích cũ\n' },
+      divergent: [],
+    },
+  )
+})
+
+test('an untouched legacy whitespace field takes the remote value', () => {
+  assert.deepEqual(
+    rebaseMemoryEdit({
+      base: { ...base, caption: '  Chú thích cũ  ' },
+      local: { ...base, caption: '  Chú thích cũ  ' },
+      remote: { ...base, caption: 'Chú thích mới' },
+    }),
+    {
+      kind: 'merged',
+      values: { ...base, caption: 'Chú thích mới' },
+      divergent: [],
+    },
+  )
+})
+
+test('a substantive divergent caption keeps the raw multiline local text', () => {
+  assert.deepEqual(
+    rebaseMemoryEdit({
+      base,
+      local: { ...base, caption: 'Dòng một\nDòng hai' },
+      remote: { ...base, caption: 'Dòng khác' },
+    }),
+    {
+      kind: 'merged',
+      values: { ...base, caption: 'Dòng một\nDòng hai' },
+      divergent: [{ field: 'caption', local: 'Dòng một\nDòng hai', remote: 'Dòng khác' }],
     },
   )
 })
