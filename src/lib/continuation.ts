@@ -3,9 +3,12 @@ const MEMORY_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}
 
 export const REQUEST_CONTINUATION_HEADER = 'x-pn-continuation'
 
+export const MEMORIES_ROUTE = '/memories'
+export const NEW_MEMORY_ROUTE = '/memories/new'
+
 function isSupportedPath(pathname: string): boolean {
-  if (pathname === '/' || pathname === '/home' || pathname === '/memories') return true
-  if (pathname === '/memories/new' || pathname === '/account' || pathname === '/reset-password') {
+  if (pathname === '/' || pathname === '/home' || pathname === MEMORIES_ROUTE) return true
+  if (pathname === NEW_MEMORY_ROUTE || pathname === '/account' || pathname === '/reset-password') {
     return true
   }
   if (pathname.startsWith('/invite/')) {
