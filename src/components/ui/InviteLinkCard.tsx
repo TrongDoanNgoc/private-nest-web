@@ -14,6 +14,7 @@ import { getSiteOrigin, isSupabaseConfigured } from '@/lib/env'
 import { toAppError } from '@/lib/errors'
 import { formatDate } from '@/lib/format'
 import { t } from '@/lib/i18n'
+import { classifyInviteShareResult, getInviteShareAction } from './inviteLinkCard.logic'
 
 type InviteLinkCardProps = {
   showTitle?: boolean
@@ -36,14 +37,14 @@ export function InviteLinkCard({ showTitle = true }: InviteLinkCardProps) {
   const createInvite = useCreateInvite()
   const [origin, setOrigin] = useState('')
   const [copyFeedback, setCopyFeedback] = useState<CopyFeedback>(null)
-  const [copyingKind, setCopyingKind] = useState<'web' | 'app' | null>(null)
+  const [pendingAction, setPendingAction] = useState<'web' | 'app' | 'share' | null>(null)
   const webInputId = useId()
   const appInputId = useId()
   const webInputRef = useRef<HTMLInputElement>(null)
   const appInputRef = useRef<HTMLInputElement>(null)
   const mountedRef = useRef(true)
   const copyTimerRef = useRef<number | null>(null)
-  const copyInFlightRef = useRef(false)
+  const linkActionInFlightRef = useRef(false)
   const copySeqRef = useRef(0)
   const createInFlightRef = useRef(false)
   const roleInFlightRef = useRef(false)
@@ -63,14 +64,18 @@ export function InviteLinkCard({ showTitle = true }: InviteLinkCardProps) {
   const payload = createInvite.data
   const webLink = payload && origin ? `${origin}/invite/${payload.token}` : ''
   const appLink = payload ? `homemind://crush/join?token=${encodeURIComponent(payload.token)}` : ''
+  const webShareAction = getInviteShareAction(
+    typeof navigator === 'undefined' ? undefined : navigator.share,
+    webLink,
+  )
   const role = profile.data?.crushRole ?? null
   const roleReady = Boolean(role)
 
   async function copy(value: string, kind: 'web' | 'app') {
-    if (!value || copyInFlightRef.current) return
-    copyInFlightRef.current = true
+    if (!value || linkActionInFlightRef.current) return
+    linkActionInFlightRef.current = true
     const seq = ++copySeqRef.current
-    setCopyingKind(kind)
+    setPendingAction(kind)
     if (copyTimerRef.current !== null) {
       window.clearTimeout(copyTimerRef.current)
       copyTimerRef.current = null
@@ -105,11 +110,47 @@ export function InviteLinkCard({ showTitle = true }: InviteLinkCardProps) {
       input?.select()
     } finally {
       if (copySeqRef.current === seq) {
-        copyInFlightRef.current = false
+        linkActionInFlightRef.current = false
         if (mountedRef.current) {
-          setCopyingKind(null)
+          setPendingAction(null)
         }
       }
+    }
+  }
+
+  async function shareWebLink() {
+    if (!webLink || linkActionInFlightRef.current) return
+    const data = { url: webLink }
+    if (
+      getInviteShareAction(navigator.share, webLink) === 'copy' ||
+      navigator.canShare?.(data) === false
+    ) {
+      await copy(webLink, 'web')
+      return
+    }
+
+    linkActionInFlightRef.current = true
+    setPendingAction('share')
+    let outcome: ReturnType<typeof classifyInviteShareResult>
+    try {
+      await navigator.share(data)
+      outcome = classifyInviteShareResult({ status: 'fulfilled' })
+    } catch (reason) {
+      outcome = classifyInviteShareResult({ status: 'rejected', reason })
+    } finally {
+      linkActionInFlightRef.current = false
+      if (mountedRef.current) setPendingAction(null)
+    }
+
+    if (!mountedRef.current) return
+    if (outcome === 'copy') {
+      await copy(webLink, 'web')
+    } else if (outcome === 'shared') {
+      trackEvent('invite_shared', {
+        invite_type: 'couple',
+        channel: 'system_share',
+        format: 'web_link',
+      })
     }
   }
 
@@ -261,14 +302,14 @@ export function InviteLinkCard({ showTitle = true }: InviteLinkCardProps) {
               value={webLink}
             />
             <Button
-              aria-busy={copyingKind === 'web' || undefined}
+              aria-busy={pendingAction === 'web' || undefined}
               className="w-full shrink-0 sm:w-auto"
-              isDisabled={copyingKind === 'app'}
-              isPending={copyingKind === 'web'}
+              isDisabled={!webLink || pendingAction === 'app' || pendingAction === 'share'}
+              isPending={pendingAction === 'web'}
               onPress={() => void copy(webLink, 'web')}
-              variant="primary"
+              variant={webShareAction === 'share' ? 'secondary' : 'primary'}
             >
-              {copyingKind === 'web' ? (
+              {pendingAction === 'web' ? (
                 <Spinner color="current" size="sm" />
               ) : (
                 <Icon name={webCopied ? 'Check' : 'Copy'} size="md" />
@@ -276,6 +317,19 @@ export function InviteLinkCard({ showTitle = true }: InviteLinkCardProps) {
               <span>{webCopied ? t('invite.web_link_copied') : t('invite.copy_link')}</span>
             </Button>
           </div>
+          {webShareAction === 'share' ? (
+            <Button
+              aria-busy={pendingAction === 'share' || undefined}
+              className="w-full sm:w-auto sm:self-end"
+              isDisabled={pendingAction === 'web' || pendingAction === 'app'}
+              isPending={pendingAction === 'share'}
+              onPress={() => void shareWebLink()}
+              variant="primary"
+            >
+              {pendingAction === 'share' ? <Spinner color="current" size="sm" /> : null}
+              <span>Chia sẻ link web</span>
+            </Button>
+          ) : null}
         </div>
 
         <div className="flex min-w-0 flex-col gap-2">
@@ -297,15 +351,15 @@ export function InviteLinkCard({ showTitle = true }: InviteLinkCardProps) {
               value={appLink}
             />
             <Button
-              aria-busy={copyingKind === 'app' || undefined}
+              aria-busy={pendingAction === 'app' || undefined}
               className="w-full shrink-0 sm:w-auto"
-              isDisabled={copyingKind === 'web'}
-              isPending={copyingKind === 'app'}
+              isDisabled={pendingAction === 'web' || pendingAction === 'share'}
+              isPending={pendingAction === 'app'}
               onPress={() => void copy(appLink, 'app')}
               size="sm"
               variant="secondary"
             >
-              {copyingKind === 'app' ? (
+              {pendingAction === 'app' ? (
                 <Spinner color="current" size="sm" />
               ) : (
                 <Icon name={appCopied ? 'Check' : 'Copy'} size="sm" />
