@@ -764,9 +764,9 @@ export function applyAttemptSaveToDraft(
             journalStage: null,
             outcomeUnknown: false,
             needsStatusCheck: false,
-            // The row was verified absent, so the next save starts a fresh claim
-            // instead of resuming a journal that may no longer exist.
-            rowWriteAttempted: false,
+            // The missing read is not a lease to skip the next row check: a
+            // replacement can commit between this check and the next save.
+            rowWriteAttempted: true,
             status: 'idle',
             stage: null,
             definitiveFailure: false,
@@ -782,6 +782,25 @@ export function applyAttemptSaveToDraft(
       const _exhaustive: never = result.outcome
       return _exhaustive
     }
+  }
+}
+
+// The draft and the attempt snapshot must agree after a recovery check, or the
+// next save falls back to a stale row-write flag and skips its own recheck.
+export function snapshotAfterRecoveryCheck(
+  target: PendingMemoryDraft,
+  transition: RecoveryTransitionResult,
+): MemoryAttemptSnapshot {
+  return {
+    memoryId: target.memoryId,
+    path: transition.path,
+    payload: {
+      title: target.title,
+      caption: target.caption,
+      memoryDate: target.memoryDate,
+    },
+    firstMemory: target.firstMemory,
+    rowWriteAttempted: transition.rowWriteAttempted,
   }
 }
 

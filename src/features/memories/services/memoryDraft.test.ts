@@ -12,6 +12,7 @@ import {
   removePendingMemoryDraft,
   writePendingMemoryDraft,
 } from '@/features/memories/services/memoryDraft'
+import type { Memory } from '@/features/memories/types'
 
 const values: MemoryFormValues = {
   title: 'Tiêu đề',
@@ -357,6 +358,47 @@ test('a continuation storage read failure stays an explicit storage error', () =
     ok: false,
     error: 'storage_unavailable',
   })
+})
+
+test('a resumed save with no observed journal may claim after a missing row read', async () => {
+  installStorage()
+  const inserts: string[] = []
+  const result = await attemptMemoryDraftSave({
+    ...baseInput({
+      path: 'uploads/photo.jpg',
+      file: null,
+      rowWriteAttempted: true,
+      payload: values,
+    }),
+    createRow: async ({ path }) => {
+      inserts.push(path)
+      return { photoPath: path }
+    },
+    getRow: async () => null,
+  })
+
+  assert.equal(result.outcome, 'saved')
+  assert.deepEqual(inserts, ['uploads/photo.jpg'])
+  assert.equal(readPendingMemoryDraft(userId).ok, false)
+})
+
+test('a journal observed before the row read is still required at claim time', async () => {
+  installStorage()
+  assert.equal(writePendingMemoryDraft(pendingDraft({ attemptId: 'attempt-a' })).ok, true)
+  const lookup = Promise.withResolvers<Memory | null>()
+  const result = attemptMemoryDraftSave({
+    ...baseInput({
+      path: 'uploads/photo.jpg',
+      file: null,
+      rowWriteAttempted: true,
+      payload: values,
+    }),
+    getRow: () => lookup.promise,
+  })
+  assert.equal(removePendingMemoryDraft(userId, memoryId, 'attempt-a').ok, true)
+  lookup.resolve(null)
+  const saved = await result
+  assert.equal(saved.outcome, 'superseded')
 })
 
 test('a superseded save stops before upload and insert', async () => {

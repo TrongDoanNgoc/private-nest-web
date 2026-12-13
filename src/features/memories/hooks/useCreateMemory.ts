@@ -26,6 +26,7 @@ import {
   type RecoveryTransitionResult,
   resumeDraftAfterInitialLookup,
   shouldAbortStaleClear,
+  snapshotAfterRecoveryCheck,
   snapshotFromPending,
   transitionAfterRecoveryCheck,
 } from '@/features/memories/hooks/memoryCreate.logic'
@@ -694,8 +695,9 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
         if (!isPhotoSelectionCurrent(ownerId, selectionEpoch)) return
 
         let recovery: RecoveryTransitionResult | null = null
+        let recoveryTarget: PendingMemoryDraft | null = null
         if (rowWriteAttempted) {
-          const recoveryTarget = buildReconcileDraft(
+          recoveryTarget = buildReconcileDraft(
             ownerId,
             null,
             attemptSnapshotFromSaveResult(result, values),
@@ -756,10 +758,14 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
         }
 
         const mapped = applyAttemptSaveToDraft(result, recovery ?? undefined)
-        storeAttempt({
-          ...attemptSnapshotFromSaveResult(result, values),
-          rowWriteAttempted: mapped.rowWriteAttempted,
-        })
+        storeAttempt(
+          recovery && recoveryTarget
+            ? snapshotAfterRecoveryCheck(recoveryTarget, recovery)
+            : {
+                ...attemptSnapshotFromSaveResult(result, values),
+                rowWriteAttempted: mapped.rowWriteAttempted,
+              },
+        )
         memoryIdRef.current = result.memoryId
         setDraft((previous) => {
           if (!previous || previous.memoryId !== result.memoryId) return previous
@@ -935,6 +941,9 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
         }
         case 'still_pending':
           setJournalReadFailed(false)
+          if (memoryIdRef.current === reconcileTarget.memoryId) {
+            storeAttempt(snapshotAfterRecoveryCheck(reconcileTarget, transition))
+          }
           setDraft((previous) => {
             if (!previous || previous.memoryId !== reconcileTarget.memoryId) return previous
             return {
@@ -954,6 +963,7 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
         case 'missing_retryable':
           memoryIdRef.current = reconcileTarget.memoryId
           setJournalReadFailed(false)
+          storeAttempt(snapshotAfterRecoveryCheck(reconcileTarget, transition))
           setDraft((previous) => {
             if (!previous || previous.memoryId !== reconcileTarget.memoryId) return previous
             return {

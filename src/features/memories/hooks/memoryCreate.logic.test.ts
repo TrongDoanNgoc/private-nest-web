@@ -235,9 +235,9 @@ test('a superseded save with a verified missing row follows the retry path', () 
   assert.equal(mapped.status, 'idle')
   assert.equal(mapped.outcomeUnknown, false)
   assert.equal(mapped.needsStatusCheck, false)
-  // A verified missing row must be writable again even though the old journal
-  // is gone, so the next save is a fresh claim.
-  assert.equal(mapped.rowWriteAttempted, false)
+  // The missing read is not a lease to skip the next row check, because a
+  // replacement can commit between the check and the next save.
+  assert.equal(mapped.rowWriteAttempted, true)
   const actions = actionsForMapped(mapped)
   assert.equal(actions.canSave, true)
   assert.equal(actions.canCheckSaveStatus, false)

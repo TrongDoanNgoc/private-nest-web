@@ -363,6 +363,10 @@ function recoveryLeaseHeld(
   current: ObservedDraft,
   memoryId: string,
 ): boolean {
+  // A resumed save that starts with no journal may claim one after its row read
+  // confirms the row is absent. If a journal appeared meanwhile, it belongs to
+  // another attempt and must not be claimed.
+  if (observed.status === 'missing' && current.status === 'missing') return true
   if (observed.status !== 'ok' || current.status !== 'ok') return false
   if (observed.draft.memoryId !== memoryId) return false
   return sameJournalOwner(ownerOfDraft(observed.draft), ownerOfDraft(current.draft))

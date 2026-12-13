@@ -111,6 +111,61 @@ function deferred<T>() {
   return { promise, resolve, reject }
 }
 
+async function restoredSupersededSave(user: string): Promise<{
+  superseded: Awaited<ReturnType<typeof attemptMemoryDraftSave>>
+  target: PendingMemoryDraft
+  memoryId: string
+  path: string
+}> {
+  installStorage()
+  const memoryId = createPhotoSelectionId()
+  const path = `${user}/${memoryId}.jpg`
+  assert.equal(
+    writePendingMemoryDraft({
+      version: 1,
+      userId: user,
+      memoryId,
+      attemptId: 'attempt-observed',
+      path,
+      title: values.title,
+      caption: values.caption,
+      memoryDate: values.memoryDate,
+      firstMemory: false,
+      createdAt: Date.now(),
+    }).ok,
+    true,
+  )
+
+  const lookupStarted = deferred<void>()
+  const lookup = deferred<Memory | null>()
+  const save = attemptMemoryDraftSave({
+    userId: user,
+    memoryId,
+    file: null,
+    path,
+    rowWriteAttempted: true,
+    payload: values,
+    firstMemory: false,
+    values,
+    upload: async () => path,
+    createRow: async ({ path: insertedPath }) => ({ photoPath: insertedPath }),
+    getRow: () => {
+      lookupStarted.resolve()
+      return lookup.promise
+    },
+    resolveFirstMemory: async () => false,
+  })
+  await lookupStarted.promise
+  assert.equal(removePendingMemoryDraft(user, memoryId, 'attempt-observed').ok, true)
+  lookup.resolve(null)
+  const superseded = await save
+  assert.equal(superseded.outcome, 'superseded')
+
+  const target = buildReconcileDraft(user, null, attemptSnapshotFromSaveResult(superseded, values))
+  assert.ok(target)
+  return { superseded, target, memoryId, path }
+}
+
 function selectionGate(input: { journalReady: boolean }) {
   return canReplaceSelectedPhoto({
     isRunning: false,
@@ -1158,6 +1213,210 @@ test('a verified missing row after a superseded restored save writes on the next
   assert.equal(next.outcome, 'saved')
   assert.deepEqual(inserts, [path])
   assert.equal(readPendingMemoryDraft(missingUser).ok, false)
+})
+
+test('a replacement committed after a missing recovery is rechecked by the next save', async () => {
+  const user = 'user-r5-missing-replacement'
+  const { superseded, target, memoryId, path } = await restoredSupersededSave(user)
+  const rows = new Map<string, Memory>()
+
+  assert.equal(await queryMemoryDraftReconcile(target, async () => null), 'missing')
+  const transition = transitionAfterRecoveryCheck({
+    path: target.path,
+    activePath: superseded.path,
+    rowWriteAttempted: true,
+    outcome: 'missing',
+  })
+  const mapped = applyAttemptSaveToDraft(superseded, transition)
+  const actions = resolveCreateMemoryFormActions(
+    buildRecoveryFormGate({
+      hasFile: false,
+      path: mapped.path,
+      status: mapped.status,
+      outcomeUnknown: mapped.outcomeUnknown,
+      needsStatusCheck: mapped.needsStatusCheck,
+      rowWriteAttempted: mapped.rowWriteAttempted,
+      lookupFailedWithStoredPath: false,
+      hasRecoverySnapshot: true,
+      hasPendingJournal: false,
+    }),
+  )
+  assert.equal(actions.canSave, true)
+
+  // The replacement commits after the missing read and before the next save.
+  rows.set(memoryId, memoryRow({ memoryId, path }))
+
+  let insertAttempts = 0
+  const next = await attemptMemoryDraftSave({
+    userId: user,
+    memoryId,
+    file: null,
+    path: mapped.path,
+    rowWriteAttempted: mapped.rowWriteAttempted,
+    payload: superseded.payload,
+    firstMemory: false,
+    values,
+    upload: async () => path,
+    createRow: async ({ path: insertedPath }) => {
+      insertAttempts += 1
+      if (rows.has(memoryId)) {
+        throw Object.assign(new Error('duplicate key'), { code: '23505' })
+      }
+      return { photoPath: insertedPath }
+    },
+    getRow: async (rowId) => rows.get(rowId) ?? null,
+    resolveFirstMemory: async () => false,
+  })
+
+  assert.equal(insertAttempts, 0)
+  assert.equal(next.outcome, 'saved')
+  assert.equal(rows.size, 1)
+  assert.equal(readPendingMemoryDraft(user).ok, false)
+})
+
+test('a foreign journal that appears during the next save row read is not claimed', async () => {
+  const user = 'user-r5-foreign-journal'
+  const { superseded, target, memoryId, path } = await restoredSupersededSave(user)
+
+  assert.equal(await queryMemoryDraftReconcile(target, async () => null), 'missing')
+  const transition = transitionAfterRecoveryCheck({
+    path: target.path,
+    activePath: superseded.path,
+    rowWriteAttempted: true,
+    outcome: 'missing',
+  })
+  const mapped = applyAttemptSaveToDraft(superseded, transition)
+
+  const lookup = deferred<Memory | null>()
+  let insertAttempts = 0
+  const nextSave = attemptMemoryDraftSave({
+    userId: user,
+    memoryId,
+    file: null,
+    path: mapped.path,
+    rowWriteAttempted: mapped.rowWriteAttempted,
+    payload: superseded.payload,
+    firstMemory: false,
+    values,
+    upload: async () => path,
+    createRow: async ({ path: insertedPath }) => {
+      insertAttempts += 1
+      return { photoPath: insertedPath }
+    },
+    getRow: () => lookup.promise,
+    resolveFirstMemory: async () => false,
+  })
+
+  writePendingMemoryDraft({
+    version: 1,
+    userId: user,
+    memoryId,
+    attemptId: 'attempt-foreign',
+    path,
+    title: values.title,
+    caption: values.caption,
+    memoryDate: values.memoryDate,
+    firstMemory: false,
+    createdAt: Date.now(),
+  })
+  lookup.resolve(null)
+  const next = await nextSave
+
+  assert.equal(insertAttempts, 0)
+  assert.equal(next.outcome, 'superseded')
+  const stored = readPendingMemoryDraft(user)
+  assert.equal(stored.ok, true)
+  if (!stored.ok) return
+  assert.equal(stored.draft.attemptId, 'attempt-foreign')
+})
+
+test('a verified missing row writes once on the next save with no journal', async () => {
+  const user = 'user-r5-missing-absent'
+  const { superseded, target, memoryId, path } = await restoredSupersededSave(user)
+
+  assert.equal(await queryMemoryDraftReconcile(target, async () => null), 'missing')
+  const transition = transitionAfterRecoveryCheck({
+    path: target.path,
+    activePath: superseded.path,
+    rowWriteAttempted: true,
+    outcome: 'missing',
+  })
+  const mapped = applyAttemptSaveToDraft(superseded, transition)
+
+  const inserts: string[] = []
+  const next = await attemptMemoryDraftSave({
+    userId: user,
+    memoryId,
+    file: null,
+    path: mapped.path,
+    rowWriteAttempted: mapped.rowWriteAttempted,
+    payload: superseded.payload,
+    firstMemory: false,
+    values,
+    upload: async () => path,
+    createRow: async ({ path: insertedPath }) => {
+      inserts.push(insertedPath)
+      return { photoPath: insertedPath }
+    },
+    getRow: async () => null,
+    resolveFirstMemory: async () => false,
+  })
+
+  assert.equal(next.outcome, 'saved')
+  assert.deepEqual(inserts, [path])
+  assert.equal(readPendingMemoryDraft(user).ok, false)
+})
+
+test('a verified missing row claims the current journal and writes once', async () => {
+  const user = 'user-r5-missing-current-owner'
+  const { superseded, target, memoryId, path } = await restoredSupersededSave(user)
+
+  assert.equal(await queryMemoryDraftReconcile(target, async () => null), 'missing')
+  const transition = transitionAfterRecoveryCheck({
+    path: target.path,
+    activePath: superseded.path,
+    rowWriteAttempted: true,
+    outcome: 'missing',
+  })
+  const mapped = applyAttemptSaveToDraft(superseded, transition)
+  assert.equal(
+    writePendingMemoryDraft({
+      version: 1,
+      userId: user,
+      memoryId,
+      attemptId: 'attempt-current',
+      path,
+      title: values.title,
+      caption: values.caption,
+      memoryDate: values.memoryDate,
+      firstMemory: false,
+      createdAt: Date.now(),
+    }).ok,
+    true,
+  )
+
+  const inserts: string[] = []
+  const next = await attemptMemoryDraftSave({
+    userId: user,
+    memoryId,
+    file: null,
+    path: mapped.path,
+    rowWriteAttempted: mapped.rowWriteAttempted,
+    payload: superseded.payload,
+    firstMemory: false,
+    values,
+    upload: async () => path,
+    createRow: async ({ path: insertedPath }) => {
+      inserts.push(insertedPath)
+      return { photoPath: insertedPath }
+    },
+    getRow: async () => null,
+    resolveFirstMemory: async () => false,
+  })
+
+  assert.equal(next.outcome, 'saved')
+  assert.deepEqual(inserts, [path])
+  assert.equal(readPendingMemoryDraft(user).ok, false)
 })
 
 test('an old successful insert cannot clear a newer same-id attempt journal', async () => {

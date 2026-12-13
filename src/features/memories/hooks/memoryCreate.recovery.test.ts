@@ -11,6 +11,7 @@ import {
   type MemoryAttemptSnapshot,
   resolveCreateMemoryFormActions,
   shouldAbortStaleClear,
+  snapshotAfterRecoveryCheck,
   snapshotFromPending,
   transitionAfterRecoveryCheck,
 } from '@/features/memories/hooks/memoryCreate.logic'
@@ -685,6 +686,82 @@ test('initial journal error keeps retry upload without status check', () => {
   })
   assert.equal(actions.canCheckSaveStatus, false)
   assert.equal(actions.primarySaveKind, 'retry_upload')
+})
+
+test('a check after a failed reconciliation synchronizes the attempt snapshot', async () => {
+  installStorage()
+  const backend = createBackend()
+  const target = buildReconcileDraft(userId, null, {
+    memoryId: stableId,
+    path: photoPath,
+    payload: values,
+    firstMemory: false,
+    rowWriteAttempted: false,
+  })
+  assert.ok(target)
+
+  const pendingTransition = transitionAfterRecoveryCheck({
+    path: target.path,
+    activePath: target.path,
+    rowWriteAttempted: true,
+    outcome: 'pending',
+  })
+  const pendingSnapshot = snapshotAfterRecoveryCheck(target, pendingTransition)
+  assert.equal(pendingSnapshot.rowWriteAttempted, true)
+  assert.equal(pendingSnapshot.path, photoPath)
+  assert.deepEqual(pendingSnapshot.payload, values)
+
+  const missingTransition = transitionAfterRecoveryCheck({
+    path: target.path,
+    activePath: target.path,
+    rowWriteAttempted: true,
+    outcome: 'missing',
+  })
+  const missingSnapshot = snapshotAfterRecoveryCheck(target, missingTransition)
+  assert.equal(missingSnapshot.rowWriteAttempted, true)
+  assert.equal(missingSnapshot.path, photoPath)
+
+  backend.rows.set(stableId, rowFrom({ memoryId: stableId, path: photoPath, values }))
+  const next = await attemptMemoryDraftSave({
+    ...persistencePrelude(),
+    rowWriteAttempted: missingSnapshot.rowWriteAttempted,
+    createRow: backend.createRow,
+    getRow: backend.getRow,
+  })
+  assert.equal(next.outcome, 'saved')
+  assert.equal(backend.inserts.length, 0)
+  assert.equal(backend.rows.size, 1)
+})
+
+test('a check missing snapshot writes once when the row is genuinely absent', async () => {
+  installStorage()
+  const backend = createBackend()
+  const target = buildReconcileDraft(userId, null, {
+    memoryId: stableId,
+    path: photoPath,
+    payload: values,
+    firstMemory: false,
+    rowWriteAttempted: false,
+  })
+  assert.ok(target)
+
+  const missingTransition = transitionAfterRecoveryCheck({
+    path: target.path,
+    activePath: target.path,
+    rowWriteAttempted: true,
+    outcome: 'missing',
+  })
+  const missingSnapshot = snapshotAfterRecoveryCheck(target, missingTransition)
+  const next = await attemptMemoryDraftSave({
+    ...persistencePrelude(),
+    rowWriteAttempted: missingSnapshot.rowWriteAttempted,
+    createRow: backend.createRow,
+    getRow: backend.getRow,
+  })
+
+  assert.equal(next.outcome, 'saved')
+  assert.equal(backend.inserts.length, 1)
+  assert.equal(backend.rows.size, 1)
 })
 
 test('loaded failed save keeps its unknown outcome mapped', () => {
