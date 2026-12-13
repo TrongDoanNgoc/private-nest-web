@@ -11,10 +11,16 @@ export default function NotFound() {
         >
           ♡
         </span>
-        <h1 className="text-xl font-semibold text-foreground">{t('memories.not_found_title')}</h1>
-        <p className="text-sm text-muted">{t('memories.not_found_body')}</p>
+        <h1 className="text-xl font-semibold text-foreground">{t('errors.not_found_title')}</h1>
+        <p className="text-sm text-muted">{t('errors.not_found_body')}</p>
         <Link
           className="focus-ring rounded-full bg-accent px-5 py-2.5 text-sm font-medium text-accent-foreground"
+          href="/"
+        >
+          {t('legal.back')}
+        </Link>
+        <Link
+          className="focus-ring rounded-full border border-border px-5 py-2.5 text-sm font-medium text-foreground"
           href="/home"
         >
           {t('invite.go_home')}
