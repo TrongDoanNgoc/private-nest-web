@@ -406,6 +406,7 @@ export function MemoryCreateView() {
               control={form.control}
               isDisabled={create.isFieldsLocked}
               label={t('memories.caption')}
+              multiline
               name="caption"
               placeholder={t('memories.caption_placeholder')}
             />
