@@ -18,6 +18,7 @@ import {
   isPhotoSelectionCurrent,
   isSelectionAttemptCurrent,
   type JournalMountIssue,
+  journalExpectationFrom,
   type MemoryAttemptSnapshot,
   mergeRecoveryPath,
   mergeReseedFromStoredJournal,
@@ -594,9 +595,10 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
     setCleanupFailed(false)
 
     try {
+      const journalInterpretation = interpretPendingJournalRead(readPendingMemoryDraft(ownerId))
       const decision = decideJournalRecovery({
         mode: 'save',
-        interpretation: interpretPendingJournalRead(readPendingMemoryDraft(ownerId)),
+        interpretation: journalInterpretation,
         attempt: attemptRef.current,
         hasLocalFile: draft.file !== null,
       })
@@ -624,6 +626,10 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
           },
           firstMemory: decision.draft.firstMemory,
           rowWriteAttempted: true,
+          journal: {
+            kind: 'owner',
+            owner: { memoryId: decision.draft.memoryId, attemptId: decision.draft.attemptId },
+          },
         }
         attempt = adoptedAttempt
         memoryId = adoptedAttempt.memoryId
@@ -646,9 +652,15 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
         setJournalMountIssue(decision.warning)
       }
 
+      const expectedJournal =
+        attempt?.journal ??
+        (rowWriteAttempted
+          ? journalExpectationFrom(journalInterpretation, memoryId)
+          : { kind: 'fresh' as const })
       const result = await attemptMemoryDraftSave({
         userId: ownerId,
         memoryId,
+        expectedJournal,
         file: draft.file,
         path: activePath,
         rowWriteAttempted,
@@ -758,9 +770,15 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
         }
 
         const mapped = applyAttemptSaveToDraft(result, recovery ?? undefined)
+        const recoveryJournal =
+          result.journalOwner !== null
+            ? { kind: 'owner' as const, owner: result.journalOwner }
+            : attempt?.journal && attempt.journal.kind !== 'fresh'
+              ? attempt.journal
+              : { kind: 'absent' as const }
         storeAttempt(
           recovery && recoveryTarget
-            ? snapshotAfterRecoveryCheck(recoveryTarget, recovery)
+            ? snapshotAfterRecoveryCheck(recoveryTarget, recovery, recoveryJournal)
             : {
                 ...attemptSnapshotFromSaveResult(result, values),
                 rowWriteAttempted: mapped.rowWriteAttempted,
@@ -942,7 +960,13 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
         case 'still_pending':
           setJournalReadFailed(false)
           if (memoryIdRef.current === reconcileTarget.memoryId) {
-            storeAttempt(snapshotAfterRecoveryCheck(reconcileTarget, transition))
+            storeAttempt(
+              snapshotAfterRecoveryCheck(
+                reconcileTarget,
+                transition,
+                journalExpectationFrom(interpretation, reconcileTarget.memoryId),
+              ),
+            )
           }
           setDraft((previous) => {
             if (!previous || previous.memoryId !== reconcileTarget.memoryId) return previous
@@ -963,7 +987,13 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
         case 'missing_retryable':
           memoryIdRef.current = reconcileTarget.memoryId
           setJournalReadFailed(false)
-          storeAttempt(snapshotAfterRecoveryCheck(reconcileTarget, transition))
+          storeAttempt(
+            snapshotAfterRecoveryCheck(
+              reconcileTarget,
+              transition,
+              journalExpectationFrom(interpretation, reconcileTarget.memoryId),
+            ),
+          )
           setDraft((previous) => {
             if (!previous || previous.memoryId !== reconcileTarget.memoryId) return previous
             return {

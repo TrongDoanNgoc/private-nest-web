@@ -401,6 +401,163 @@ test('a journal observed before the row read is still required at claim time', a
   assert.equal(saved.outcome, 'superseded')
 })
 
+test('a newer same-memory journal at save entry is not adopted', async () => {
+  installStorage()
+  assert.equal(writePendingMemoryDraft(pendingDraft({ attemptId: 'attempt-newer' })).ok, true)
+  const inserts: string[] = []
+  const result = await attemptMemoryDraftSave({
+    ...baseInput({
+      path: 'uploads/photo.jpg',
+      file: null,
+      rowWriteAttempted: true,
+      payload: values,
+      expectedJournal: {
+        kind: 'owner',
+        owner: { memoryId, attemptId: 'attempt-observed' },
+      },
+    }),
+    createRow: async ({ path }) => {
+      inserts.push(path)
+      return { photoPath: path }
+    },
+    getRow: async () => null,
+  })
+
+  assert.equal(result.outcome, 'superseded')
+  assert.deepEqual(inserts, [])
+  const stored = readPendingMemoryDraft(userId)
+  assert.equal(stored.ok, true)
+  if (!stored.ok) return
+  assert.equal(stored.draft.attemptId, 'attempt-newer')
+})
+
+test('an unchanged expected owner is claimed and written once', async () => {
+  installStorage()
+  assert.equal(writePendingMemoryDraft(pendingDraft({ attemptId: 'attempt-a' })).ok, true)
+  const inserts: string[] = []
+  const result = await attemptMemoryDraftSave({
+    ...baseInput({
+      path: 'uploads/photo.jpg',
+      file: null,
+      rowWriteAttempted: true,
+      payload: values,
+      expectedJournal: {
+        kind: 'owner',
+        owner: { memoryId, attemptId: 'attempt-a' },
+      },
+    }),
+    createRow: async ({ path }) => {
+      inserts.push(path)
+      return { photoPath: path }
+    },
+    getRow: async () => null,
+  })
+
+  assert.equal(result.outcome, 'saved')
+  assert.deepEqual(inserts, ['uploads/photo.jpg'])
+})
+
+test('an absent expected authority refuses a journal present at save entry', async () => {
+  installStorage()
+  assert.equal(writePendingMemoryDraft(pendingDraft({ attemptId: 'attempt-other' })).ok, true)
+  const inserts: string[] = []
+  const result = await attemptMemoryDraftSave({
+    ...baseInput({
+      path: 'uploads/photo.jpg',
+      file: null,
+      rowWriteAttempted: true,
+      payload: values,
+      expectedJournal: { kind: 'absent' },
+    }),
+    createRow: async ({ path }) => {
+      inserts.push(path)
+      return { photoPath: path }
+    },
+    getRow: async () => null,
+  })
+
+  assert.equal(result.outcome, 'superseded')
+  assert.deepEqual(inserts, [])
+  const stored = readPendingMemoryDraft(userId)
+  assert.equal(stored.ok, true)
+  if (!stored.ok) return
+  assert.equal(stored.draft.attemptId, 'attempt-other')
+})
+
+test('an absent expected authority claims when no journal is present', async () => {
+  installStorage()
+  const inserts: string[] = []
+  const result = await attemptMemoryDraftSave({
+    ...baseInput({
+      path: 'uploads/photo.jpg',
+      file: null,
+      rowWriteAttempted: true,
+      payload: values,
+      expectedJournal: { kind: 'absent' },
+    }),
+    createRow: async ({ path }) => {
+      inserts.push(path)
+      return { photoPath: path }
+    },
+    getRow: async () => null,
+  })
+
+  assert.equal(result.outcome, 'saved')
+  assert.deepEqual(inserts, ['uploads/photo.jpg'])
+})
+
+test('an unreadable expected authority fails closed without a write', async () => {
+  installStorage()
+  const inserts: string[] = []
+  const result = await attemptMemoryDraftSave({
+    ...baseInput({
+      path: 'uploads/photo.jpg',
+      file: null,
+      rowWriteAttempted: true,
+      payload: values,
+      expectedJournal: { kind: 'unreadable' },
+    }),
+    createRow: async ({ path }) => {
+      inserts.push(path)
+      return { photoPath: path }
+    },
+    getRow: async () => null,
+  })
+
+  assert.equal(result.outcome, 'journal_error')
+  assert.equal(result.journalStage, 'initial')
+  assert.deepEqual(inserts, [])
+})
+
+test('an expected owner removed during the row read is not reclaimed', async () => {
+  installStorage()
+  assert.equal(writePendingMemoryDraft(pendingDraft({ attemptId: 'attempt-a' })).ok, true)
+  const lookup = Promise.withResolvers<Memory | null>()
+  const inserts: string[] = []
+  const result = attemptMemoryDraftSave({
+    ...baseInput({
+      path: 'uploads/photo.jpg',
+      file: null,
+      rowWriteAttempted: true,
+      payload: values,
+      expectedJournal: {
+        kind: 'owner',
+        owner: { memoryId, attemptId: 'attempt-a' },
+      },
+    }),
+    createRow: async ({ path }) => {
+      inserts.push(path)
+      return { photoPath: path }
+    },
+    getRow: () => lookup.promise,
+  })
+  assert.equal(removePendingMemoryDraft(userId, memoryId, 'attempt-a').ok, true)
+  lookup.resolve(null)
+  const saved = await result
+  assert.equal(saved.outcome, 'superseded')
+  assert.deepEqual(inserts, [])
+})
+
 test('a superseded save stops before upload and insert', async () => {
   installStorage()
   const uploadSpy = mock.fn(async () => 'uploads/photo.jpg')

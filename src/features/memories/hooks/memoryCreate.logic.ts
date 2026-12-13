@@ -1,6 +1,7 @@
 import type { MemoryFormValues } from '@/features/memories/schema'
 import type {
   AttemptMemoryDraftSaveResult,
+  DraftJournalExpectation,
   DraftJournalStage,
   LoadPendingDraftResult,
   PendingMemoryDraft,
@@ -17,6 +18,7 @@ export type MemoryAttemptSnapshot = {
   payload: MemoryFormValues
   firstMemory: boolean | null
   rowWriteAttempted: boolean
+  journal: DraftJournalExpectation
 }
 
 export const memoryCreateUILabels = {
@@ -210,6 +212,10 @@ export function mergeReseedFromStoredJournal(input: {
       payload,
       firstMemory: input.attempt?.firstMemory ?? input.stored.firstMemory,
       rowWriteAttempted: Boolean(path) && (input.attempt?.rowWriteAttempted ?? Boolean(path)),
+      journal: {
+        kind: 'owner',
+        owner: { memoryId: formSeed.memoryId, attemptId: formSeed.attemptId },
+      },
     },
     tuple: {
       memoryId: formSeed.memoryId,
@@ -310,6 +316,19 @@ export function buildReconcileDraft(
   return stored
 }
 
+export function journalExpectationFrom(
+  interpretation: JournalReadInterpretation,
+  memoryId: string,
+): DraftJournalExpectation {
+  if (interpretation.status === 'ok' || interpretation.status === 'expired') {
+    const draft = interpretation.draft
+    if (draft.memoryId !== memoryId) return { kind: 'absent' }
+    return { kind: 'owner', owner: { memoryId: draft.memoryId, attemptId: draft.attemptId } }
+  }
+  if (interpretation.status === 'missing') return { kind: 'absent' }
+  return { kind: 'unreadable' }
+}
+
 export function snapshotFromPending(draft: PendingMemoryDraft): MemoryAttemptSnapshot {
   return {
     memoryId: draft.memoryId,
@@ -321,6 +340,10 @@ export function snapshotFromPending(draft: PendingMemoryDraft): MemoryAttemptSna
     },
     firstMemory: draft.firstMemory,
     rowWriteAttempted: Boolean(draft.path),
+    journal: {
+      kind: 'owner',
+      owner: { memoryId: draft.memoryId, attemptId: draft.attemptId },
+    },
   }
 }
 
@@ -790,6 +813,7 @@ export function applyAttemptSaveToDraft(
 export function snapshotAfterRecoveryCheck(
   target: PendingMemoryDraft,
   transition: RecoveryTransitionResult,
+  journal: DraftJournalExpectation,
 ): MemoryAttemptSnapshot {
   return {
     memoryId: target.memoryId,
@@ -801,6 +825,7 @@ export function snapshotAfterRecoveryCheck(
     },
     firstMemory: target.firstMemory,
     rowWriteAttempted: transition.rowWriteAttempted,
+    journal,
   }
 }
 
@@ -814,5 +839,8 @@ export function attemptSnapshotFromSaveResult(
     payload: result.payload ?? values,
     firstMemory: result.firstMemory,
     rowWriteAttempted: result.rowWriteAttempted,
+    journal: result.journalOwner
+      ? { kind: 'owner', owner: result.journalOwner }
+      : { kind: 'absent' },
   }
 }

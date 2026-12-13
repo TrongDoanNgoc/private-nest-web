@@ -77,6 +77,14 @@ export type DraftJournalOwner = {
   attemptId?: string
 }
 
+// The journal authority a recovery decision observed. A retry Save must match
+// this, not whatever happens to be in the journal when the Save begins.
+export type DraftJournalExpectation =
+  | { kind: 'fresh' }
+  | { kind: 'owner'; owner: DraftJournalOwner }
+  | { kind: 'absent' }
+  | { kind: 'unreadable' }
+
 type StoredDraft =
   | { status: 'missing' }
   | { status: 'invalid' }
@@ -267,6 +275,7 @@ export type AttemptMemoryDraftSaveInput = {
   resolveFirstMemory: () => Promise<boolean | null>
   onState?: (state: DraftSaveState) => void
   writeJournal?: (draft: PendingMemoryDraft, mode: DraftJournalWriteMode) => DraftJournalWriteResult
+  expectedJournal?: DraftJournalExpectation
   isCurrent?: () => boolean
 }
 
@@ -372,6 +381,46 @@ function recoveryLeaseHeld(
   return sameJournalOwner(ownerOfDraft(observed.draft), ownerOfDraft(current.draft))
 }
 
+type ClaimAuthority = 'held' | 'superseded' | 'unreadable'
+
+function claimAuthority(
+  expected: DraftJournalExpectation | undefined,
+  entry: ObservedDraft,
+  current: ObservedDraft,
+  memoryId: string,
+): ClaimAuthority {
+  if (current.status === 'storage_unavailable') return 'unreadable'
+  if (!expected) {
+    if (entry.status === 'storage_unavailable') return 'unreadable'
+    return recoveryLeaseHeld(entry, current, memoryId) ? 'held' : 'superseded'
+  }
+  switch (expected.kind) {
+    case 'fresh':
+      return 'held'
+    case 'unreadable':
+      return 'unreadable'
+    case 'absent':
+      // Explicit absence only holds while nothing is present, and it must have
+      // been absent when the Save began too. A journal that appeared mid-save is
+      // another attempt's.
+      return current.status === 'missing' && entry.status === 'missing' ? 'held' : 'superseded'
+    case 'owner': {
+      if (expected.owner.memoryId !== memoryId) return 'superseded'
+      if (current.status === 'ok') {
+        return sameJournalOwner(ownerOfDraft(current.draft), expected.owner) ? 'held' : 'superseded'
+      }
+      // A legitimately removed owner leaves nothing to adopt. Keep recoverable
+      // only when the journal was already gone when this Save began.
+      if (current.status === 'missing' && entry.status === 'missing') return 'held'
+      return 'superseded'
+    }
+    default: {
+      const _exhaustive: never = expected
+      return _exhaustive
+    }
+  }
+}
+
 export async function attemptMemoryDraftSave(
   input: AttemptMemoryDraftSaveInput,
 ): Promise<AttemptMemoryDraftSaveResult> {
@@ -381,12 +430,20 @@ export async function attemptMemoryDraftSave(
   // Captured before the first await: the only owner this attempt may clean up.
   const observedJournal = observeJournalDraft(input.userId)
   const observedOwner = observedOwnerFor(observedJournal, input.memoryId)
+  const expectedOwner =
+    input.expectedJournal?.kind === 'owner' &&
+    input.expectedJournal.owner.memoryId === input.memoryId
+      ? input.expectedJournal.owner
+      : null
+  // A recorded expectation replaces the Save-entry read as the attempt's
+  // authority. The entry read is only a fallback for callers without one.
+  const authorityOwner = input.expectedJournal === undefined ? observedOwner : expectedOwner
   const claimedOwner: DraftJournalOwner = { memoryId: input.memoryId, attemptId }
   const base = {
     journalStage: null as DraftJournalStage | null,
     memoryId: input.memoryId,
     attemptId,
-    journalOwner: observedOwner,
+    journalOwner: authorityOwner,
     path: input.path,
     payload: input.payload,
     firstMemory: input.firstMemory,
@@ -410,9 +467,9 @@ export async function attemptMemoryDraftSave(
         }) && rowMatchesPayload(existing, input.payload ?? input.values)
       if (isSuperseded()) return superseded(base, { rowWriteAttempted: true })
       if (matches) {
-        removeVerifiedSavedJournal(input, existing, observedOwner)
+        removeVerifiedSavedJournal(input, existing, authorityOwner)
       } else {
-        removeJournalOwnedBy(input, observedOwner)
+        removeJournalOwnedBy(input, authorityOwner)
       }
       return { ...base, outcome: matches ? 'saved' : 'conflict', rowWriteAttempted: false }
     }
@@ -423,12 +480,16 @@ export async function attemptMemoryDraftSave(
   base.payload = payload
   if (input.rowWriteAttempted) {
     const currentJournal = observeJournalDraft(input.userId)
-    if (currentJournal.status === 'storage_unavailable') {
+    const authority = claimAuthority(
+      input.expectedJournal,
+      observedJournal,
+      currentJournal,
+      input.memoryId,
+    )
+    if (authority === 'unreadable') {
       return journalBlocked({ ...base, payload }, 'initial', 'storage_unavailable')
     }
-    // A resumed save may only claim the journal it observed. If that journal is
-    // gone, a newer attempt already finished and absence is not a lease.
-    if (!recoveryLeaseHeld(observedJournal, currentJournal, input.memoryId)) {
+    if (authority === 'superseded') {
       return superseded({ ...base, payload })
     }
   }

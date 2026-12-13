@@ -8,6 +8,7 @@ import {
   buildRecoveryFormGate,
   decideJournalRecovery,
   interpretPendingJournalRead,
+  journalExpectationFrom,
   type MemoryAttemptSnapshot,
   resolveCreateMemoryFormActions,
   shouldAbortStaleClear,
@@ -425,6 +426,7 @@ test('corrupt journal with an in-memory attempt still reconciles on check', () =
     payload: values,
     firstMemory: false,
     rowWriteAttempted: true,
+    journal: { kind: 'absent' },
   }
   const decision = decideJournalRecovery({
     mode: 'check',
@@ -544,6 +546,7 @@ test('save keeps the active attempt instead of reseeding from the journal', () =
     payload: values,
     firstMemory: false,
     rowWriteAttempted: true,
+    journal: { kind: 'absent' },
   }
   assert.deepEqual(
     decideJournalRecovery({ mode: 'save', interpretation, attempt, hasLocalFile: false }),
@@ -688,6 +691,42 @@ test('initial journal error keeps retry upload without status check', () => {
   assert.equal(actions.primarySaveKind, 'retry_upload')
 })
 
+test('journal expectation distinguishes tagged, legacy, absent and unreadable', () => {
+  assert.deepEqual(
+    journalExpectationFrom(
+      interpretPendingJournalRead({ ok: true, draft: draft({ attemptId: 'attempt-a' }) }),
+      stableId,
+    ),
+    { kind: 'owner', owner: { memoryId: stableId, attemptId: 'attempt-a' } },
+  )
+  assert.deepEqual(
+    journalExpectationFrom(interpretPendingJournalRead({ ok: true, draft: draft() }), stableId),
+    { kind: 'owner', owner: { memoryId: stableId, attemptId: undefined } },
+  )
+  assert.deepEqual(
+    journalExpectationFrom(
+      interpretPendingJournalRead({ ok: true, draft: draft({ memoryId: 'other' }) }),
+      stableId,
+    ),
+    { kind: 'absent' },
+  )
+  assert.deepEqual(
+    journalExpectationFrom(interpretPendingJournalRead({ ok: false, reason: 'missing' }), stableId),
+    { kind: 'absent' },
+  )
+  assert.deepEqual(
+    journalExpectationFrom(
+      interpretPendingJournalRead({ ok: false, reason: 'storage_unavailable' }),
+      stableId,
+    ),
+    { kind: 'unreadable' },
+  )
+  assert.deepEqual(
+    journalExpectationFrom(interpretPendingJournalRead({ ok: false, reason: 'invalid' }), stableId),
+    { kind: 'unreadable' },
+  )
+})
+
 test('a check after a failed reconciliation synchronizes the attempt snapshot', async () => {
   installStorage()
   const backend = createBackend()
@@ -697,6 +736,7 @@ test('a check after a failed reconciliation synchronizes the attempt snapshot', 
     payload: values,
     firstMemory: false,
     rowWriteAttempted: false,
+    journal: { kind: 'absent' },
   })
   assert.ok(target)
 
@@ -706,7 +746,10 @@ test('a check after a failed reconciliation synchronizes the attempt snapshot', 
     rowWriteAttempted: true,
     outcome: 'pending',
   })
-  const pendingSnapshot = snapshotAfterRecoveryCheck(target, pendingTransition)
+  const pendingSnapshot = snapshotAfterRecoveryCheck(target, pendingTransition, {
+    kind: 'owner',
+    owner: { memoryId: stableId, attemptId: 'attempt-1' },
+  })
   assert.equal(pendingSnapshot.rowWriteAttempted, true)
   assert.equal(pendingSnapshot.path, photoPath)
   assert.deepEqual(pendingSnapshot.payload, values)
@@ -717,13 +760,21 @@ test('a check after a failed reconciliation synchronizes the attempt snapshot', 
     rowWriteAttempted: true,
     outcome: 'missing',
   })
-  const missingSnapshot = snapshotAfterRecoveryCheck(target, missingTransition)
+  const missingSnapshot = snapshotAfterRecoveryCheck(target, missingTransition, {
+    kind: 'owner',
+    owner: { memoryId: stableId, attemptId: 'attempt-1' },
+  })
   assert.equal(missingSnapshot.rowWriteAttempted, true)
   assert.equal(missingSnapshot.path, photoPath)
+  assert.deepEqual(missingSnapshot.journal, {
+    kind: 'owner',
+    owner: { memoryId: stableId, attemptId: 'attempt-1' },
+  })
 
   backend.rows.set(stableId, rowFrom({ memoryId: stableId, path: photoPath, values }))
   const next = await attemptMemoryDraftSave({
     ...persistencePrelude(),
+    expectedJournal: missingSnapshot.journal,
     rowWriteAttempted: missingSnapshot.rowWriteAttempted,
     createRow: backend.createRow,
     getRow: backend.getRow,
@@ -742,6 +793,7 @@ test('a check missing snapshot writes once when the row is genuinely absent', as
     payload: values,
     firstMemory: false,
     rowWriteAttempted: false,
+    journal: { kind: 'absent' },
   })
   assert.ok(target)
 
@@ -751,9 +803,13 @@ test('a check missing snapshot writes once when the row is genuinely absent', as
     rowWriteAttempted: true,
     outcome: 'missing',
   })
-  const missingSnapshot = snapshotAfterRecoveryCheck(target, missingTransition)
+  const missingSnapshot = snapshotAfterRecoveryCheck(target, missingTransition, {
+    kind: 'owner',
+    owner: { memoryId: stableId, attemptId: 'attempt-1' },
+  })
   const next = await attemptMemoryDraftSave({
     ...persistencePrelude(),
+    expectedJournal: missingSnapshot.journal,
     rowWriteAttempted: missingSnapshot.rowWriteAttempted,
     createRow: backend.createRow,
     getRow: backend.getRow,
