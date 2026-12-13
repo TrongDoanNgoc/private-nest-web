@@ -23,6 +23,7 @@ import {
   mergeReseedFromStoredJournal,
   observePhotoSelectionAuthority,
   type PhotoSaveStatus,
+  type RecoveryTransitionResult,
   resumeDraftAfterInitialLookup,
   shouldAbortStaleClear,
   snapshotFromPending,
@@ -687,6 +688,90 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
       })
 
       if (!stillOwner()) return
+
+      if (result.outcome === 'superseded') {
+        // A replaced selection is obsolete and must not touch the live form.
+        if (!isPhotoSelectionCurrent(ownerId, selectionEpoch)) return
+
+        let recovery: RecoveryTransitionResult | null = null
+        if (rowWriteAttempted) {
+          const recoveryTarget = buildReconcileDraft(
+            ownerId,
+            null,
+            attemptSnapshotFromSaveResult(result, values),
+          )
+          if (recoveryTarget) {
+            const outcome = await queryMemoryDraftReconcile(recoveryTarget, (rowId) =>
+              getAccessibleMemory(rowId, { viewerId: ownerId }),
+            )
+            if (!stillOwner() || !isPhotoSelectionCurrent(ownerId, selectionEpoch)) return
+            recovery = transitionAfterRecoveryCheck({
+              path: recoveryTarget.path,
+              activePath,
+              rowWriteAttempted,
+              outcome,
+            })
+          }
+        }
+
+        if (recovery?.kind === 'saved') {
+          clearResultJournal(ownerId, result)
+          storeAttempt(null)
+          memoryIdRef.current = null
+          setFormSeed(null)
+          setJournalMountIssue(null)
+          setDraft((previous) => {
+            if (!previous || previous.memoryId !== result.memoryId) return previous
+            return {
+              ...previous,
+              ...applyAttemptSaveToDraft(result, recovery),
+              uploadKnown: Boolean(recovery.path),
+              confirmedPersisted: true,
+              lookupFailedWithStoredPath: false,
+            }
+          })
+          setSaved(true)
+          await queryClient.invalidateQueries({ queryKey: memoryKeys.all(ownerId) }).catch(() => {
+            return
+          })
+          return
+        }
+
+        if (recovery?.kind === 'conflict') {
+          clearResultJournal(ownerId, result)
+          storeAttempt(null)
+          setFormSeed(null)
+          setJournalMountIssue(null)
+          const nextId = crypto.randomUUID()
+          memoryIdRef.current = nextId
+          setDraft((previous) => {
+            if (!previous || previous.memoryId !== result.memoryId) return previous
+            return {
+              ...previous,
+              memoryId: nextId,
+              ...conflictDiscardPatch(),
+            }
+          })
+          return
+        }
+
+        const mapped = applyAttemptSaveToDraft(result, recovery ?? undefined)
+        storeAttempt({
+          ...attemptSnapshotFromSaveResult(result, values),
+          rowWriteAttempted: mapped.rowWriteAttempted,
+        })
+        memoryIdRef.current = result.memoryId
+        setDraft((previous) => {
+          if (!previous || previous.memoryId !== result.memoryId) return previous
+          return {
+            ...previous,
+            ...mapped,
+            uploadKnown: Boolean(mapped.path),
+            lookupFailedWithStoredPath: false,
+          }
+        })
+        return
+      }
 
       const snapshot = attemptSnapshotFromSaveResult(result, values)
       storeAttempt(snapshot)

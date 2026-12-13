@@ -635,7 +635,12 @@ export function transitionAfterRecoveryCheck(
   }
 }
 
-export function applyAttemptSaveToDraft(result: AttemptMemoryDraftSaveResult): {
+// A superseded save is not proof that no row was written. It stays fenced unless
+// the caller supplies the outcome of a read-only row check for the same id.
+export function applyAttemptSaveToDraft(
+  result: AttemptMemoryDraftSaveResult,
+  recovery?: RecoveryTransitionResult,
+): {
   journalStage: DraftJournalStage | null
   outcomeUnknown: boolean
   needsStatusCheck: boolean
@@ -707,17 +712,72 @@ export function applyAttemptSaveToDraft(result: AttemptMemoryDraftSaveResult): {
         definitiveFailure: false,
         path: result.path,
       }
-    case 'superseded':
-      return {
-        journalStage: null,
-        outcomeUnknown: false,
-        needsStatusCheck: false,
-        rowWriteAttempted: false,
-        status: 'idle',
-        stage: null,
-        definitiveFailure: false,
-        path: result.path,
+    case 'superseded': {
+      if (!recovery) {
+        return {
+          journalStage: null,
+          outcomeUnknown: true,
+          needsStatusCheck: true,
+          rowWriteAttempted: true,
+          status: 'error',
+          stage: 'save',
+          definitiveFailure: false,
+          path: result.path,
+        }
       }
+      switch (recovery.kind) {
+        case 'saved':
+          return {
+            journalStage: null,
+            outcomeUnknown: false,
+            needsStatusCheck: false,
+            rowWriteAttempted: false,
+            status: 'saved',
+            stage: null,
+            definitiveFailure: false,
+            path: recovery.path,
+          }
+        case 'conflict':
+          return {
+            journalStage: null,
+            outcomeUnknown: false,
+            needsStatusCheck: false,
+            rowWriteAttempted: false,
+            status: 'error',
+            stage: 'save',
+            definitiveFailure: true,
+            path: null,
+          }
+        case 'still_pending':
+          return {
+            journalStage: null,
+            outcomeUnknown: true,
+            needsStatusCheck: true,
+            rowWriteAttempted: true,
+            status: 'error',
+            stage: 'save',
+            definitiveFailure: false,
+            path: recovery.path,
+          }
+        case 'missing_retryable':
+          return {
+            journalStage: null,
+            outcomeUnknown: false,
+            needsStatusCheck: false,
+            // The row was verified absent, so the next save starts a fresh claim
+            // instead of resuming a journal that may no longer exist.
+            rowWriteAttempted: false,
+            status: 'idle',
+            stage: null,
+            definitiveFailure: false,
+            path: recovery.path,
+          }
+        default: {
+          const _exhaustive: never = recovery
+          return _exhaustive
+        }
+      }
+    }
     default: {
       const _exhaustive: never = result.outcome
       return _exhaustive
