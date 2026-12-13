@@ -1,6 +1,7 @@
 'use client'
 
 import { Button } from '@heroui/react'
+import Link from 'next/link'
 import { t } from '@/lib/i18n'
 
 export default function GlobalError({
@@ -23,6 +24,9 @@ export default function GlobalError({
         <Button onPress={reset} variant="secondary">
           {t('common.retry')}
         </Button>
+        <Link className="focus-ring rounded-lg px-3 py-3 text-sm font-medium text-link" href="/">
+          {t('legal.back')}
+        </Link>
       </div>
     </div>
   )
