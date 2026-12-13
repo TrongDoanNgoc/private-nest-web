@@ -2,6 +2,7 @@
 
 import { Alert, Avatar, Button, Modal, Spinner } from '@heroui/react'
 import { zodResolver } from '@hookform/resolvers/zod'
+import { useQueryClient } from '@tanstack/react-query'
 import { animate } from 'motion/react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
@@ -20,6 +21,13 @@ import { MemoryImage } from '@/components/ui/MemoryImage'
 import { StatePanel } from '@/components/ui/StatePanel'
 import { useCurrentUser } from '@/features/auth/context/CurrentUserContext'
 import { useRelationship } from '@/features/auth/hooks/useProfile'
+import { memoryKeys } from '@/features/memories/api/memoryKeys'
+import {
+  type MemoryEditDivergence,
+  type MemoryEditField,
+  rebaseMemoryEdit,
+} from '@/features/memories/components/memoryEditRebase.logic'
+import { isCurrentMemoryReload } from '@/features/memories/components/memoryEditReload.logic'
 import {
   useDeleteMemory,
   useMemory,
@@ -39,6 +47,17 @@ import {
   type MemoryFormValues,
   memoryFormSchema,
 } from '@/features/memories/schema'
+import {
+  getAccessibleMemory,
+  isMemoryUpdateConflict,
+  type MemoryUpdateInput,
+} from '@/features/memories/services/memory.service'
+import {
+  buildMemoryUpdatePlan,
+  type MemoryEditRevision,
+  type MemoryEditValues,
+  revisionFromMemory,
+} from '@/features/memories/services/memoryUpdate.logic'
 import type { Memory } from '@/features/memories/types'
 import { toAppError } from '@/lib/errors'
 import { formatDate, formatDateTime, initials } from '@/lib/format'
@@ -215,6 +234,28 @@ function savedFormValues(
   }
 }
 
+function editValuesFromForm(values: MemoryFormValues): MemoryEditValues {
+  return {
+    title: values.title,
+    caption: values.caption || null,
+    memoryDate: values.memoryDate || null,
+  }
+}
+
+function formValuesFromEdit(values: MemoryEditValues): MemoryFormValues {
+  return {
+    title: values.title,
+    caption: values.caption ?? '',
+    memoryDate: values.memoryDate ?? '',
+  }
+}
+
+function editFieldLabel(field: MemoryEditField): string {
+  if (field === 'title') return t('memories.title_label')
+  if (field === 'caption') return t('memories.caption')
+  return t('memories.memory_date')
+}
+
 export function MemoryDetailView({
   memoryId,
   initialFilter,
@@ -224,12 +265,19 @@ export function MemoryDetailView({
 }) {
   const router = useRouter()
   const searchParams = useSearchParams()
+  const queryClient = useQueryClient()
   const { userId } = useCurrentUser()
   const relationship = useRelationship(userId)
   const memoryQuery = useMemory(memoryId)
   const update = useUpdateMemory()
   const remove = useDeleteMemory()
   const [editOpen, setEditOpen] = useState(false)
+  const [editRevision, setEditRevision] = useState<MemoryEditRevision | null>(null)
+  const [editScopeKey, setEditScopeKey] = useState<string | null>(null)
+  const [editDivergences, setEditDivergences] = useState<MemoryEditDivergence[]>([])
+  const [editRowMissing, setEditRowMissing] = useState(false)
+  const [conflictReloadFailed, setConflictReloadFailed] = useState(false)
+  const [conflictReloading, setConflictReloading] = useState(false)
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [fullImageOpen, setFullImageOpen] = useState(false)
   const [fullImageOpenCount, setFullImageOpenCount] = useState(0)
@@ -263,21 +311,36 @@ export function MemoryDetailView({
   const currentMemoryRef = useRef<Memory | null>(memory ?? null)
   currentMemoryRef.current = memory ?? null
   const mountedRef = useRef(true)
+  const editSessionRef = useRef(0)
+  const editReloadAbortRef = useRef<AbortController | null>(null)
 
   useEffect(() => {
     mountedRef.current = true
     return () => {
       mountedRef.current = false
+      editReloadAbortRef.current?.abort()
     }
   }, [])
 
   useEffect(() => {
     if (previousScopeKeyRef.current === viewerScopeKey) return
     previousScopeKeyRef.current = viewerScopeKey
+    editReloadAbortRef.current?.abort()
+    editSessionRef.current += 1
+    setEditOpen(false)
+    setEditRevision(null)
+    setEditScopeKey(null)
+    setEditDivergences([])
+    setEditRowMissing(false)
+    setConflictReloadFailed(false)
     setFullImageOpen(false)
     setMediaFailure(null)
     setMediaRetryVersion(0)
   }, [viewerScopeKey])
+
+  useEffect(() => {
+    if (editOpen && !memory) setEditRowMissing(true)
+  }, [editOpen, memory])
 
   useEffect(() => {
     if (fullImageOpen && mediaState.kind !== 'ready') {
@@ -287,7 +350,7 @@ export function MemoryDetailView({
 
   if (memoryQuery.isLoading) return <StatePanel status="loading" />
 
-  if (memoryQuery.isError) {
+  if (memoryQuery.isError && !memory) {
     return (
       <StatePanel
         description={t('errors.generic_body')}
@@ -299,17 +362,20 @@ export function MemoryDetailView({
 
   if (!memory) {
     return (
-      <StatePanel
-        action={
-          <Button onPress={() => router.push(backHref)} size="sm" variant="secondary">
-            <Icon name="ArrowLeft" size="sm" />
-            {t('memories.back_to_list')}
-          </Button>
-        }
-        description={t('memories.not_found_body')}
-        status="error"
-        title={t('memories.not_found_title')}
-      />
+      <>
+        <StatePanel
+          action={
+            <Button onPress={() => router.push(backHref)} size="sm" variant="secondary">
+              <Icon name="ArrowLeft" size="sm" />
+              {t('memories.back_to_list')}
+            </Button>
+          }
+          description={t('memories.not_found_body')}
+          status="error"
+          title={t('memories.not_found_title')}
+        />
+        {renderEditDialog()}
+      </>
     )
   }
 
@@ -385,20 +451,112 @@ export function MemoryDetailView({
   }
 
   function openEditModal() {
+    if (conflictReloading || !memory) return
+    editSessionRef.current += 1
     update.reset()
-    form.reset(savedFormValues(currentMemory))
+    setConflictReloadFailed(false)
+    setEditDivergences([])
+    setEditRowMissing(false)
+    setEditScopeKey(viewerScopeKey)
+    form.reset(savedFormValues(memory))
+    setEditRevision(revisionFromMemory(memory))
     setEditOpen(true)
   }
 
   function handleEditOpenChange(nextOpen: boolean) {
     if (!nextOpen) {
-      if (update.isPending) return
+      if (update.isPending || conflictReloading) return
+      editSessionRef.current += 1
       setEditOpen(false)
+      setEditRevision(null)
+      setEditScopeKey(null)
+      setEditDivergences([])
+      setEditRowMissing(false)
+      setConflictReloadFailed(false)
       update.reset()
-      form.reset(savedFormValues(currentMemory))
+      if (memory) form.reset(savedFormValues(memory))
       return
     }
     openEditModal()
+  }
+
+  function closeEditAfterSave() {
+    editSessionRef.current += 1
+    setEditOpen(false)
+    setEditRevision(null)
+    setEditScopeKey(null)
+    setEditDivergences([])
+    setEditRowMissing(false)
+    setConflictReloadFailed(false)
+    update.reset()
+  }
+
+  async function reloadEditAfterConflict() {
+    if (update.isPending || conflictReloading || !editRevision || editRowMissing) return
+    const session = editSessionRef.current
+    const scopeKey = viewerScopeKey
+    const controller = new AbortController()
+    const stillCurrent = () =>
+      isCurrentMemoryReload({
+        mounted: mountedRef.current,
+        session,
+        currentSession: editSessionRef.current,
+        scopeKey,
+        currentScopeKey: currentViewerScopeKeyRef.current,
+      })
+
+    editReloadAbortRef.current?.abort()
+    editReloadAbortRef.current = controller
+    setConflictReloading(true)
+
+    try {
+      let latest: Memory | null
+      try {
+        latest = await getAccessibleMemory(memoryId, {
+          viewerId: userId,
+          signal: controller.signal,
+        })
+      } catch {
+        if (!controller.signal.aborted && stillCurrent()) setConflictReloadFailed(true)
+        return
+      }
+
+      if (controller.signal.aborted || !stillCurrent()) return
+
+      queryClient.setQueryData(memoryKeys.detail(userId, memoryId), latest)
+
+      const rebase = rebaseMemoryEdit({
+        base: editRevision,
+        local: editValuesFromForm(form.getValues()),
+        remote: latest ? revisionFromMemory(latest) : null,
+      })
+
+      setConflictReloadFailed(false)
+      update.reset()
+
+      if (rebase.kind === 'deleted') {
+        setEditRowMissing(true)
+        setEditDivergences([])
+        return
+      }
+
+      setEditRowMissing(false)
+      form.reset(formValuesFromEdit(rebase.values))
+      if (latest) setEditRevision(revisionFromMemory(latest))
+      setEditDivergences(rebase.divergent)
+    } finally {
+      if (editReloadAbortRef.current === controller) editReloadAbortRef.current = null
+      setConflictReloading(false)
+    }
+  }
+
+  function resolveEditDivergence(field: MemoryEditField, choice: 'local' | 'remote') {
+    const divergence = editDivergences.find((item) => item.field === field)
+    if (!divergence) return
+    if (choice === 'remote') {
+      form.setValue(field, divergence.remote, { shouldDirty: true })
+    }
+    setEditDivergences((current) => current.filter((item) => item.field !== field))
   }
 
   function openDeleteModal() {
@@ -426,6 +584,211 @@ export function MemoryDetailView({
         fullImageTriggerRef.current?.focus()
       })
     }
+  }
+
+  function renderEditDialog() {
+    const rowMissing = editRowMissing || !memory
+    const divergencePending = editDivergences.length > 0
+    const editLocked = update.isPending || conflictReloading || divergencePending
+    const fieldsDisabled = editLocked && !rowMissing
+    const showConflict = update.isError && isMemoryUpdateConflict(update.error)
+
+    return (
+      <Modal.Backdrop
+        isOpen={editOpen && editScopeKey === viewerScopeKey}
+        onOpenChange={handleEditOpenChange}
+      >
+        <Modal.Container>
+          <Modal.Dialog className="sm:max-w-lg">
+            <Modal.CloseTrigger aria-label={t('memories.edit_close')} className="size-11">
+              <Icon name="X" size="md" />
+            </Modal.CloseTrigger>
+            <Modal.Header>
+              <Modal.Heading>{t('memories.edit_title')}</Modal.Heading>
+            </Modal.Header>
+            <Modal.Body>
+              <form
+                className="flex flex-col gap-4"
+                onSubmit={form.handleSubmit((values) => {
+                  if (
+                    update.isPending ||
+                    conflictReloading ||
+                    rowMissing ||
+                    divergencePending ||
+                    !editRevision
+                  ) {
+                    return
+                  }
+                  const plan = buildMemoryUpdatePlan(values, editRevision)
+                  if (plan.kind === 'unchanged') {
+                    closeEditAfterSave()
+                    return
+                  }
+                  const payload: MemoryUpdateInput = {
+                    title: values.title,
+                    caption: values.caption || null,
+                    memoryDate: values.memoryDate || null,
+                    expectedRevision: editRevision,
+                  }
+                  update.mutate({ memoryId, values: payload }, { onSuccess: closeEditAfterSave })
+                })}
+              >
+                <ControlledField
+                  control={form.control}
+                  isDisabled={fieldsDisabled}
+                  isReadOnly={rowMissing}
+                  isRequired
+                  label={t('memories.title_label')}
+                  name="title"
+                />
+                <ControlledField
+                  control={form.control}
+                  isDisabled={fieldsDisabled}
+                  isReadOnly={rowMissing}
+                  label={t('memories.caption')}
+                  multiline
+                  name="caption"
+                />
+                <ControlledField
+                  control={form.control}
+                  isDisabled={fieldsDisabled}
+                  isReadOnly={rowMissing}
+                  label={t('memories.memory_date')}
+                  name="memoryDate"
+                  type="date"
+                />
+                {rowMissing ? (
+                  <Alert role="alert" status="danger">
+                    <Alert.Indicator>
+                      <Icon name="CircleAlert" size="sm" />
+                    </Alert.Indicator>
+                    <Alert.Content>
+                      <Alert.Title>Kỷ niệm không còn tồn tại</Alert.Title>
+                      <Alert.Description>
+                        Kỷ niệm này đã bị xoá nên mình không thể lưu. Nội dung bạn nhập vẫn được giữ
+                        lại để bạn chọn và sao chép.
+                      </Alert.Description>
+                    </Alert.Content>
+                  </Alert>
+                ) : divergencePending ? (
+                  <Alert role="alert" status="warning">
+                    <Alert.Indicator>
+                      <Icon name="CircleAlert" size="sm" />
+                    </Alert.Indicator>
+                    <Alert.Content>
+                      <Alert.Title>Có trường bị thay đổi ở cả hai nơi</Alert.Title>
+                      <Alert.Description>
+                        Bản mới nhất cũng đổi những trường dưới đây. Chọn giữ bản nào cho từng
+                        trường trước khi lưu.
+                      </Alert.Description>
+                      <ul className="mt-3 flex flex-col gap-3">
+                        {editDivergences.map((divergence) => (
+                          <li className="flex min-w-0 flex-col gap-2" key={divergence.field}>
+                            <span className="text-sm font-medium text-foreground">
+                              {editFieldLabel(divergence.field)}
+                            </span>
+                            <span className="text-xs text-muted">
+                              Bản của bạn:{' '}
+                              <span className="break-words whitespace-pre-wrap text-foreground">
+                                {divergence.local || '(trống)'}
+                              </span>
+                            </span>
+                            <span className="text-xs text-muted">
+                              Bản mới nhất:{' '}
+                              <span className="break-words whitespace-pre-wrap text-foreground">
+                                {divergence.remote || '(trống)'}
+                              </span>
+                            </span>
+                            <div className="flex flex-wrap gap-2">
+                              <Button
+                                aria-label={`${editFieldLabel(divergence.field)}: giữ bản của tôi`}
+                                onPress={() => resolveEditDivergence(divergence.field, 'local')}
+                                size="sm"
+                                variant="secondary"
+                              >
+                                Giữ bản của tôi
+                              </Button>
+                              <Button
+                                aria-label={`${editFieldLabel(divergence.field)}: dùng bản mới nhất`}
+                                onPress={() => resolveEditDivergence(divergence.field, 'remote')}
+                                size="sm"
+                                variant="secondary"
+                              >
+                                Dùng bản mới nhất
+                              </Button>
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
+                    </Alert.Content>
+                  </Alert>
+                ) : showConflict ? (
+                  <Alert role="alert" status="warning">
+                    <Alert.Indicator>
+                      <Icon name="CircleAlert" size="sm" />
+                    </Alert.Indicator>
+                    <Alert.Content>
+                      <Alert.Title>Kỷ niệm đã thay đổi ở nơi khác</Alert.Title>
+                      <Alert.Description>
+                        Mình chưa lưu để tránh ghi đè thay đổi mới hơn. Nội dung bạn nhập vẫn được
+                        giữ nguyên. Tải lại bản mới nhất sẽ giữ phần bạn đã sửa và cập nhật phần còn
+                        lại.
+                        {conflictReloadFailed
+                          ? ' Không tải lại được lúc này, bạn thử lại giúp mình nhé.'
+                          : ''}
+                      </Alert.Description>
+                      <Button
+                        aria-busy={conflictReloading || undefined}
+                        className="mt-2 w-fit"
+                        isDisabled={update.isPending || conflictReloading}
+                        isPending={conflictReloading}
+                        onPress={() => void reloadEditAfterConflict()}
+                        size="sm"
+                        variant="secondary"
+                      >
+                        {conflictReloading ? (
+                          <Spinner color="current" size="sm" />
+                        ) : (
+                          <Icon name="RefreshCw" size="sm" />
+                        )}
+                        Tải lại bản mới nhất
+                      </Button>
+                    </Alert.Content>
+                  </Alert>
+                ) : update.isError ? (
+                  <Alert role="alert" status="danger">
+                    <Alert.Indicator>
+                      <Icon name="CircleAlert" size="sm" />
+                    </Alert.Indicator>
+                    <Alert.Content>
+                      <Alert.Title>{t('common.error_title')}</Alert.Title>
+                    </Alert.Content>
+                  </Alert>
+                ) : null}
+                <div className="flex flex-wrap justify-end gap-2 pt-2">
+                  <Button
+                    isDisabled={update.isPending || conflictReloading}
+                    onPress={() => handleEditOpenChange(false)}
+                    variant="secondary"
+                  >
+                    {t('common.cancel')}
+                  </Button>
+                  <Button
+                    aria-busy={editLocked || undefined}
+                    isDisabled={editLocked || rowMissing}
+                    isPending={update.isPending}
+                    type="submit"
+                  >
+                    {update.isPending ? <Spinner color="current" size="sm" /> : null}
+                    {update.isPending ? t('common.saving') : t('common.save')}
+                  </Button>
+                </div>
+              </form>
+            </Modal.Body>
+          </Modal.Dialog>
+        </Modal.Container>
+      </Modal.Backdrop>
+    )
   }
 
   return (
@@ -638,90 +1001,7 @@ export function MemoryDetailView({
         </Modal.Container>
       </Modal.Backdrop>
 
-      <Modal.Backdrop isOpen={editOpen} onOpenChange={handleEditOpenChange}>
-        <Modal.Container>
-          <Modal.Dialog className="sm:max-w-lg">
-            <Modal.CloseTrigger aria-label={t('memories.edit_close')} className="size-11">
-              <Icon name="X" size="md" />
-            </Modal.CloseTrigger>
-            <Modal.Header>
-              <Modal.Heading>{t('memories.edit_title')}</Modal.Heading>
-            </Modal.Header>
-            <Modal.Body>
-              <form
-                className="flex flex-col gap-4"
-                onSubmit={form.handleSubmit((values) => {
-                  if (update.isPending) return
-                  update.mutate(
-                    {
-                      memoryId,
-                      values: {
-                        title: values.title,
-                        caption: values.caption || null,
-                        memoryDate: values.memoryDate || null,
-                      },
-                    },
-                    {
-                      onSuccess: () => {
-                        setEditOpen(false)
-                        update.reset()
-                      },
-                    },
-                  )
-                })}
-              >
-                <ControlledField
-                  control={form.control}
-                  isDisabled={update.isPending}
-                  isRequired
-                  label={t('memories.title_label')}
-                  name="title"
-                />
-                <ControlledField
-                  control={form.control}
-                  isDisabled={update.isPending}
-                  label={t('memories.caption')}
-                  name="caption"
-                />
-                <ControlledField
-                  control={form.control}
-                  isDisabled={update.isPending}
-                  label={t('memories.memory_date')}
-                  name="memoryDate"
-                  type="date"
-                />
-                {update.isError ? (
-                  <Alert role="alert" status="danger">
-                    <Alert.Indicator>
-                      <Icon name="CircleAlert" size="sm" />
-                    </Alert.Indicator>
-                    <Alert.Content>
-                      <Alert.Title>{t('common.error_title')}</Alert.Title>
-                    </Alert.Content>
-                  </Alert>
-                ) : null}
-                <div className="flex flex-wrap justify-end gap-2 pt-2">
-                  <Button
-                    isDisabled={update.isPending}
-                    onPress={() => handleEditOpenChange(false)}
-                    variant="secondary"
-                  >
-                    {t('common.cancel')}
-                  </Button>
-                  <Button
-                    aria-busy={update.isPending || undefined}
-                    isPending={update.isPending}
-                    type="submit"
-                  >
-                    {update.isPending ? <Spinner color="current" size="sm" /> : null}
-                    {update.isPending ? t('common.saving') : t('common.save')}
-                  </Button>
-                </div>
-              </form>
-            </Modal.Body>
-          </Modal.Dialog>
-        </Modal.Container>
-      </Modal.Backdrop>
+      {renderEditDialog()}
 
       <Modal.Backdrop isOpen={deleteOpen} onOpenChange={handleDeleteOpenChange}>
         <Modal.Container>
