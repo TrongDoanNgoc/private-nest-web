@@ -2,6 +2,7 @@ import type { MemoryFormValues } from '@/features/memories/schema'
 import type {
   AttemptMemoryDraftSaveResult,
   DraftJournalExpectation,
+  DraftJournalOwner,
   DraftJournalStage,
   LoadPendingDraftResult,
   PendingMemoryDraft,
@@ -319,7 +320,11 @@ export function buildReconcileDraft(
 export function journalExpectationFrom(
   interpretation: JournalReadInterpretation,
   memoryId: string,
+  attempt?: MemoryAttemptSnapshot | null,
 ): DraftJournalExpectation {
+  // An active attempt keeps its own authority. A status check must not hand the
+  // attempt a newer same-id journal it merely observed, and must not clear it.
+  if (attempt && attempt.memoryId === memoryId) return attempt.journal
   if (interpretation.status === 'ok' || interpretation.status === 'expired') {
     const draft = interpretation.draft
     if (draft.memoryId !== memoryId) return { kind: 'absent' }
@@ -327,6 +332,10 @@ export function journalExpectationFrom(
   }
   if (interpretation.status === 'missing') return { kind: 'absent' }
   return { kind: 'unreadable' }
+}
+
+export function journalOwnerOf(authority: DraftJournalExpectation): DraftJournalOwner | null {
+  return authority.kind === 'owner' ? authority.owner : null
 }
 
 export function snapshotFromPending(draft: PendingMemoryDraft): MemoryAttemptSnapshot {

@@ -19,6 +19,7 @@ import {
   isSelectionAttemptCurrent,
   type JournalMountIssue,
   journalExpectationFrom,
+  journalOwnerOf,
   type MemoryAttemptSnapshot,
   mergeRecoveryPath,
   mergeReseedFromStoredJournal,
@@ -36,6 +37,7 @@ import { createMemory, getAccessibleMemory } from '@/features/memories/services/
 import {
   type AttemptMemoryDraftSaveResult,
   attemptMemoryDraftSave,
+  type DraftJournalExpectation,
   type DraftJournalStage,
   type DraftSaveState,
   type PendingMemoryDraft,
@@ -223,6 +225,16 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
     const owner = result.journalOwner
     if (!owner || owner.memoryId !== result.memoryId) return
     clearJournalIfMatched(ownerId, owner.memoryId, owner.attemptId)
+  }
+
+  function clearAuthorityJournal(
+    ownerId: string,
+    memoryId: string,
+    authority: DraftJournalExpectation,
+  ): boolean {
+    const owner = journalOwnerOf(authority)
+    if (!owner || owner.memoryId !== memoryId) return false
+    return clearJournalIfMatched(ownerId, owner.memoryId, owner.attemptId)
   }
 
   useEffect(() => {
@@ -887,16 +899,14 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
     setJournalReadFailed(false)
     const storedDraft = decision.kind === 'adopt' ? decision.draft : null
     const reconcileTarget = buildReconcileDraft(ownerId, storedDraft, attempt)
-    const observedJournal =
-      interpretation.status === 'ok' || interpretation.status === 'expired'
-        ? interpretation.draft
-        : null
     if (!reconcileTarget) {
       if (decision.kind === 'proceed') setJournalMountIssue(decision.warning)
       lock.release()
       return
     }
-    const targetOwner = journalAttemptFor(reconcileTarget.memoryId, observedJournal)
+    // The status check reads the journal, but an active attempt keeps its own
+    // authority. Only a page without an attempt may adopt the observed recovery.
+    const authority = journalExpectationFrom(interpretation, reconcileTarget.memoryId, attempt)
 
     setIsCheckingStatus(true)
     setCleanupFailed(false)
@@ -917,7 +927,7 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
 
       switch (transition.kind) {
         case 'saved':
-          clearObservedJournal(ownerId, reconcileTarget.memoryId, targetOwner)
+          clearAuthorityJournal(ownerId, reconcileTarget.memoryId, authority)
           storeAttempt(null)
           memoryIdRef.current = null
           setFormSeed(null)
@@ -942,7 +952,7 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
           })
           break
         case 'conflict': {
-          clearObservedJournal(ownerId, reconcileTarget.memoryId, targetOwner)
+          clearAuthorityJournal(ownerId, reconcileTarget.memoryId, authority)
           storeAttempt(null)
           setFormSeed(null)
           const nextId = crypto.randomUUID()
@@ -960,13 +970,7 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
         case 'still_pending':
           setJournalReadFailed(false)
           if (memoryIdRef.current === reconcileTarget.memoryId) {
-            storeAttempt(
-              snapshotAfterRecoveryCheck(
-                reconcileTarget,
-                transition,
-                journalExpectationFrom(interpretation, reconcileTarget.memoryId),
-              ),
-            )
+            storeAttempt(snapshotAfterRecoveryCheck(reconcileTarget, transition, authority))
           }
           setDraft((previous) => {
             if (!previous || previous.memoryId !== reconcileTarget.memoryId) return previous
@@ -987,13 +991,7 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
         case 'missing_retryable':
           memoryIdRef.current = reconcileTarget.memoryId
           setJournalReadFailed(false)
-          storeAttempt(
-            snapshotAfterRecoveryCheck(
-              reconcileTarget,
-              transition,
-              journalExpectationFrom(interpretation, reconcileTarget.memoryId),
-            ),
-          )
+          storeAttempt(snapshotAfterRecoveryCheck(reconcileTarget, transition, authority))
           setDraft((previous) => {
             if (!previous || previous.memoryId !== reconcileTarget.memoryId) return previous
             return {

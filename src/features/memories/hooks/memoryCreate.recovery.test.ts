@@ -727,6 +727,43 @@ test('journal expectation distinguishes tagged, legacy, absent and unreadable', 
   )
 })
 
+test('an active attempt journal outranks a newer same-id check observation', () => {
+  const active = snapshotFromPending(draft({ attemptId: 'attempt-a' }))
+  const observed = interpretPendingJournalRead({
+    ok: true,
+    draft: draft({ attemptId: 'attempt-b', path: 'uploads/newer.jpg' }),
+  })
+
+  assert.deepEqual(journalExpectationFrom(observed, stableId, active), {
+    kind: 'owner',
+    owner: { memoryId: stableId, attemptId: 'attempt-a' },
+  })
+  assert.deepEqual(journalExpectationFrom(observed, stableId, null), {
+    kind: 'owner',
+    owner: { memoryId: stableId, attemptId: 'attempt-b' },
+  })
+  assert.deepEqual(journalExpectationFrom(observed, stableId, snapshotFromPending(draft())), {
+    kind: 'owner',
+    owner: { memoryId: stableId, attemptId: undefined },
+  })
+  const absentAttempt: MemoryAttemptSnapshot = {
+    memoryId: stableId,
+    path: photoPath,
+    payload: values,
+    firstMemory: false,
+    rowWriteAttempted: true,
+    journal: { kind: 'absent' },
+  }
+  assert.deepEqual(
+    journalExpectationFrom(
+      interpretPendingJournalRead({ ok: false, reason: 'missing' }),
+      stableId,
+      absentAttempt,
+    ),
+    { kind: 'absent' },
+  )
+})
+
 test('a check after a failed reconciliation synchronizes the attempt snapshot', async () => {
   installStorage()
   const backend = createBackend()

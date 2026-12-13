@@ -13,9 +13,12 @@ import {
   interpretPendingJournalRead,
   isPhotoSelectionCurrent,
   isSelectionAttemptCurrent,
+  journalExpectationFrom,
   mergeReseedFromStoredJournal,
   observePhotoSelectionAuthority,
   resolveCreateMemoryFormActions,
+  snapshotAfterRecoveryCheck,
+  snapshotFromPending,
   transitionAfterRecoveryCheck,
 } from '@/features/memories/hooks/memoryCreate.logic'
 import type { MemoryFormValues } from '@/features/memories/schema'
@@ -1519,6 +1522,183 @@ test('an absent recovery authority claims when no journal remains', async () => 
   assert.equal(next.outcome, 'saved')
   assert.deepEqual(inserts, [path])
   assert.equal(readPendingMemoryDraft(user).ok, false)
+})
+
+function reopenedPageWithNewerClaim(user: string): {
+  memoryId: string
+  selectedPath: string
+  newerPath: string
+  pageAttempt: ReturnType<typeof snapshotFromPending>
+} {
+  installStorage()
+  const memoryId = createPhotoSelectionId()
+  const selectedPath = `${user}/${memoryId}-selected.jpg`
+  const newerPath = `${user}/${memoryId}-newer.jpg`
+
+  assert.equal(
+    writePendingMemoryDraft({
+      version: 1,
+      userId: user,
+      memoryId,
+      attemptId: 'attempt-a',
+      path: selectedPath,
+      title: values.title,
+      caption: values.caption,
+      memoryDate: values.memoryDate,
+      firstMemory: false,
+      createdAt: Date.now(),
+    }).ok,
+    true,
+  )
+  const opened = readPendingMemoryDraft(user)
+  assert.equal(opened.ok, true)
+  if (!opened.ok) throw new Error('missing opened journal')
+  const pageAttempt = snapshotFromPending(opened.draft)
+
+  // The initial retry claims B while the reopened page still holds A.
+  assert.equal(
+    writePendingMemoryDraft({
+      version: 1,
+      userId: user,
+      memoryId,
+      attemptId: 'attempt-b',
+      path: newerPath,
+      title: values.title,
+      caption: values.caption,
+      memoryDate: values.memoryDate,
+      firstMemory: false,
+      createdAt: Date.now(),
+    }).ok,
+    true,
+  )
+  return { memoryId, selectedPath, newerPath, pageAttempt }
+}
+
+test('a manual check keeps the active attempt journal over a newer same-id claim', async () => {
+  const user = 'user-r7-check-authority'
+  const { memoryId, selectedPath, newerPath, pageAttempt } = reopenedPageWithNewerClaim(user)
+
+  const observedJournal = interpretPendingJournalRead(readPendingMemoryDraft(user))
+  assert.equal(observedJournal.status, 'ok')
+  const authority = journalExpectationFrom(observedJournal, memoryId, pageAttempt)
+  const target = buildReconcileDraft(user, null, pageAttempt)
+  assert.ok(target)
+  assert.equal(target.path, selectedPath)
+
+  const transition = transitionAfterRecoveryCheck({
+    path: target.path,
+    activePath: target.path,
+    rowWriteAttempted: true,
+    outcome: 'missing',
+  })
+  const snapshot = snapshotAfterRecoveryCheck(target, transition, authority)
+  const inserts: string[] = []
+  const next = await attemptMemoryDraftSave({
+    userId: user,
+    memoryId,
+    expectedJournal: snapshot.journal,
+    file: null,
+    path: snapshot.path,
+    rowWriteAttempted: snapshot.rowWriteAttempted,
+    payload: snapshot.payload,
+    firstMemory: snapshot.firstMemory,
+    values,
+    upload: async () => selectedPath,
+    createRow: async ({ path: insertedPath }) => {
+      inserts.push(insertedPath)
+      return { photoPath: insertedPath }
+    },
+    getRow: async () => null,
+    resolveFirstMemory: async () => false,
+  })
+
+  assert.deepEqual(inserts, [])
+  assert.equal(next.outcome, 'superseded')
+  const stored = readPendingMemoryDraft(user)
+  assert.equal(stored.ok, true)
+  if (!stored.ok) return
+  assert.equal(stored.draft.attemptId, 'attempt-b')
+  assert.equal(stored.draft.path, newerPath)
+})
+
+test('a manual check saved cleanup does not clear a newer attempt journal', () => {
+  const user = 'user-r7-check-cleanup'
+  const { memoryId, pageAttempt } = reopenedPageWithNewerClaim(user)
+
+  const authority = journalExpectationFrom(
+    interpretPendingJournalRead(readPendingMemoryDraft(user)),
+    memoryId,
+    pageAttempt,
+  )
+  const owner = authority.kind === 'owner' ? authority.owner : null
+  if (owner) removePendingMemoryDraft(user, memoryId, owner.attemptId)
+
+  const stored = readPendingMemoryDraft(user)
+  assert.equal(stored.ok, true)
+  if (!stored.ok) return
+  assert.equal(stored.draft.attemptId, 'attempt-b')
+})
+
+test('a manual check with the unchanged active journal completes', async () => {
+  const user = 'user-r7-check-unchanged'
+  installStorage()
+  const memoryId = createPhotoSelectionId()
+  const path = `${user}/${memoryId}.jpg`
+  assert.equal(
+    writePendingMemoryDraft({
+      version: 1,
+      userId: user,
+      memoryId,
+      attemptId: 'attempt-a',
+      path,
+      title: values.title,
+      caption: values.caption,
+      memoryDate: values.memoryDate,
+      firstMemory: false,
+      createdAt: Date.now(),
+    }).ok,
+    true,
+  )
+  const opened = readPendingMemoryDraft(user)
+  assert.equal(opened.ok, true)
+  if (!opened.ok) return
+  const pageAttempt = snapshotFromPending(opened.draft)
+  const authority = journalExpectationFrom(
+    interpretPendingJournalRead(readPendingMemoryDraft(user)),
+    memoryId,
+    pageAttempt,
+  )
+  const target = buildReconcileDraft(user, null, pageAttempt)
+  assert.ok(target)
+  const transition = transitionAfterRecoveryCheck({
+    path: target.path,
+    activePath: target.path,
+    rowWriteAttempted: true,
+    outcome: 'missing',
+  })
+  const snapshot = snapshotAfterRecoveryCheck(target, transition, authority)
+  const inserts: string[] = []
+  const next = await attemptMemoryDraftSave({
+    userId: user,
+    memoryId,
+    expectedJournal: snapshot.journal,
+    file: null,
+    path: snapshot.path,
+    rowWriteAttempted: snapshot.rowWriteAttempted,
+    payload: snapshot.payload,
+    firstMemory: snapshot.firstMemory,
+    values,
+    upload: async () => path,
+    createRow: async ({ path: insertedPath }) => {
+      inserts.push(insertedPath)
+      return { photoPath: insertedPath }
+    },
+    getRow: async () => null,
+    resolveFirstMemory: async () => false,
+  })
+
+  assert.equal(next.outcome, 'saved')
+  assert.deepEqual(inserts, [path])
 })
 
 test('an old successful insert cannot clear a newer same-id attempt journal', async () => {
