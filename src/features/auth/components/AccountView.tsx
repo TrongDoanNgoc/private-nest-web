@@ -78,6 +78,8 @@ export function AccountView() {
   const displayName = profile.data?.fullName ?? email ?? t('common.you')
   const accountEmail = profile.data?.email ?? email ?? ''
   const profileName = profile.data?.fullName?.trim() ?? ''
+  const profileSubtitle =
+    profileName && profileName.toLowerCase() !== accountEmail.toLowerCase() ? profileName : ''
   const relationshipState = resolveRelationshipState(relationship)
 
   return (
@@ -102,7 +104,9 @@ export function AccountView() {
               <p className="text-sm text-muted">{t('account.invite_body')}</p>
             </div>
           </div>
-          <InviteLinkCard showTitle={false} />
+          <InviteLinkCard.EmphasisScope>
+            <InviteLinkCard showTitle={false} />
+          </InviteLinkCard.EmphasisScope>
         </section>
       )}
 
@@ -124,8 +128,10 @@ export function AccountView() {
                   {t('account.profile_section')}
                 </h2>
               </div>
-              {profileName ? (
-                <span className="truncate text-xs text-muted">{profileName}</span>
+              {profileSubtitle ? (
+                <span className="min-w-0 text-xs text-muted [overflow-wrap:anywhere]">
+                  {profileSubtitle}
+                </span>
               ) : null}
             </div>
           </div>
@@ -142,7 +148,7 @@ export function AccountView() {
 
           <form
             aria-busy={updateName.isPending || undefined}
-            className="flex min-w-0 flex-col gap-4"
+            className="flex min-w-0 flex-col gap-4 [&_input]:min-h-11"
             onSubmit={profileForm.handleSubmit((values) => {
               if (profileSubmittingRef.current || updateName.isPending) return
               profileSubmittingRef.current = true
@@ -216,7 +222,7 @@ export function AccountView() {
 
           <form
             aria-busy={changePassword.isPending || undefined}
-            className="flex min-w-0 flex-col gap-4"
+            className="flex min-w-0 flex-col gap-4 [&_input]:min-h-11"
             onSubmit={passwordForm.handleSubmit((values) => {
               if (passwordSubmittingRef.current || changePassword.isPending) return
               passwordSubmittingRef.current = true

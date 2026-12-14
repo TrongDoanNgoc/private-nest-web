@@ -611,7 +611,12 @@ function InviteSession({
             </Alert.Indicator>
             <Alert.Content>
               <Alert.Title>{t('invite.profile_not_ready')}</Alert.Title>
-              <Button className="mt-2" onPress={retryProfile} size="sm" variant="secondary">
+              <Button
+                className="mt-2 min-h-11"
+                onPress={retryProfile}
+                size="sm"
+                variant="secondary"
+              >
                 <Icon name="RefreshCw" size="sm" />
                 <span>{t('common.retry')}</span>
               </Button>
@@ -693,7 +698,7 @@ function InviteSession({
     >
       <div className="flex w-full max-w-lg min-w-0 flex-col gap-4">
         <ConfigBanner />
-        {renderBody()}
+        <InviteLinkCard.EmphasisScope>{renderBody()}</InviteLinkCard.EmphasisScope>
       </div>
     </PublicShell>
   )
