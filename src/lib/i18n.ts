@@ -310,6 +310,7 @@ const vi = {
   'invite.copy_app_link': 'Sao chép link mở app',
   'invite.open_link': 'Mở link web',
   'invite.open_app_link': 'Mở trong app',
+  'invite.share_web_link': 'Chia sẻ link web',
   'invite.link_copied': 'Đã sao chép link',
   'invite.share_hint':
     'Link web là link HTTPS chính thức, mở được trên trình duyệt. Link mở app dành cho người đã cài Private Nest. Cả hai đều cần người nhận xác nhận ghép đôi.',

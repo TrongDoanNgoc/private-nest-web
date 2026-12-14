@@ -46,6 +46,7 @@ function InviteShell({
   icon = 'Heart',
   tone = 'accent',
   statusLabel,
+  role,
   children,
 }: {
   title: string
@@ -53,12 +54,13 @@ function InviteShell({
   icon?: IconName
   tone?: ShellTone
   statusLabel?: string
+  role?: 'status'
   children?: ReactNode
 }) {
   const toneClass = TONE_CLASSES[tone]
 
   return (
-    <div className="card-soft flex w-full min-w-0 flex-col gap-4 p-5 sm:p-8">
+    <div className="card-soft flex w-full min-w-0 flex-col gap-4 p-5 sm:p-8" role={role}>
       <div className="flex min-w-0 flex-col gap-2.5">
         <div className="flex flex-wrap items-center gap-2.5">
           <span
@@ -246,7 +248,7 @@ function InviteSession({
     return (
       <div aria-busy={refreshing || undefined} className="flex flex-col gap-3">
         <Button
-          className="w-fit"
+          className="min-h-11 w-fit"
           isDisabled={paused}
           isPending={refreshing}
           onPress={() => {
@@ -311,25 +313,17 @@ function InviteSession({
         <InviteShell
           description={t('invite.accepted_body')}
           icon="CircleCheck"
+          role="status"
           statusLabel={t('invite.status_accepted')}
           title={t('invite.accepted_title')}
           tone="success"
         >
-          <Alert role="status" status="success">
-            <Alert.Indicator>
-              <Icon name="CircleCheck" size="sm" />
-            </Alert.Indicator>
-            <Alert.Content>
-              <Alert.Title>{t('invite.accepted_title')}</Alert.Title>
-              <Alert.Description>{t('invite.accepted_body')}</Alert.Description>
-            </Alert.Content>
-          </Alert>
           <div className="flex flex-wrap gap-2">
-            <Link className={buttonVariants({ variant: 'primary' })} href="/memories">
+            <Link className={`${buttonVariants({ variant: 'primary' })} min-h-11`} href="/memories">
               <Icon name="Image" size="md" />
               <span>{t('invite.go_memories')}</span>
             </Link>
-            <Link className={buttonVariants({ variant: 'secondary' })} href="/home">
+            <Link className={`${buttonVariants({ variant: 'secondary' })} min-h-11`} href="/home">
               <Icon name="Home" size="md" />
               <span>{t('invite.go_home')}</span>
             </Link>
@@ -371,7 +365,7 @@ function InviteSession({
           title={meta.title}
           tone={meta.tone}
         >
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap gap-2 [&>a]:min-h-11">
             <Link className={buttonVariants({ variant: 'primary' })} href="/home">
               <Icon name="Home" size="md" />
               <span>{t('invite.go_home')}</span>
@@ -394,7 +388,7 @@ function InviteSession({
               <p className="text-xs text-muted">{t('invite.used_retry_hint')}</p>
               <Button
                 aria-busy={accept.isPending || undefined}
-                className="h-auto min-h-9 max-w-full whitespace-normal py-2 text-left"
+                className="h-auto min-h-11 max-w-full whitespace-normal py-2 text-left"
                 isDisabled={accept.isPending}
                 isPending={accept.isPending}
                 onPress={runAccept}
@@ -434,7 +428,7 @@ function InviteSession({
             title={t('invite.self_title')}
             tone="accent"
           >
-            <Link className={buttonVariants({ variant: 'primary' })} href="/home">
+            <Link className={`${buttonVariants({ variant: 'primary' })} min-h-11`} href="/home">
               <Icon name="Home" size="md" />
               <span>{t('invite.go_home')}</span>
             </Link>
@@ -475,14 +469,14 @@ function InviteSession({
           </Alert>
           <div className="flex flex-col gap-2 sm:flex-row">
             <Link
-              className={`${buttonVariants({ fullWidth: true, variant: 'primary' })} h-auto min-h-10 whitespace-normal py-2 text-center`}
+              className={`${buttonVariants({ fullWidth: true, variant: 'primary' })} h-auto min-h-11 whitespace-normal py-2 text-center`}
               href={loginHref}
             >
               <Icon name="LogIn" size="md" />
               <span>{t('invite.login_to_accept')}</span>
             </Link>
             <Link
-              className={`${buttonVariants({ fullWidth: true, variant: 'secondary' })} h-auto min-h-10 whitespace-normal py-2 text-center`}
+              className={`${buttonVariants({ fullWidth: true, variant: 'secondary' })} h-auto min-h-11 whitespace-normal py-2 text-center`}
               href={registerHref}
             >
               <Icon name="UserPlus" size="md" />
@@ -491,7 +485,7 @@ function InviteSession({
           </div>
           <p className="text-xs text-muted">{t('invite.keep_note')}</p>
           <a
-            className="focus-ring inline-flex w-fit items-center gap-1.5 rounded-sm text-xs font-medium text-link underline underline-offset-2 hover:text-accent-soft-foreground"
+            className="focus-ring inline-flex min-h-11 w-fit items-center gap-1.5 rounded-sm text-xs font-medium text-link underline underline-offset-2 hover:text-accent-soft-foreground"
             href={appLink}
           >
             <Icon name="ExternalLink" size="sm" />
@@ -525,11 +519,14 @@ function InviteSession({
           tone="accent"
         >
           <div className="flex flex-wrap gap-2">
-            <Link className={buttonVariants({ variant: 'primary' })} href="/home">
+            <Link className={`${buttonVariants({ variant: 'primary' })} min-h-11`} href="/home">
               <Icon name="Home" size="md" />
               <span>{t('invite.go_home')}</span>
             </Link>
-            <Link className={buttonVariants({ variant: 'secondary' })} href="/memories">
+            <Link
+              className={`${buttonVariants({ variant: 'secondary' })} min-h-11`}
+              href="/memories"
+            >
               <Icon name="Image" size="md" />
               <span>{t('invite.go_memories')}</span>
             </Link>
@@ -559,6 +556,7 @@ function InviteSession({
           <div className="flex flex-wrap items-center gap-2">
             <Button
               aria-busy={previewQuery.isFetching || undefined}
+              className="min-h-11"
               isDisabled={previewQuery.isFetching}
               isPending={previewQuery.isFetching}
               onPress={() => {
@@ -574,13 +572,13 @@ function InviteSession({
               )}
               <span>{t('invite.role_retry')}</span>
             </Button>
-            <Link className={buttonVariants({ variant: 'secondary' })} href="/home">
+            <Link className={`${buttonVariants({ variant: 'secondary' })} min-h-11`} href="/home">
               <Icon name="Home" size="md" />
               <span>{t('invite.go_home')}</span>
             </Link>
           </div>
           <a
-            className="focus-ring inline-flex w-fit items-center gap-1.5 rounded-sm text-xs font-medium text-link underline underline-offset-2 hover:text-accent-soft-foreground"
+            className="focus-ring inline-flex min-h-11 w-fit items-center gap-1.5 rounded-sm text-xs font-medium text-link underline underline-offset-2 hover:text-accent-soft-foreground"
             href={appLink}
           >
             <Icon name="ExternalLink" size="sm" />
@@ -652,6 +650,7 @@ function InviteSession({
             ) : null}
             <Button
               aria-busy={accept.isPending || undefined}
+              className="min-h-11"
               fullWidth
               isDisabled={accept.isPending}
               isPending={accept.isPending}
@@ -669,14 +668,14 @@ function InviteSession({
         )}
         <div className="flex flex-wrap items-center gap-3">
           <Link
-            className="focus-ring inline-flex items-center gap-1 rounded-sm text-xs text-muted underline underline-offset-2 hover:text-foreground"
+            className="focus-ring inline-flex min-h-11 items-center gap-1 rounded-sm text-xs text-muted underline underline-offset-2 hover:text-foreground"
             href="/home"
           >
             <Icon name="Home" size="sm" />
             <span>{t('invite.go_home')}</span>
           </Link>
           <a
-            className="focus-ring inline-flex items-center gap-1 rounded-sm text-xs font-medium text-link underline underline-offset-2 hover:text-accent-soft-foreground"
+            className="focus-ring inline-flex min-h-11 items-center gap-1 rounded-sm text-xs font-medium text-link underline underline-offset-2 hover:text-accent-soft-foreground"
             href={appLink}
           >
             <Icon name="ExternalLink" size="sm" />

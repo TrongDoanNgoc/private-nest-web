@@ -196,7 +196,7 @@ export function InviteLinkCard({ showTitle = true }: InviteLinkCardProps) {
           <Alert.Content>
             <Alert.Title>{t('common.error_title')}</Alert.Title>
             <Alert.Description>{toAppError(profile.error).message}</Alert.Description>
-            <Button className="mt-2" onPress={retryProfile} size="sm" variant="secondary">
+            <Button className="mt-2 min-h-11" onPress={retryProfile} size="sm" variant="secondary">
               <Icon name="RefreshCw" size="sm" />
               <span>{t('common.retry')}</span>
             </Button>
@@ -213,7 +213,7 @@ export function InviteLinkCard({ showTitle = true }: InviteLinkCardProps) {
           </Alert.Indicator>
           <Alert.Content>
             <Alert.Title>{t('invite.profile_not_ready')}</Alert.Title>
-            <Button className="mt-2" onPress={retryProfile} size="sm" variant="secondary">
+            <Button className="mt-2 min-h-11" onPress={retryProfile} size="sm" variant="secondary">
               <Icon name="RefreshCw" size="sm" />
               <span>{t('common.retry')}</span>
             </Button>
@@ -243,6 +243,7 @@ export function InviteLinkCard({ showTitle = true }: InviteLinkCardProps) {
           <p className="text-sm text-muted">{t('invite.keep_note')}</p>
           <Button
             aria-busy={createInvite.isPending || undefined}
+            className="min-h-11"
             isDisabled={createInvite.isPending || !isSupabaseConfigured}
             isPending={createInvite.isPending}
             onPress={handleCreateInvite}
@@ -293,7 +294,7 @@ export function InviteLinkCard({ showTitle = true }: InviteLinkCardProps) {
           </label>
           <div className="flex min-w-0 flex-col gap-2 sm:flex-row">
             <input
-              className="focus-ring w-full min-w-0 flex-1 rounded-xl border border-field-border bg-field px-3 py-2 text-sm text-field-foreground"
+              className="focus-ring min-h-11 w-full min-w-0 flex-1 rounded-xl border border-field-border bg-field px-3 py-2 text-sm text-field-foreground"
               id={webInputId}
               onClick={(event) => event.currentTarget.select()}
               onFocus={(event) => event.currentTarget.select()}
@@ -303,7 +304,7 @@ export function InviteLinkCard({ showTitle = true }: InviteLinkCardProps) {
             />
             <Button
               aria-busy={pendingAction === 'web' || undefined}
-              className="w-full shrink-0 sm:w-auto"
+              className="min-h-11 w-full shrink-0 sm:w-auto"
               isDisabled={!webLink || pendingAction === 'app' || pendingAction === 'share'}
               isPending={pendingAction === 'web'}
               onPress={() => void copy(webLink, 'web')}
@@ -320,14 +321,14 @@ export function InviteLinkCard({ showTitle = true }: InviteLinkCardProps) {
           {webShareAction === 'share' ? (
             <Button
               aria-busy={pendingAction === 'share' || undefined}
-              className="w-full sm:w-auto sm:self-end"
+              className="min-h-11 w-full sm:w-auto sm:self-end"
               isDisabled={pendingAction === 'web' || pendingAction === 'app'}
               isPending={pendingAction === 'share'}
               onPress={() => void shareWebLink()}
               variant="primary"
             >
               {pendingAction === 'share' ? <Spinner color="current" size="sm" /> : null}
-              <span>Chia sẻ link web</span>
+              <span>{t('invite.share_web_link')}</span>
             </Button>
           ) : null}
         </div>
@@ -342,7 +343,7 @@ export function InviteLinkCard({ showTitle = true }: InviteLinkCardProps) {
           </label>
           <div className="flex min-w-0 flex-col gap-2 sm:flex-row">
             <input
-              className="focus-ring w-full min-w-0 flex-1 rounded-xl border border-field-border bg-field px-3 py-2 text-sm text-field-foreground"
+              className="focus-ring min-h-11 w-full min-w-0 flex-1 rounded-xl border border-field-border bg-field px-3 py-2 text-sm text-field-foreground"
               id={appInputId}
               onClick={(event) => event.currentTarget.select()}
               onFocus={(event) => event.currentTarget.select()}
@@ -352,12 +353,12 @@ export function InviteLinkCard({ showTitle = true }: InviteLinkCardProps) {
             />
             <Button
               aria-busy={pendingAction === 'app' || undefined}
-              className="w-full shrink-0 sm:w-auto"
+              className="min-h-11 w-full shrink-0 sm:w-auto"
               isDisabled={pendingAction === 'web' || pendingAction === 'share'}
               isPending={pendingAction === 'app'}
               onPress={() => void copy(appLink, 'app')}
               size="sm"
-              variant="secondary"
+              variant="tertiary"
             >
               {pendingAction === 'app' ? (
                 <Spinner color="current" size="sm" />
@@ -402,7 +403,7 @@ export function InviteLinkCard({ showTitle = true }: InviteLinkCardProps) {
 
         <div className="flex flex-wrap gap-2">
           <a
-            className="focus-ring inline-flex items-center gap-1.5 rounded-full border border-border bg-surface px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-surface-secondary"
+            className="focus-ring inline-flex min-h-11 items-center gap-1.5 rounded-full border border-border bg-surface px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-surface-secondary"
             href={webLink}
             rel="noreferrer"
             target="_blank"
@@ -411,7 +412,7 @@ export function InviteLinkCard({ showTitle = true }: InviteLinkCardProps) {
             <span>{t('invite.open_link')}</span>
           </a>
           <a
-            className="focus-ring inline-flex items-center gap-1.5 rounded-full border border-border bg-surface px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-surface-secondary"
+            className="focus-ring inline-flex min-h-11 items-center gap-1.5 rounded-full border border-border bg-surface px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-surface-secondary"
             href={appLink}
           >
             <Icon name="Link" size="sm" />

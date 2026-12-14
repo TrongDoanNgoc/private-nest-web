@@ -77,6 +77,7 @@ export function AccountView() {
 
   const displayName = profile.data?.fullName ?? email ?? t('common.you')
   const accountEmail = profile.data?.email ?? email ?? ''
+  const profileName = profile.data?.fullName?.trim() ?? ''
   const relationshipState = resolveRelationshipState(relationship)
 
   return (
@@ -84,6 +85,26 @@ export function AccountView() {
       <div className="min-w-0 [&>div>div]:min-w-0 [&_h1]:[overflow-wrap:anywhere]">
         <PageHeader description={t('account.subtitle')} title={t('account.title')} />
       </div>
+
+      {relationshipState.kind === 'unpaired' && (
+        <section className="flex min-w-0 flex-col gap-4">
+          <div className="flex min-w-0 items-start gap-3">
+            <span
+              aria-hidden="true"
+              className="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-accent-soft text-accent-soft-foreground"
+            >
+              <Icon name="Link" size="md" />
+            </span>
+            <div className="flex min-w-0 flex-col gap-1">
+              <h2 className="text-lg font-semibold text-foreground">
+                {t('account.invite_section')}
+              </h2>
+              <p className="text-sm text-muted">{t('account.invite_body')}</p>
+            </div>
+          </div>
+          <InviteLinkCard showTitle={false} />
+        </section>
+      )}
 
       <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2">
         <section className="card-soft flex min-w-0 flex-col gap-4 p-4 sm:p-6">
@@ -103,7 +124,9 @@ export function AccountView() {
                   {t('account.profile_section')}
                 </h2>
               </div>
-              <span className="truncate text-xs text-muted">{accountEmail || displayName}</span>
+              {profileName ? (
+                <span className="truncate text-xs text-muted">{profileName}</span>
+              ) : null}
             </div>
           </div>
 
@@ -162,7 +185,7 @@ export function AccountView() {
             ) : null}
             <Button
               aria-busy={updateName.isPending || undefined}
-              className="w-full sm:w-fit"
+              className="min-h-11 w-full sm:w-fit"
               isDisabled={updateName.isPending}
               isPending={updateName.isPending}
               type="submit"
@@ -258,7 +281,7 @@ export function AccountView() {
             ) : null}
             <Button
               aria-busy={changePassword.isPending || undefined}
-              className="w-full sm:w-fit"
+              className="min-h-11 w-full sm:w-fit"
               isDisabled={changePassword.isPending}
               isPending={changePassword.isPending}
               type="submit"
@@ -283,32 +306,16 @@ export function AccountView() {
           status="error"
         />
       )}
-      {relationshipState.kind === 'unpaired' && (
-        <section className="flex min-w-0 flex-col gap-4">
-          <div className="flex min-w-0 items-start gap-3">
-            <span
-              aria-hidden="true"
-              className="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-accent-soft text-accent-soft-foreground"
-            >
-              <Icon name="Link" size="md" />
-            </span>
-            <div className="flex min-w-0 flex-col gap-1">
-              <h2 className="text-lg font-semibold text-foreground">
-                {t('account.invite_section')}
-              </h2>
-              <p className="text-sm text-muted">{t('account.invite_body')}</p>
-            </div>
-          </div>
-          <InviteLinkCard showTitle={false} />
-        </section>
-      )}
       {relationshipState.kind === 'paired' && (
         <div className="card-soft flex min-w-0 flex-wrap items-center justify-between gap-3 p-4 sm:p-5">
           <span className="inline-flex items-center gap-2 text-sm font-medium text-foreground">
             <Icon className="text-success-soft-foreground" name="CircleCheck" size="sm" />
             <span>{t('home.connected')}</span>
           </span>
-          <Link className={buttonVariants({ size: 'sm', variant: 'secondary' })} href="/home">
+          <Link
+            className={`${buttonVariants({ size: 'sm', variant: 'secondary' })} min-h-11`}
+            href="/home"
+          >
             <Icon name="Home" size="sm" />
             <span>{t('nav.home')}</span>
           </Link>
@@ -342,7 +349,7 @@ export function AccountView() {
           ) : null}
           <Button
             aria-busy={signOut.isPending || undefined}
-            className="w-fit"
+            className="min-h-11 w-fit"
             isDisabled={signOut.isPending}
             isPending={signOut.isPending}
             onPress={handleSignOut}
