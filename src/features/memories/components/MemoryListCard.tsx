@@ -141,12 +141,12 @@ export function MemoryListCard({ memory, currentUserId, partnerId, href }: Memor
         className="focus-ring group block min-w-0 rounded-3xl"
         href={href}
       >
-        <Card className="h-full gap-0 overflow-hidden p-0 transition-transform duration-200 group-hover:-translate-y-0.5">
+        <Card className="h-full gap-0 overflow-hidden p-0 transition-transform duration-200 motion-safe:group-hover:-translate-y-0.5">
           <div className="relative aspect-4/3 w-full overflow-hidden bg-surface-secondary">
             {preview.kind === 'ready' ? (
               <MemoryImage
                 alt={memory.title}
-                className="size-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
+                className="size-full object-cover transition-transform duration-300 motion-safe:group-hover:scale-[1.02]"
                 key={`${preview.url}:${retryVersion}`}
                 onLoadStatusChange={(failed) => {
                   if (failed) {
@@ -210,6 +210,7 @@ export function MemoryListCard({ memory, currentUserId, partnerId, href }: Memor
             aria-busy={isRetrying || undefined}
             aria-describedby={failureId}
             aria-label={`${previewRetryLabel(preview.media, isRetrying)}: ${memory.title}`}
+            className="min-h-11"
             isPending={isRetrying}
             onPress={retryPreview}
             size="sm"

@@ -352,7 +352,7 @@ export function MemoryCreateView() {
   const pickerDisabled =
     create.isRunning || create.isClearing || create.saved || !create.canReplace || isSelecting
   const canSave = formActions.canSave
-  const canCheckSaveStatus = formActions.canCheckSaveStatus && !create.isCheckingStatus
+  const canCheckSaveStatus = formActions.canCheckSaveStatus || create.isCheckingStatus
   const isRetryState =
     formActions.primarySaveKind !== 'save' && formActions.primarySaveKind !== 'busy'
   const submitLabel = resolveSubmitLabel(draft, create.isRunning)
@@ -380,7 +380,7 @@ export function MemoryCreateView() {
       <PageHeader
         action={
           <Link
-            className="focus-ring inline-flex min-h-10 items-center gap-1.5 rounded-full px-4 py-2 text-sm font-medium text-muted hover:text-foreground"
+            className="focus-ring inline-flex min-h-11 items-center gap-1.5 rounded-full px-4 py-2 text-sm font-medium text-muted hover:text-foreground"
             href="/memories"
           >
             <Icon name="ArrowLeft" size="sm" />
@@ -475,6 +475,7 @@ export function MemoryCreateView() {
 
                 <div className="flex flex-wrap items-center gap-2">
                   <Button
+                    className="min-h-11"
                     isDisabled={pickerDisabled}
                     onPress={() => inputRef.current?.click()}
                     size="sm"
@@ -484,6 +485,7 @@ export function MemoryCreateView() {
                     {isSelecting ? t('memories.validating_photo') : t('memories.choose_another')}
                   </Button>
                   <Button
+                    className="min-h-11"
                     isDisabled={pickerDisabled}
                     onPress={clearSelected}
                     size="sm"
@@ -504,7 +506,7 @@ export function MemoryCreateView() {
               </div>
             ) : (
               <button
-                className="focus-ring flex w-full flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-border bg-surface px-5 py-8 text-center transition-colors hover:border-accent-soft-foreground/40 disabled:opacity-60"
+                className="focus-ring flex w-full flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-field-border bg-surface px-5 py-8 text-center transition-colors hover:border-accent-soft-foreground/70 disabled:opacity-60"
                 disabled={pickerDisabled}
                 onClick={() => inputRef.current?.click()}
                 type="button"
@@ -519,7 +521,7 @@ export function MemoryCreateView() {
                   {t('memories.drop_hint')}
                 </span>
                 <span className="text-xs text-muted">{t('memories.upload_hint')}</span>
-                <span className="mt-1 inline-flex items-center gap-1.5 rounded-full border border-border bg-surface-secondary px-3 py-1.5 text-xs font-medium text-foreground">
+                <span className="mt-1 inline-flex min-h-11 items-center gap-1.5 rounded-full border border-field-border bg-surface-secondary px-3 py-1.5 text-xs font-medium text-foreground">
                   <Icon name="Image" size="sm" />
                   {isSelecting ? t('memories.validating_photo') : t('memories.choose_photos')}
                 </span>
@@ -586,6 +588,7 @@ export function MemoryCreateView() {
                 <Alert.Title>{memoryCreateUILabels.journalReadFailed}</Alert.Title>
                 <Alert.Description>
                   <Button
+                    className="min-h-11"
                     onPress={() => {
                       create.retryLoadPendingJournal()
                     }}
@@ -693,6 +696,7 @@ export function MemoryCreateView() {
           <div className="flex flex-wrap items-center gap-2">
             <Button
               aria-busy={create.isRunning || create.isReconciling || undefined}
+              className="min-h-11"
               isDisabled={!canSave}
               isPending={create.isRunning}
               type="submit"
@@ -709,9 +713,16 @@ export function MemoryCreateView() {
 
             {canCheckSaveStatus ? (
               <Button
-                isDisabled={create.isRunning || create.isReconciling || create.isClearing}
+                className="min-h-11"
+                isDisabled={
+                  create.isRunning ||
+                  create.isReconciling ||
+                  create.isClearing ||
+                  create.isCheckingStatus
+                }
                 isPending={create.isCheckingStatus}
                 onPress={() => {
+                  if (create.isCheckingStatus) return
                   void create.checkSaveStatus()
                 }}
                 type="button"
@@ -728,11 +739,15 @@ export function MemoryCreateView() {
 
             {create.saved ? (
               <>
-                <Button onPress={startAnother} variant="secondary">
+                <Button className="min-h-11" onPress={startAnother} variant="secondary">
                   <Icon name="Plus" size="sm" />
                   {t('memories.save_another')}
                 </Button>
-                <Button onPress={() => router.push('/memories')} variant="tertiary">
+                <Button
+                  className="min-h-11"
+                  onPress={() => router.push('/memories')}
+                  variant="tertiary"
+                >
                   <Icon name="ArrowLeft" size="sm" />
                   {t('home.view_memories')}
                 </Button>

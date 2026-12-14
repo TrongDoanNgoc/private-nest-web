@@ -11,9 +11,10 @@ type MemoryCardProps = {
   currentUserId: string
   partnerId: string | null
   href?: string
+  featured?: boolean
 }
 
-export function MemoryCard({ memory, currentUserId, partnerId, href }: MemoryCardProps) {
+export function MemoryCard({ memory, currentUserId, partnerId, href, featured }: MemoryCardProps) {
   const isOwn = memory.userId === currentUserId
   const isPartner = Boolean(partnerId && memory.userId === partnerId)
   const creatorName = memory.creatorDisplayName ?? t('memories.creator_unknown')
@@ -30,14 +31,14 @@ export function MemoryCard({ memory, currentUserId, partnerId, href }: MemoryCar
   return (
     <Link
       aria-label={`${t('memories.open')}: ${memory.title}`}
-      className="focus-ring group block min-w-0 rounded-3xl"
+      className={`focus-ring group block min-w-0 rounded-3xl${featured ? ' sm:col-span-2' : ''}`}
       href={href ?? `/memories/${memory.id}`}
     >
-      <Card className="h-full gap-0 overflow-hidden p-0 transition-transform duration-200 group-hover:-translate-y-0.5">
+      <Card className="h-full gap-0 overflow-hidden p-0 transition-transform duration-200 motion-safe:group-hover:-translate-y-0.5">
         <div className="relative aspect-4/3 w-full overflow-hidden bg-surface-secondary">
           <MemoryImage
             alt={memory.title}
-            className="size-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
+            className="size-full object-cover transition-transform duration-300 motion-safe:group-hover:scale-[1.02]"
             placeholderClassName="size-full"
             placeholderLabel={placeholderLabel}
             src={memory.imageUrl ?? memory.posterUrl}

@@ -177,10 +177,12 @@ export function MemoriesView({ initialFilter }: { initialFilter?: string }) {
     <div className="flex flex-col gap-6">
       <PageHeader
         action={
-          <Button onPress={() => router.push('/memories/new')}>
-            <Icon name="Plus" size="sm" />
-            {t('memories.add')}
-          </Button>
+          shell.kind === 'global_empty' ? undefined : (
+            <Button className="min-h-11" onPress={() => router.push('/memories/new')}>
+              <Icon name="Plus" size="sm" />
+              {t('memories.add')}
+            </Button>
+          )
         }
         description={t('memories.subtitle')}
         title={t('memories.title')}
@@ -202,13 +204,18 @@ export function MemoriesView({ initialFilter }: { initialFilter?: string }) {
       >
         {filters.map((item) => (
           <ToggleButton
-            className="focus-ring min-h-10 gap-1.5 rounded-full border border-border bg-surface px-4 text-sm font-medium text-muted hover:text-foreground data-[selected=true]:border-accent-soft-foreground/40 data-[selected=true]:bg-accent data-[selected=true]:font-semibold data-[selected=true]:text-accent-foreground"
+            className="focus-ring min-h-11 gap-1.5 rounded-full border border-field-border bg-surface px-4 text-sm font-medium text-muted hover:text-foreground data-[selected=true]:border-accent-soft-foreground/40 data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground"
             id={item.id}
             key={item.id}
           >
             {({ isSelected }) => (
               <>
-                {isSelected ? <Icon name="Check" size="sm" /> : null}
+                <span
+                  aria-hidden="true"
+                  className="flex size-4 shrink-0 items-center justify-center"
+                >
+                  {isSelected ? <Icon name="Check" size="sm" /> : null}
+                </span>
                 <span>{item.label}</span>
               </>
             )}
@@ -249,7 +256,7 @@ export function MemoriesView({ initialFilter }: { initialFilter?: string }) {
           {renderListRefetchError()}
           <StatePanel
             action={
-              <Button onPress={() => router.push('/memories/new')} size="sm">
+              <Button className="min-h-11" onPress={() => router.push('/memories/new')} size="sm">
                 <Icon name="Plus" size="sm" />
                 {t('memories.add')}
               </Button>
@@ -264,7 +271,12 @@ export function MemoriesView({ initialFilter }: { initialFilter?: string }) {
           {renderListRefetchError()}
           <StatePanel
             action={
-              <Button onPress={() => selectFilter('all')} size="sm" variant="secondary">
+              <Button
+                className="min-h-11"
+                onPress={() => selectFilter('all')}
+                size="sm"
+                variant="secondary"
+              >
                 <Icon name="ArrowLeft" size="sm" />
                 {t('memories.filter_show_all')}
               </Button>
@@ -323,6 +335,7 @@ export function MemoriesView({ initialFilter }: { initialFilter?: string }) {
           {paginationState.kind === 'can_load_more' ? (
             <div className="flex justify-center">
               <Button
+                className="min-h-11"
                 isDisabled={paginationBlocked}
                 onPress={() => void fetchNextMemoriesPage()}
                 size="sm"

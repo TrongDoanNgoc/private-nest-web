@@ -365,7 +365,12 @@ export function MemoryDetailView({
       <>
         <StatePanel
           action={
-            <Button onPress={() => router.push(backHref)} size="sm" variant="secondary">
+            <Button
+              className="min-h-11"
+              onPress={() => router.push(backHref)}
+              size="sm"
+              variant="secondary"
+            >
               <Icon name="ArrowLeft" size="sm" />
               {t('memories.back_to_list')}
             </Button>
@@ -648,6 +653,7 @@ export function MemoryDetailView({
                   label={t('memories.caption')}
                   multiline
                   name="caption"
+                  placeholder={t('memories.caption_placeholder')}
                 />
                 <ControlledField
                   control={form.control}
@@ -702,6 +708,7 @@ export function MemoryDetailView({
                             <div className="flex flex-wrap gap-2">
                               <Button
                                 aria-label={`${editFieldLabel(divergence.field)}: giữ bản của tôi`}
+                                className="min-h-11"
                                 onPress={() => resolveEditDivergence(divergence.field, 'local')}
                                 size="sm"
                                 variant="secondary"
@@ -710,6 +717,7 @@ export function MemoryDetailView({
                               </Button>
                               <Button
                                 aria-label={`${editFieldLabel(divergence.field)}: dùng bản mới nhất`}
+                                className="min-h-11"
                                 onPress={() => resolveEditDivergence(divergence.field, 'remote')}
                                 size="sm"
                                 variant="secondary"
@@ -739,7 +747,7 @@ export function MemoryDetailView({
                       </Alert.Description>
                       <Button
                         aria-busy={conflictReloading || undefined}
-                        className="mt-2 w-fit"
+                        className="mt-2 min-h-11 w-fit"
                         isDisabled={update.isPending || conflictReloading}
                         isPending={conflictReloading}
                         onPress={() => void reloadEditAfterConflict()}
@@ -767,6 +775,7 @@ export function MemoryDetailView({
                 ) : null}
                 <div className="flex flex-wrap justify-end gap-2 pt-2">
                   <Button
+                    className="min-h-11"
                     isDisabled={update.isPending || conflictReloading}
                     onPress={() => handleEditOpenChange(false)}
                     variant="secondary"
@@ -775,6 +784,7 @@ export function MemoryDetailView({
                   </Button>
                   <Button
                     aria-busy={editLocked || undefined}
+                    className="min-h-11"
                     isDisabled={editLocked || rowMissing}
                     isPending={update.isPending}
                     type="submit"
@@ -795,7 +805,7 @@ export function MemoryDetailView({
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Link
-          className="focus-ring inline-flex min-h-10 items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium text-muted hover:text-foreground"
+          className="focus-ring inline-flex min-h-11 items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium text-muted hover:text-foreground"
           href={backHref}
         >
           <Icon name="ArrowLeft" size="sm" />
@@ -803,11 +813,11 @@ export function MemoryDetailView({
         </Link>
         {isOwn ? (
           <div className="flex flex-wrap gap-2">
-            <Button onPress={openEditModal} size="sm" variant="secondary">
+            <Button className="min-h-11" onPress={openEditModal} size="sm" variant="secondary">
               <Icon name="Pencil" size="sm" />
               {t('common.edit')}
             </Button>
-            <Button onPress={openDeleteModal} size="sm" variant="danger-soft">
+            <Button className="min-h-11" onPress={openDeleteModal} size="sm" variant="danger-soft">
               <Icon name="Trash2" size="sm" />
               {t('common.delete')}
             </Button>
@@ -849,6 +859,7 @@ export function MemoryDetailView({
               </div>
               <div className="flex justify-end">
                 <Button
+                  className="min-h-11"
                   onPress={() => handleFullImageOpenChange(true)}
                   ref={fullImageTriggerRef}
                   size="sm"
@@ -873,7 +884,7 @@ export function MemoryDetailView({
                 <Alert.Description>{t('errors.generic_body')}</Alert.Description>
                 <Button
                   aria-busy={retryMediaPending || undefined}
-                  className="mt-2 w-fit"
+                  className="mt-2 min-h-11 w-fit"
                   isPending={retryMediaPending}
                   onPress={() => retryMedia(currentMemory)}
                   size="sm"
@@ -903,7 +914,7 @@ export function MemoryDetailView({
 
         <div className="card-soft flex min-w-0 flex-col gap-5 p-5 sm:p-6">
           <div className="flex min-w-0 flex-col gap-2">
-            <h1 className="text-2xl font-semibold tracking-tight text-foreground">
+            <h1 className="text-2xl font-semibold tracking-tight text-foreground [overflow-wrap:anywhere]">
               {memory.title}
             </h1>
             <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
@@ -922,12 +933,10 @@ export function MemoryDetailView({
           </div>
 
           {memory.caption ? (
-            <p className="text-sm leading-relaxed whitespace-pre-wrap text-foreground">
+            <p className="text-sm leading-relaxed whitespace-pre-wrap text-foreground [overflow-wrap:anywhere]">
               {memory.caption}
             </p>
-          ) : (
-            <p className="text-sm text-muted">{t('memories.caption_placeholder')}</p>
-          )}
+          ) : null}
 
           <div className="mt-auto flex min-w-0 items-center gap-3 border-t border-border pt-4">
             <Avatar className="size-9 shrink-0">
@@ -1027,11 +1036,17 @@ export function MemoryDetailView({
               ) : null}
             </Modal.Body>
             <Modal.Footer>
-              <Button isDisabled={remove.isPending} slot="close" variant="secondary">
+              <Button
+                className="min-h-11"
+                isDisabled={remove.isPending}
+                slot="close"
+                variant="secondary"
+              >
                 {t('common.cancel')}
               </Button>
               <Button
                 aria-busy={remove.isPending || undefined}
+                className="min-h-11"
                 isPending={remove.isPending}
                 onPress={() => {
                   if (remove.isPending) return
