@@ -25,6 +25,9 @@ const NAV_ITEMS: NavItem[] = [
   { href: '/account', labelKey: 'nav.account', icon: 'User' },
 ]
 
+const HEADER_BUTTON_CLASS =
+  'focus-ring transform-none transition-none motion-safe:transition-colors'
+
 function isActive(pathname: string, href: string): boolean {
   return pathname === href || pathname.startsWith(`${href}/`)
 }
@@ -124,7 +127,7 @@ export function AppHeader() {
             </span>
           ) : null}
 
-          <span className="hidden min-w-0 items-center gap-2 rounded-full border border-border bg-surface px-2 py-1 lg:inline-flex">
+          <span className="hidden w-44 shrink-0 items-center gap-2 rounded-full border border-border bg-surface px-2 py-1 lg:inline-flex">
             <Avatar className="size-7 shrink-0">
               {profile?.avatarUrl ? (
                 <Avatar.Image alt={displayName} src={profile.avatarUrl} />
@@ -133,14 +136,14 @@ export function AppHeader() {
                 {initials(profile?.fullName, email ?? 'PN')}
               </Avatar.Fallback>
             </Avatar>
-            <span className="max-w-32 truncate pe-2 text-xs font-medium text-foreground">
+            <span className="min-w-0 flex-1 truncate pe-2 text-xs font-medium text-foreground">
               {displayName}
             </span>
           </span>
 
           <Button
             aria-busy={signOut.isPending || undefined}
-            className="hidden min-h-11 md:inline-flex"
+            className={`${HEADER_BUTTON_CLASS} hidden min-h-11 md:inline-flex`}
             isDisabled={signOut.isPending}
             isPending={signOut.isPending}
             onPress={handleSignOut}
@@ -159,7 +162,7 @@ export function AppHeader() {
             aria-controls={mobileMenuId}
             aria-expanded={menuOpen}
             aria-label={menuOpen ? t('nav.close_menu') : t('nav.open_menu')}
-            className="min-h-11 min-w-11 shrink-0 md:hidden"
+            className={`${HEADER_BUTTON_CLASS} min-h-11 min-w-11 shrink-0 md:hidden`}
             isIconOnly
             onPress={() => setOpenPath((value) => (value === pathname ? null : pathname))}
             ref={menuToggleRef}
@@ -214,7 +217,7 @@ export function AppHeader() {
             })}
             <Button
               aria-busy={signOut.isPending || undefined}
-              className="mt-1 min-h-11 justify-start"
+              className={`${HEADER_BUTTON_CLASS} mt-1 min-h-11 justify-start`}
               fullWidth
               isDisabled={signOut.isPending}
               isPending={signOut.isPending}

@@ -21,13 +21,13 @@ export function PublicHeaderActions({ authed }: { authed: boolean }) {
   return (
     <>
       <Link
-        className="focus-ring inline-flex min-h-11 items-center whitespace-nowrap rounded-full px-3 text-sm font-medium text-foreground transition-colors hover:bg-surface-secondary sm:px-4"
+        className="focus-ring inline-flex min-h-11 items-center whitespace-nowrap rounded-full px-1.5 text-sm font-medium text-foreground transition-colors hover:bg-surface-secondary min-[375px]:px-3 sm:px-4"
         href="/login"
       >
         {t('common.login')}
       </Link>
       <Link
-        className="focus-ring inline-flex min-h-11 items-center whitespace-nowrap rounded-full border border-field-border bg-surface px-3 text-sm font-medium text-foreground transition-colors hover:bg-surface-secondary sm:px-4"
+        className="focus-ring inline-flex min-h-11 items-center whitespace-nowrap rounded-full border border-field-border bg-surface px-1.5 text-sm font-medium text-foreground transition-colors hover:bg-surface-secondary min-[375px]:px-3 sm:px-4"
         href="/register"
       >
         <span className="sm:hidden">{t('landing.nav_register')}</span>
