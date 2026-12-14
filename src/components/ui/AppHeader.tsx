@@ -50,6 +50,8 @@ export function AppHeader() {
   }
 
   const menuOpen = openPath === pathname
+  if (openPath !== null && !menuOpen) setOpenPath(null)
+
   const displayName = profile?.fullName ?? email ?? t('common.you')
   const currentItem = NAV_ITEMS.find((item) => isActive(pathname, item.href))
 
@@ -69,7 +71,7 @@ export function AppHeader() {
     <header className="sticky top-0 z-40 border-b border-border/70 bg-background/85 backdrop-blur-xl">
       <div className="app-shell flex h-16 items-center justify-between gap-2 sm:gap-4">
         <Link
-          className="focus-ring flex min-w-0 shrink-0 items-center gap-2 rounded-2xl py-1"
+          className="focus-ring flex min-h-11 min-w-0 shrink-0 items-center gap-2 rounded-2xl py-1"
           href="/home"
         >
           <Image
@@ -83,19 +85,19 @@ export function AppHeader() {
             <span className="whitespace-nowrap text-sm font-semibold tracking-tight text-foreground">
               {t('common.app_name')}
             </span>
-            <span className="mt-1 hidden text-[11px] text-muted sm:inline">
+            <span className="mt-1 hidden text-[11px] text-muted lg:inline">
               {t('common.tagline')}
             </span>
           </span>
         </Link>
 
-        <nav aria-label={t('nav.primary_label')} className="hidden items-center gap-1 md:flex">
+        <nav aria-label={t('nav.primary_label')} className="hidden items-center gap-3 md:flex">
           {NAV_ITEMS.map((item) => {
             const active = isActive(pathname, item.href)
             return (
               <Link
                 aria-current={active ? 'page' : undefined}
-                className={`focus-ring inline-flex items-center gap-2 whitespace-nowrap rounded-full px-4 py-2 text-sm font-medium transition-colors ${
+                className={`focus-ring relative inline-flex min-h-11 items-center gap-2 whitespace-nowrap rounded-full px-4 text-sm font-medium transition-colors ${
                   active
                     ? 'bg-accent-soft text-accent-soft-foreground'
                     : 'text-muted hover:bg-surface-secondary hover:text-foreground'
@@ -103,8 +105,11 @@ export function AppHeader() {
                 href={item.href}
                 key={item.href}
               >
-                <Icon name={item.icon} size="sm" />
+                <Icon name={item.icon} size="md" />
                 <span>{t(item.labelKey)}</span>
+                {active ? (
+                  <span className="absolute inset-x-4 bottom-1 h-0.5 rounded-full bg-accent-soft-foreground" />
+                ) : null}
               </Link>
             )
           })}
@@ -119,11 +124,7 @@ export function AppHeader() {
             </span>
           ) : null}
 
-          <Link
-            aria-label={t('nav.account')}
-            className="focus-ring hidden min-w-0 items-center gap-2 rounded-full border border-border bg-surface px-2 py-1.5 transition-colors hover:bg-surface-secondary sm:flex"
-            href="/account"
-          >
+          <span className="hidden min-w-0 items-center gap-2 rounded-full border border-border bg-surface px-2 py-1 lg:inline-flex">
             <Avatar className="size-7 shrink-0">
               {profile?.avatarUrl ? (
                 <Avatar.Image alt={displayName} src={profile.avatarUrl} />
@@ -135,11 +136,11 @@ export function AppHeader() {
             <span className="max-w-32 truncate pe-2 text-xs font-medium text-foreground">
               {displayName}
             </span>
-          </Link>
+          </span>
 
           <Button
             aria-busy={signOut.isPending || undefined}
-            className="hidden md:inline-flex"
+            className="hidden min-h-11 md:inline-flex"
             isDisabled={signOut.isPending}
             isPending={signOut.isPending}
             onPress={handleSignOut}
@@ -149,7 +150,7 @@ export function AppHeader() {
             {signOut.isPending ? (
               <Spinner color="current" size="sm" />
             ) : (
-              <Icon name="LogOut" size="sm" />
+              <Icon name="LogOut" size="md" />
             )}
             <span>{t('common.logout')}</span>
           </Button>
@@ -158,7 +159,7 @@ export function AppHeader() {
             aria-controls={mobileMenuId}
             aria-expanded={menuOpen}
             aria-label={menuOpen ? t('nav.close_menu') : t('nav.open_menu')}
-            className="shrink-0 md:hidden"
+            className="min-h-11 min-w-11 shrink-0 md:hidden"
             isIconOnly
             onPress={() => setOpenPath((value) => (value === pathname ? null : pathname))}
             ref={menuToggleRef}
@@ -191,13 +192,13 @@ export function AppHeader() {
         id={mobileMenuId}
       >
         {menuOpen ? (
-          <nav aria-label={t('nav.mobile_label')} className="app-shell flex flex-col gap-1 py-3">
+          <nav aria-label={t('nav.mobile_label')} className="app-shell flex flex-col gap-2 py-3">
             {NAV_ITEMS.map((item) => {
               const active = isActive(pathname, item.href)
               return (
                 <Link
                   aria-current={active ? 'page' : undefined}
-                  className={`focus-ring flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors ${
+                  className={`focus-ring flex min-h-11 items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors ${
                     active
                       ? 'bg-accent-soft text-accent-soft-foreground'
                       : 'text-muted hover:bg-surface-secondary hover:text-foreground'
@@ -213,7 +214,7 @@ export function AppHeader() {
             })}
             <Button
               aria-busy={signOut.isPending || undefined}
-              className="mt-1 justify-start"
+              className="mt-1 min-h-11 justify-start"
               fullWidth
               isDisabled={signOut.isPending}
               isPending={signOut.isPending}
