@@ -13,7 +13,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react'
-import { useForm } from 'react-hook-form'
+import { useForm, Watch } from 'react-hook-form'
 import { ControlledField } from '@/components/ui/ControlledField'
 import { Icon } from '@/components/ui/Icon'
 import { PageHeader } from '@/components/ui/PageHeader'
@@ -397,13 +397,20 @@ export function MemoryCreateView() {
       >
         <div className="grid gap-6 lg:grid-cols-[1fr_1.05fr] lg:items-start">
           <div className="flex min-w-0 flex-col gap-4">
-            <ControlledField
+            <Watch
               control={form.control}
-              isDisabled={create.isFieldsLocked}
-              isRequired
-              label={t('memories.title_label')}
               name="title"
-              placeholder={t('memories.title_placeholder')}
+              render={(title) => (
+                <ControlledField
+                  control={form.control}
+                  description={`${title.trim().length}/${memoryFormSchema.shape.title.maxLength}`}
+                  isDisabled={create.isFieldsLocked}
+                  isRequired
+                  label={t('memories.title_label')}
+                  name="title"
+                  placeholder={t('memories.title_placeholder')}
+                />
+              )}
             />
             <ControlledField
               control={form.control}
