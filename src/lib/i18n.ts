@@ -169,6 +169,7 @@ const vi = {
   'marketing.footer_support': 'Hỗ trợ',
   'marketing.footer_legal_nav': 'Liên kết pháp lý và hỗ trợ',
   'marketing.footer_social_nav': 'Mạng xã hội',
+  'marketing.footer_back_to_top': 'Về đầu trang',
 
   'legal.back': 'Về Private Nest',
 
