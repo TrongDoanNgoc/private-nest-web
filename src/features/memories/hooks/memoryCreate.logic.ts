@@ -34,8 +34,7 @@ export const memoryCreateUILabels = {
     'Ảnh đã tải lên nhưng bản nháp trình duyệt chưa cập nhật. Bạn thử lưu lại, chưa nên đổi ảnh.',
   journalPreInsert:
     'Ảnh sẵn sàng lưu nhưng bản nháp trình duyệt chưa ghi được. Bạn thử lưu lại nhé.',
-  draftCleanupFailed:
-    'Đã lưu kỷ niệm nhưng chưa dọn được bản nháp trên trình duyệt. Bạn có thể bỏ qua.',
+  draftCleanupFailed: 'Chưa dọn được bản nháp trên trình duyệt. Bạn có thể bỏ qua.',
   journalReadFailed:
     'Không đọc được bản nháp lưu trên trình duyệt. Bạn tải lại bản nháp trước khi lưu tiếp.',
   reloadJournal: 'Tải lại bản nháp',
@@ -86,6 +85,7 @@ export type CreateMemoryFormActions = {
   canCheckSaveStatus: boolean
   primarySaveKind: 'save' | 'retry_save' | 'retry_upload' | 'busy'
   alert: CreateMemoryAlert
+  cleanupWarning: boolean
   checkSaveStatusLabel: string
 }
 
@@ -430,6 +430,7 @@ export type RemovePhotoUiPatch = {
   journalReadFailed: boolean | null
   setReadFailedIssue: boolean
   clearReadFailedIssue: boolean
+  clearPhotoConflictIssue: boolean
   cleanupFailed: boolean | null
   transition: 'read_failed' | 'aborted' | 'pending' | 'saved' | 'discarded'
 }
@@ -444,6 +445,7 @@ export function removePhotoUiPatch(result: RemovePhotoResult): RemovePhotoUiPatc
         journalReadFailed: true,
         setReadFailedIssue: true,
         clearReadFailedIssue: false,
+        clearPhotoConflictIssue: false,
         cleanupFailed: null,
         transition: 'read_failed',
       }
@@ -452,6 +454,7 @@ export function removePhotoUiPatch(result: RemovePhotoResult): RemovePhotoUiPatc
         journalReadFailed: null,
         setReadFailedIssue: false,
         clearReadFailedIssue: false,
+        clearPhotoConflictIssue: false,
         cleanupFailed: null,
         transition: 'aborted',
       }
@@ -460,6 +463,7 @@ export function removePhotoUiPatch(result: RemovePhotoResult): RemovePhotoUiPatc
         journalReadFailed: false,
         setReadFailedIssue: false,
         clearReadFailedIssue: true,
+        clearPhotoConflictIssue: false,
         cleanupFailed: null,
         transition: 'pending',
       }
@@ -468,6 +472,7 @@ export function removePhotoUiPatch(result: RemovePhotoResult): RemovePhotoUiPatc
         journalReadFailed: false,
         setReadFailedIssue: false,
         clearReadFailedIssue: true,
+        clearPhotoConflictIssue: true,
         cleanupFailed: result.cleanup === 'storage_unavailable',
         transition: 'saved',
       }
@@ -476,6 +481,7 @@ export function removePhotoUiPatch(result: RemovePhotoResult): RemovePhotoUiPatc
         journalReadFailed: false,
         setReadFailedIssue: false,
         clearReadFailedIssue: true,
+        clearPhotoConflictIssue: true,
         cleanupFailed: result.cleanup === 'storage_unavailable',
         transition: 'discarded',
       }
@@ -655,6 +661,7 @@ export function resolveCreateMemoryFormActions(
       canCheckSaveStatus: false,
       primarySaveKind: 'busy',
       alert: alertFromGate(gate),
+      cleanupWarning: gate.cleanupFailed,
       checkSaveStatusLabel: memoryCreateUILabels.checkSaveStatus,
     }
   }
@@ -674,6 +681,7 @@ export function resolveCreateMemoryFormActions(
         (gate.hasRecoverySnapshot || gate.hasPendingJournal || gate.rowWriteAttempted),
       primarySaveKind: 'retry_save',
       alert,
+      cleanupWarning: gate.cleanupFailed,
       checkSaveStatusLabel,
     }
   }
@@ -694,6 +702,7 @@ export function resolveCreateMemoryFormActions(
       canCheckSaveStatus: false,
       primarySaveKind: gate.hasUploadedPath ? 'retry_save' : 'retry_upload',
       alert,
+      cleanupWarning: gate.cleanupFailed,
       checkSaveStatusLabel,
     }
   }
@@ -731,7 +740,14 @@ export function resolveCreateMemoryFormActions(
     primarySaveKind = gate.hasUploadedPath ? 'retry_save' : 'retry_upload'
   }
 
-  return { canSave, canCheckSaveStatus, primarySaveKind, alert, checkSaveStatusLabel }
+  return {
+    canSave,
+    canCheckSaveStatus,
+    primarySaveKind,
+    alert,
+    cleanupWarning: gate.cleanupFailed,
+    checkSaveStatusLabel,
+  }
 }
 
 function alertFromGate(gate: CreateMemoryFormGate): CreateMemoryAlert {
@@ -742,7 +758,11 @@ function alertFromGate(gate: CreateMemoryFormGate): CreateMemoryAlert {
   if (gate.outcomeUnknown) return { kind: 'outcome_unknown' }
   if (gate.journalMountIssue === 'expired') return { kind: 'journal_expired' }
   if (gate.journalMountIssue === 'invalid') return { kind: 'journal_invalid' }
-  if (gate.journalMountIssue === 'photo_conflict') return { kind: 'journal_photo_conflict' }
+  // The conflict instruction asks the viewer to remove the current photo. Once
+  // the photo is already discarded, the instruction is stale and misleading.
+  if (gate.journalMountIssue === 'photo_conflict' && (gate.hasFile || gate.hasUploadedPath)) {
+    return { kind: 'journal_photo_conflict' }
+  }
   if (gate.cleanupFailed) return { kind: 'cleanup_failed' }
   return { kind: 'none' }
 }

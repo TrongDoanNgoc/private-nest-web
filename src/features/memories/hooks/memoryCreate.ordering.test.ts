@@ -17,6 +17,7 @@ import {
   journalExpectationFrom,
   journalOwnerOf,
   type MemoryAttemptSnapshot,
+  memoryCreateUILabels,
   mergeReseedFromStoredJournal,
   observePhotoSelectionAuthority,
   resolveCreateMemoryFormActions,
@@ -2300,6 +2301,219 @@ test('Remove photo delete failure keeps the saved transition and warns', async (
   assert.equal(benign.cleanup, 'missing')
   assert.equal(logic.removePhotoUiPatch(benign).cleanupFailed, false)
   assert.equal(readPendingMemoryDraft(user).ok, false)
+})
+
+test('cleanup failure renders independently and a discarded photo drops the conflict instruction', async () => {
+  const journalActions = resolveCreateMemoryFormActions({
+    ...buildRecoveryFormGate({
+      hasFile: false,
+      path: 'uploads/a.jpg',
+      status: 'error',
+      outcomeUnknown: false,
+      needsStatusCheck: false,
+      rowWriteAttempted: false,
+      lookupFailedWithStoredPath: false,
+      hasRecoverySnapshot: true,
+      hasPendingJournal: true,
+    }),
+    journalStage: 'post_upload',
+    cleanupFailed: true,
+  })
+  assert.equal(journalActions.alert.kind, 'journal')
+  assert.equal(journalActions.cleanupWarning, true)
+  assert.equal(memoryCreateUILabels.draftCleanupFailed.includes('Đã lưu'), false)
+  assert.equal(memoryCreateUILabels.draftCleanupFailed.includes('bản nháp'), true)
+
+  const readActions = resolveCreateMemoryFormActions({
+    ...buildRecoveryFormGate({
+      hasFile: true,
+      path: null,
+      status: 'idle',
+      outcomeUnknown: false,
+      needsStatusCheck: false,
+      rowWriteAttempted: false,
+      lookupFailedWithStoredPath: false,
+      hasRecoverySnapshot: false,
+      hasPendingJournal: false,
+    }),
+    journalReadFailed: true,
+    journalMountIssue: 'read_failed',
+    cleanupFailed: true,
+  })
+  assert.equal(readActions.alert.kind, 'journal_read_failed')
+  assert.equal(readActions.cleanupWarning, true)
+
+  const conflictActions = resolveCreateMemoryFormActions({
+    ...buildRecoveryFormGate({
+      hasFile: true,
+      path: null,
+      status: 'idle',
+      outcomeUnknown: false,
+      needsStatusCheck: false,
+      rowWriteAttempted: false,
+      lookupFailedWithStoredPath: false,
+      hasRecoverySnapshot: false,
+      hasPendingJournal: false,
+    }),
+    journalMountIssue: 'photo_conflict',
+  })
+  assert.equal(conflictActions.alert.kind, 'journal_photo_conflict')
+
+  const logic = await import('@/features/memories/hooks/memoryCreate.logic')
+  assert.equal(typeof logic.confirmRemovePhoto, 'function')
+  assert.equal(typeof logic.removePhotoUiPatch, 'function')
+  if (!logic.confirmRemovePhoto || !logic.removePhotoUiPatch) return
+  const storage = installStorage()
+  const user = 'user-r12-cleanup'
+  const memoryId = createPhotoSelectionId()
+  const activePath = `${user}/${memoryId}-active.jpg`
+  const activeAttempt = snapshotFromPending({
+    version: 1,
+    userId: user,
+    memoryId,
+    attemptId: 'attempt-a',
+    path: activePath,
+    title: values.title,
+    caption: values.caption,
+    memoryDate: values.memoryDate,
+    firstMemory: false,
+    createdAt: Date.now(),
+  })
+  assert.equal(
+    writePendingMemoryDraft({
+      version: 1,
+      userId: user,
+      memoryId,
+      attemptId: 'attempt-a',
+      path: activePath,
+      title: values.title,
+      caption: values.caption,
+      memoryDate: values.memoryDate,
+      firstMemory: false,
+      createdAt: Date.now(),
+    }).ok,
+    true,
+  )
+  storage.failRemoves = true
+  const result = await logic.confirmRemovePhoto({
+    ownerId: user,
+    attempt: activeAttempt,
+    startedMemoryId: memoryId,
+    currentMemoryId: () => memoryId,
+    getRow: async () => null,
+    isStale: () => false,
+  })
+  assert.equal(result.kind, 'discarded')
+  if (result.kind !== 'discarded') return
+  assert.equal(result.cleanup, 'storage_unavailable')
+  const patch = logic.removePhotoUiPatch(result)
+  assert.equal(patch.transition, 'discarded')
+  assert.equal(patch.cleanupFailed, true)
+  assert.equal(patch.clearPhotoConflictIssue, true)
+
+  let mountIssue: 'photo_conflict' | null = 'photo_conflict'
+  let cleanupFailed = false
+  if (patch.clearPhotoConflictIssue && mountIssue === 'photo_conflict') mountIssue = null
+  if (patch.cleanupFailed !== null) cleanupFailed = patch.cleanupFailed
+  const discardedActions = resolveCreateMemoryFormActions({
+    ...buildRecoveryFormGate({
+      hasFile: false,
+      path: null,
+      status: 'idle',
+      outcomeUnknown: false,
+      needsStatusCheck: false,
+      rowWriteAttempted: false,
+      lookupFailedWithStoredPath: false,
+      hasRecoverySnapshot: false,
+      hasPendingJournal: false,
+    }),
+    journalMountIssue: mountIssue,
+    cleanupFailed,
+  })
+  assert.equal(discardedActions.alert.kind, 'cleanup_failed')
+  assert.equal(discardedActions.cleanupWarning, true)
+  assert.notEqual(discardedActions.alert.kind, 'journal_photo_conflict')
+  assert.equal(memoryCreateUILabels.draftCleanupFailed.includes('Đã lưu'), false)
+
+  const staleActions = resolveCreateMemoryFormActions({
+    ...buildRecoveryFormGate({
+      hasFile: false,
+      path: null,
+      status: 'idle',
+      outcomeUnknown: false,
+      needsStatusCheck: false,
+      rowWriteAttempted: false,
+      lookupFailedWithStoredPath: false,
+      hasRecoverySnapshot: false,
+      hasPendingJournal: false,
+    }),
+    journalMountIssue: 'photo_conflict',
+  })
+  assert.notEqual(staleActions.alert.kind, 'journal_photo_conflict')
+
+  const savedStorage = installStorage()
+  const savedUser = 'user-r12-saved-cleanup'
+  const savedMemoryId = createPhotoSelectionId()
+  const savedPath = `${savedUser}/${savedMemoryId}.jpg`
+  const savedAttempt = snapshotFromPending({
+    version: 1,
+    userId: savedUser,
+    memoryId: savedMemoryId,
+    attemptId: 'attempt-saved',
+    path: savedPath,
+    title: values.title,
+    caption: values.caption,
+    memoryDate: values.memoryDate,
+    firstMemory: false,
+    createdAt: Date.now(),
+  })
+  assert.equal(
+    writePendingMemoryDraft({
+      version: 1,
+      userId: savedUser,
+      memoryId: savedMemoryId,
+      attemptId: 'attempt-saved',
+      path: savedPath,
+      title: values.title,
+      caption: values.caption,
+      memoryDate: values.memoryDate,
+      firstMemory: false,
+      createdAt: Date.now(),
+    }).ok,
+    true,
+  )
+  savedStorage.failRemoves = true
+  const savedResult = await logic.confirmRemovePhoto({
+    ownerId: savedUser,
+    attempt: savedAttempt,
+    startedMemoryId: savedMemoryId,
+    currentMemoryId: () => savedMemoryId,
+    getRow: async () => memoryRow({ memoryId: savedMemoryId, path: savedPath }),
+    isStale: () => false,
+  })
+  assert.equal(savedResult.kind, 'saved')
+  if (savedResult.kind !== 'saved') return
+  assert.equal(savedResult.cleanup, 'storage_unavailable')
+  const savedPatch = logic.removePhotoUiPatch(savedResult)
+  assert.equal(savedPatch.transition, 'saved')
+  assert.equal(savedPatch.cleanupFailed, true)
+  const savedActions = resolveCreateMemoryFormActions({
+    ...buildRecoveryFormGate({
+      hasFile: false,
+      path: savedPath,
+      status: 'saved',
+      outcomeUnknown: false,
+      needsStatusCheck: false,
+      rowWriteAttempted: false,
+      lookupFailedWithStoredPath: false,
+      hasRecoverySnapshot: false,
+      hasPendingJournal: false,
+    }),
+    saved: true,
+    cleanupFailed: true,
+  })
+  assert.equal(savedActions.cleanupWarning, true)
+  assert.equal(memoryCreateUILabels.draftCleanupFailed.includes('Đã lưu'), false)
 })
 
 test('draft journal authority state and event table', async () => {

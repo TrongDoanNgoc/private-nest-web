@@ -643,7 +643,7 @@ export function MemoryCreateView() {
             </Alert>
           ) : null}
 
-          {formActions.alert.kind === 'cleanup_failed' ? (
+          {formActions.cleanupWarning ? (
             <Alert role="status" status="warning">
               <Alert.Indicator>
                 <Icon name="CircleAlert" size="sm" />

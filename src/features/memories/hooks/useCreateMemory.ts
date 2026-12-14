@@ -524,8 +524,13 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
       if (patch.journalReadFailed !== null) setJournalReadFailed(patch.journalReadFailed)
       if (patch.setReadFailedIssue) {
         setJournalMountIssue('read_failed')
-      } else if (patch.clearReadFailedIssue) {
-        setJournalMountIssue((current) => (current === 'read_failed' ? null : current))
+      } else {
+        if (patch.clearReadFailedIssue) {
+          setJournalMountIssue((current) => (current === 'read_failed' ? null : current))
+        }
+        if (patch.clearPhotoConflictIssue) {
+          setJournalMountIssue((current) => (current === 'photo_conflict' ? null : current))
+        }
       }
       if (patch.cleanupFailed !== null) setCleanupFailed(patch.cleanupFailed)
       if (patch.transition !== 'saved' && patch.transition !== 'discarded') return false
