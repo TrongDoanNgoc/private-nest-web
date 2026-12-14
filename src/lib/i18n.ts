@@ -386,6 +386,7 @@ const vi = {
   'memories.add': 'Thêm kỷ niệm',
   'memories.empty_title': 'Chưa có kỷ niệm nào',
   'memories.empty_body': 'Chọn một ảnh để lưu khoảnh khắc đầu tiên.',
+  'memories.loaded_count': 'Đã tải {count} kỷ niệm',
   'memories.filter_all': 'Tất cả',
   'memories.filter_mine': 'Của bạn',
   'memories.filter_partner': 'Của người ấy',
