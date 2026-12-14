@@ -34,8 +34,13 @@ function StoreQrCard({ store, size }: { store: 'ios' | 'android'; size: number }
   const label = store === 'ios' ? t('marketing.qr_label_ios') : t('marketing.qr_label_android')
 
   return (
-    <div className="inline-flex flex-col items-center gap-2.5 rounded-2xl border border-border bg-surface p-3.5 shadow-surface">
-      <div className="rounded-xl bg-surface p-2 ring-1 ring-border/70">
+    <a
+      className="focus-ring inline-flex flex-col items-center gap-2.5 rounded-2xl border border-border bg-surface p-3.5 shadow-surface"
+      href={value}
+      rel="noopener noreferrer"
+      target="_blank"
+    >
+      <div aria-hidden="true" className="rounded-xl bg-surface p-2 ring-1 ring-border/70">
         <QRCode
           bgColor={QR_PALETTE.bg}
           fgColor={QR_PALETTE.fg}
@@ -45,7 +50,10 @@ function StoreQrCard({ store, size }: { store: 'ios' | 'android'; size: number }
         />
       </div>
       <p className="max-w-36 text-center text-xs text-muted">{label}</p>
-    </div>
+      <span className="sr-only">
+        {store === 'ios' ? t('marketing.cta_app_store') : t('marketing.cta_play_store')}
+      </span>
+    </a>
   )
 }
 
