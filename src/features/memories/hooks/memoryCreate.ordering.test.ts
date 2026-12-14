@@ -2142,6 +2142,26 @@ test('Remove photo read failure keeps the selection and retries without side eff
   assert.equal(currentPhotoSelectionEpoch(user), epochBefore)
   assert.equal(activeAttempt.path, path)
 
+  const applyReadFailed = (current: boolean, patch: { journalReadFailed: boolean | null }) =>
+    patch.journalReadFailed ?? current
+  const applyIssue = (
+    current: string | null,
+    patch: { setReadFailedIssue: boolean; clearReadFailedIssue: boolean },
+  ) => {
+    if (patch.setReadFailedIssue) return 'read_failed'
+    if (patch.clearReadFailedIssue && current === 'read_failed') return null
+    return current
+  }
+  const failedPatch = logic.removePhotoUiPatch(failed)
+  assert.equal(failedPatch.journalReadFailed, true)
+  assert.equal(failedPatch.setReadFailedIssue, true)
+  assert.equal(failedPatch.clearReadFailedIssue, false)
+  assert.equal(failedPatch.transition, 'read_failed')
+  const journalReadFailedAfterFailure = applyReadFailed(false, failedPatch)
+  const mountIssueAfterFailure = applyIssue(null, failedPatch)
+  assert.equal(journalReadFailedAfterFailure, true)
+  assert.equal(mountIssueAfterFailure, 'read_failed')
+
   storage.failReads = false
   const intact = readPendingMemoryDraft(user)
   assert.equal(intact.ok, true)
@@ -2161,6 +2181,125 @@ test('Remove photo read failure keeps the selection and retries without side eff
   assert.notEqual(retry.kind, 'read_failed')
   assert.deepEqual(retryQueries, [memoryId])
   assert.notEqual(currentPhotoSelectionEpoch(user), epochBefore)
+
+  const retryPatch = logic.removePhotoUiPatch(retry)
+  assert.equal(retryPatch.journalReadFailed, false)
+  assert.equal(retryPatch.clearReadFailedIssue, true)
+  assert.equal(retryPatch.cleanupFailed, false)
+  assert.equal(retryPatch.transition, 'discarded')
+  assert.equal(applyReadFailed(journalReadFailedAfterFailure, retryPatch), false)
+  assert.equal(applyIssue(mountIssueAfterFailure, retryPatch), null)
+
+  // A different journal issue is not cleared by the read-retry success.
+  assert.equal(applyIssue('expired', retryPatch), 'expired')
+})
+
+test('Remove photo delete failure keeps the saved transition and warns', async () => {
+  const logic = await import('@/features/memories/hooks/memoryCreate.logic')
+  assert.equal(typeof logic.confirmRemovePhoto, 'function')
+  if (!logic.confirmRemovePhoto) return
+  const user = 'user-r11-delete-failure'
+  const storage = installStorage()
+  const memoryId = createPhotoSelectionId()
+  const activePath = `${user}/${memoryId}-active.jpg`
+  const activeAttempt = snapshotFromPending({
+    version: 1,
+    userId: user,
+    memoryId,
+    attemptId: 'attempt-a',
+    path: activePath,
+    title: values.title,
+    caption: values.caption,
+    memoryDate: values.memoryDate,
+    firstMemory: false,
+    createdAt: Date.now(),
+  })
+  const rows = new Map<string, Memory>([[memoryId, memoryRow({ memoryId, path: activePath })]])
+  assert.equal(
+    writePendingMemoryDraft({
+      version: 1,
+      userId: user,
+      memoryId,
+      attemptId: 'attempt-a',
+      path: activePath,
+      title: values.title,
+      caption: values.caption,
+      memoryDate: values.memoryDate,
+      firstMemory: false,
+      createdAt: Date.now(),
+    }).ok,
+    true,
+  )
+
+  storage.failRemoves = true
+  const queries: string[] = []
+  const result = await logic.confirmRemovePhoto({
+    ownerId: user,
+    attempt: activeAttempt,
+    startedMemoryId: memoryId,
+    currentMemoryId: () => memoryId,
+    getRow: async (rowId) => {
+      queries.push(rowId)
+      return rows.get(rowId) ?? null
+    },
+    isStale: () => false,
+  })
+
+  assert.equal(result.kind, 'saved')
+  if (result.kind !== 'saved') return
+  assert.deepEqual(queries, [memoryId])
+  assert.equal(result.cleanup, 'storage_unavailable')
+  assert.equal(typeof logic.removePhotoUiPatch, 'function')
+  if (!logic.removePhotoUiPatch) return
+  const patch = logic.removePhotoUiPatch(result)
+  assert.equal(patch.transition, 'saved')
+  assert.equal(patch.journalReadFailed, false)
+  assert.equal(patch.cleanupFailed, true)
+  assert.equal(readPendingMemoryDraft(user).ok, true)
+  assert.equal(
+    canReplaceSelectedPhoto({
+      isRunning: false,
+      isReconciling: false,
+      isCheckingStatus: false,
+      isClearing: false,
+      outcomeUnknown: false,
+      hasUploadedPath: true,
+      rowWriteAttempted: false,
+      lookupFailedWithStoredPath: false,
+      needsStatusCheck: false,
+      journalReady: true,
+      confirmedPersisted: true,
+    }),
+    true,
+  )
+
+  storage.failRemoves = false
+  const retry = await logic.confirmRemovePhoto({
+    ownerId: user,
+    attempt: activeAttempt,
+    startedMemoryId: memoryId,
+    currentMemoryId: () => memoryId,
+    getRow: async (rowId) => rows.get(rowId) ?? null,
+    isStale: () => false,
+  })
+  assert.equal(retry.kind, 'saved')
+  if (retry.kind !== 'saved') return
+  assert.equal(retry.cleanup, 'cleared')
+  assert.equal(logic.removePhotoUiPatch(retry).cleanupFailed, false)
+
+  const benign = await logic.confirmRemovePhoto({
+    ownerId: user,
+    attempt: activeAttempt,
+    startedMemoryId: memoryId,
+    currentMemoryId: () => memoryId,
+    getRow: async (rowId) => rows.get(rowId) ?? null,
+    isStale: () => false,
+  })
+  assert.equal(benign.kind, 'saved')
+  if (benign.kind !== 'saved') return
+  assert.equal(benign.cleanup, 'missing')
+  assert.equal(logic.removePhotoUiPatch(benign).cleanupFailed, false)
+  assert.equal(readPendingMemoryDraft(user).ok, false)
 })
 
 test('draft journal authority state and event table', async () => {

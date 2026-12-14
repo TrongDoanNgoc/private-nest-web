@@ -27,6 +27,7 @@ import {
   observePhotoSelectionAuthority,
   type PhotoSaveStatus,
   type RecoveryTransitionResult,
+  removePhotoUiPatch,
   resetConfirmedDraft,
   resumeDraftAfterInitialLookup,
   shouldAbortStaleClear,
@@ -491,7 +492,7 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
         // Save another always resets. The coordinator retries only the exact
         // confirmed owner; a newer same-id journal is left alone.
         const reset = resetConfirmedDraft({ ownerId, confirmed: confirmedJournalRef.current })
-        if (reset.cleanup === 'storage_unavailable') setCleanupFailed(true)
+        setCleanupFailed(reset.cleanup === 'storage_unavailable')
         confirmedJournalRef.current = null
         if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current)
         previewUrlRef.current = null
@@ -519,13 +520,15 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
         getRow: (memoryId) => getAccessibleMemory(memoryId, { viewerId: ownerId }),
         isStale,
       })
-      if (result.kind === 'read_failed') {
-        setJournalReadFailed(true)
+      const patch = removePhotoUiPatch(result)
+      if (patch.journalReadFailed !== null) setJournalReadFailed(patch.journalReadFailed)
+      if (patch.setReadFailedIssue) {
         setJournalMountIssue('read_failed')
-        return false
+      } else if (patch.clearReadFailedIssue) {
+        setJournalMountIssue((current) => (current === 'read_failed' ? null : current))
       }
-      setJournalReadFailed(false)
-      if (result.kind === 'aborted' || result.kind === 'pending') return false
+      if (patch.cleanupFailed !== null) setCleanupFailed(patch.cleanupFailed)
+      if (patch.transition !== 'saved' && patch.transition !== 'discarded') return false
       if (result.kind === 'saved') {
         confirmedJournalRef.current = result.authority
         storeAttempt(null)

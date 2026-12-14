@@ -355,21 +355,34 @@ export async function reconcileRemovePhoto(input: {
   return { target, authority, outcome }
 }
 
+export type RemovePhotoCleanup =
+  | 'cleared'
+  | 'missing'
+  | 'mismatch'
+  | 'storage_unavailable'
+  | 'skipped'
+
 export type RemovePhotoResult =
   | { kind: 'read_failed' }
   | { kind: 'aborted' }
-  | { kind: 'saved'; target: PendingMemoryDraft; authority: DraftJournalExpectation }
+  | {
+      kind: 'saved'
+      target: PendingMemoryDraft
+      authority: DraftJournalExpectation
+      cleanup: RemovePhotoCleanup
+    }
   | { kind: 'pending' }
-  | { kind: 'discarded' }
+  | { kind: 'discarded'; cleanup: RemovePhotoCleanup }
 
 function clearRemovePhotoAuthority(
   ownerId: string,
   targetMemoryId: string,
   authority: DraftJournalExpectation,
-): void {
+): RemovePhotoCleanup {
   const owner = journalOwnerOf(authority)
-  if (!owner || owner.memoryId !== targetMemoryId) return
-  removePendingMemoryDraft(ownerId, owner.memoryId, owner.attemptId)
+  if (!owner || owner.memoryId !== targetMemoryId) return 'skipped'
+  const cleared = removePendingMemoryDraft(ownerId, owner.memoryId, owner.attemptId)
+  return cleared.ok ? 'cleared' : cleared.error
 }
 
 // One production coordinator owns the Remove photo read gate, epoch transfer,
@@ -395,21 +408,82 @@ export async function confirmRemovePhoto(input: {
     getRow: input.getRow,
   })
   if (input.isStale()) return { kind: 'aborted' }
-  if (!reconciliation) return { kind: 'discarded' }
+  if (!reconciliation) return { kind: 'discarded', cleanup: 'skipped' }
 
   const { target, authority, outcome } = reconciliation
   if (outcome === 'pending') return { kind: 'pending' }
   if (outcome === 'saved') {
-    clearRemovePhotoAuthority(input.ownerId, target.memoryId, authority)
+    const cleanup = clearRemovePhotoAuthority(input.ownerId, target.memoryId, authority)
     if (input.currentMemoryId() === target.memoryId) {
-      return { kind: 'saved', target, authority }
+      return { kind: 'saved', target, authority, cleanup }
     }
-    return { kind: 'discarded' }
+    return { kind: 'discarded', cleanup }
   }
-  if (input.currentMemoryId() === target.memoryId && input.startedMemoryId === target.memoryId) {
-    clearRemovePhotoAuthority(input.ownerId, target.memoryId, authority)
+  const cleanup =
+    input.currentMemoryId() === target.memoryId && input.startedMemoryId === target.memoryId
+      ? clearRemovePhotoAuthority(input.ownerId, target.memoryId, authority)
+      : 'skipped'
+  return { kind: 'discarded', cleanup }
+}
+
+export type RemovePhotoUiPatch = {
+  journalReadFailed: boolean | null
+  setReadFailedIssue: boolean
+  clearReadFailedIssue: boolean
+  cleanupFailed: boolean | null
+  transition: 'read_failed' | 'aborted' | 'pending' | 'saved' | 'discarded'
+}
+
+// The hook consumes this patch directly. A read failure sets the warning and
+// issue; a current success clears only a read_failed issue; an aborted action
+// changes nothing. Benign cleanup results clear a stale cleanup warning.
+export function removePhotoUiPatch(result: RemovePhotoResult): RemovePhotoUiPatch {
+  switch (result.kind) {
+    case 'read_failed':
+      return {
+        journalReadFailed: true,
+        setReadFailedIssue: true,
+        clearReadFailedIssue: false,
+        cleanupFailed: null,
+        transition: 'read_failed',
+      }
+    case 'aborted':
+      return {
+        journalReadFailed: null,
+        setReadFailedIssue: false,
+        clearReadFailedIssue: false,
+        cleanupFailed: null,
+        transition: 'aborted',
+      }
+    case 'pending':
+      return {
+        journalReadFailed: false,
+        setReadFailedIssue: false,
+        clearReadFailedIssue: true,
+        cleanupFailed: null,
+        transition: 'pending',
+      }
+    case 'saved':
+      return {
+        journalReadFailed: false,
+        setReadFailedIssue: false,
+        clearReadFailedIssue: true,
+        cleanupFailed: result.cleanup === 'storage_unavailable',
+        transition: 'saved',
+      }
+    case 'discarded':
+      return {
+        journalReadFailed: false,
+        setReadFailedIssue: false,
+        clearReadFailedIssue: true,
+        cleanupFailed: result.cleanup === 'storage_unavailable',
+        transition: 'discarded',
+      }
+    default: {
+      const _exhaustive: never = result
+      return _exhaustive
+    }
   }
-  return { kind: 'discarded' }
 }
 
 export type ConfirmedResetCleanup =
