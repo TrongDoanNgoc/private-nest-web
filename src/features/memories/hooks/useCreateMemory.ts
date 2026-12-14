@@ -10,6 +10,7 @@ import {
   beginPhotoSelectionEpoch,
   buildReconcileDraft,
   canReplaceSelectedPhoto,
+  confirmRemovePhoto,
   conflictDiscardPatch,
   createPhotoSelectionId,
   currentPhotoSelectionEpoch,
@@ -26,7 +27,7 @@ import {
   observePhotoSelectionAuthority,
   type PhotoSaveStatus,
   type RecoveryTransitionResult,
-  reconcileRemovePhoto,
+  resetConfirmedDraft,
   resumeDraftAfterInitialLookup,
   shouldAbortStaleClear,
   snapshotAfterRecoveryCheck,
@@ -487,21 +488,10 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
       // A confirmed save is already durable, so "Save another" must not depend on
       // another reconcile or on the journal cleanup that already failed earlier.
       if (saved || draft?.confirmedPersisted === true) {
-        const confirmed = confirmedJournalRef.current
-        const confirmedOwner = confirmed ? journalOwnerOf(confirmed) : null
-        if (confirmed && confirmedOwner) {
-          // Retry only the exact owner confirmed with the save. The journal at
-          // reset may belong to a newer same-id attempt and must be left alone.
-          const current = interpretPendingJournalRead(readPendingMemoryDraft(ownerId))
-          const authority = journalExpectationFrom(
-            current,
-            confirmedOwner.memoryId,
-            null,
-            confirmed,
-          )
-          const owner = journalOwnerOf(authority)
-          if (owner) clearJournalIfMatched(ownerId, owner.memoryId, owner.attemptId)
-        }
+        // Save another always resets. The coordinator retries only the exact
+        // confirmed owner; a newer same-id journal is left alone.
+        const reset = resetConfirmedDraft({ ownerId, confirmed: confirmedJournalRef.current })
+        if (reset.cleanup === 'storage_unavailable') setCleanupFailed(true)
         confirmedJournalRef.current = null
         if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current)
         previewUrlRef.current = null
@@ -513,54 +503,7 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
         return true
       }
 
-      // A confirmed reset is not a new selection, so it leaves the photo epoch
-      // alone and cannot cancel an unrelated attempt's in-flight save.
-      beginPhotoSelectionEpoch(userId)
-      const journalInterpretation = interpretPendingJournalRead(readPendingMemoryDraft(ownerId))
-      const reconciliation = await reconcileRemovePhoto({
-        ownerId,
-        stored: journalInterpretation.status === 'ok' ? journalInterpretation.draft : null,
-        interpretation: journalInterpretation,
-        attempt: attemptRef.current,
-        getRow: (memoryId) => getAccessibleMemory(memoryId, { viewerId: ownerId }),
-      })
-      if (reconciliation) {
-        const { target: reconcileTarget, authority, outcome } = reconciliation
-        if (
-          shouldAbortStaleClear({
-            startedMemoryId,
-            currentMemoryId: memoryIdRef.current,
-            activityToken: clearToken,
-            currentActivityToken: activityRef.current,
-            stillOwner: stillOwner(),
-          })
-        ) {
-          return false
-        }
-        if (outcome === 'saved') {
-          if (memoryIdRef.current === reconcileTarget.memoryId) {
-            confirmedJournalRef.current = authority
-            clearAuthorityJournal(ownerId, reconcileTarget.memoryId, authority)
-            storeAttempt(null)
-            memoryIdRef.current = null
-            setFormSeed(null)
-            setSaved(true)
-            return false
-          }
-          // The journal belongs to another memory that is already saved. Drop it
-          // and keep clearing the photo the viewer is actually looking at.
-          clearAuthorityJournal(ownerId, reconcileTarget.memoryId, authority)
-        }
-        if (outcome === 'pending') return false
-        if (
-          memoryIdRef.current === reconcileTarget.memoryId &&
-          startedMemoryId === reconcileTarget.memoryId
-        ) {
-          clearAuthorityJournal(ownerId, reconcileTarget.memoryId, authority)
-        }
-      }
-
-      if (
+      const isStale = () =>
         shouldAbortStaleClear({
           startedMemoryId,
           currentMemoryId: memoryIdRef.current,
@@ -568,9 +511,30 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
           currentActivityToken: activityRef.current,
           stillOwner: stillOwner(),
         })
-      ) {
+      const result = await confirmRemovePhoto({
+        ownerId,
+        attempt: attemptRef.current,
+        startedMemoryId,
+        currentMemoryId: () => memoryIdRef.current,
+        getRow: (memoryId) => getAccessibleMemory(memoryId, { viewerId: ownerId }),
+        isStale,
+      })
+      if (result.kind === 'read_failed') {
+        setJournalReadFailed(true)
+        setJournalMountIssue('read_failed')
         return false
       }
+      setJournalReadFailed(false)
+      if (result.kind === 'aborted' || result.kind === 'pending') return false
+      if (result.kind === 'saved') {
+        confirmedJournalRef.current = result.authority
+        storeAttempt(null)
+        memoryIdRef.current = null
+        setFormSeed(null)
+        setSaved(true)
+        return false
+      }
+      if (isStale()) return false
 
       if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current)
       previewUrlRef.current = null

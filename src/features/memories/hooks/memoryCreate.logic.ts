@@ -8,6 +8,8 @@ import {
   type PendingMemoryDraft,
   queryMemoryDraftReconcile,
   type ReconcileOutcome,
+  readPendingMemoryDraft,
+  removePendingMemoryDraft,
 } from '@/features/memories/services/memoryDraft'
 import type { Memory } from '@/features/memories/types'
 import type { OperationLock } from '@/features/memories/utils/writeGuards'
@@ -351,6 +353,87 @@ export async function reconcileRemovePhoto(input: {
   const authority = journalExpectationFrom(input.interpretation, target.memoryId, input.attempt)
   const outcome = await queryMemoryDraftReconcile(target, input.getRow)
   return { target, authority, outcome }
+}
+
+export type RemovePhotoResult =
+  | { kind: 'read_failed' }
+  | { kind: 'aborted' }
+  | { kind: 'saved'; target: PendingMemoryDraft; authority: DraftJournalExpectation }
+  | { kind: 'pending' }
+  | { kind: 'discarded' }
+
+function clearRemovePhotoAuthority(
+  ownerId: string,
+  targetMemoryId: string,
+  authority: DraftJournalExpectation,
+): void {
+  const owner = journalOwnerOf(authority)
+  if (!owner || owner.memoryId !== targetMemoryId) return
+  removePendingMemoryDraft(ownerId, owner.memoryId, owner.attemptId)
+}
+
+// One production coordinator owns the Remove photo read gate, epoch transfer,
+// row query, confirmation clear and discard decision. The hook only applies the
+// returned transition, so the read-failure path cannot leak a query or a clear.
+export async function confirmRemovePhoto(input: {
+  ownerId: string
+  attempt: MemoryAttemptSnapshot | null
+  startedMemoryId: string | null
+  currentMemoryId: () => string | null
+  getRow: (memoryId: string) => Promise<Memory | null>
+  isStale: () => boolean
+}): Promise<RemovePhotoResult> {
+  const interpretation = interpretPendingJournalRead(readPendingMemoryDraft(input.ownerId))
+  if (interpretation.status === 'read_failed') return { kind: 'read_failed' }
+  beginPhotoSelectionEpoch(input.ownerId)
+
+  const reconciliation = await reconcileRemovePhoto({
+    ownerId: input.ownerId,
+    stored: interpretation.status === 'ok' ? interpretation.draft : null,
+    interpretation,
+    attempt: input.attempt,
+    getRow: input.getRow,
+  })
+  if (input.isStale()) return { kind: 'aborted' }
+  if (!reconciliation) return { kind: 'discarded' }
+
+  const { target, authority, outcome } = reconciliation
+  if (outcome === 'pending') return { kind: 'pending' }
+  if (outcome === 'saved') {
+    clearRemovePhotoAuthority(input.ownerId, target.memoryId, authority)
+    if (input.currentMemoryId() === target.memoryId) {
+      return { kind: 'saved', target, authority }
+    }
+    return { kind: 'discarded' }
+  }
+  if (input.currentMemoryId() === target.memoryId && input.startedMemoryId === target.memoryId) {
+    clearRemovePhotoAuthority(input.ownerId, target.memoryId, authority)
+  }
+  return { kind: 'discarded' }
+}
+
+export type ConfirmedResetCleanup =
+  | 'cleared'
+  | 'missing'
+  | 'mismatch'
+  | 'storage_unavailable'
+  | 'skipped'
+
+export type ConfirmedResetResult = {
+  kind: 'reset'
+  cleanup: ConfirmedResetCleanup
+}
+
+// Save another owns the confirmed cleanup and always returns a reset, even when
+// the exact-owner cleanup is missing, mismatched or storage-unavailable.
+export function resetConfirmedDraft(input: {
+  ownerId: string
+  confirmed: DraftJournalExpectation | null
+}): ConfirmedResetResult {
+  const owner = input.confirmed ? journalOwnerOf(input.confirmed) : null
+  if (!owner) return { kind: 'reset', cleanup: 'skipped' }
+  const cleared = removePendingMemoryDraft(input.ownerId, owner.memoryId, owner.attemptId)
+  return { kind: 'reset', cleanup: cleared.ok ? 'cleared' : cleared.error }
 }
 
 export function journalExpectationFrom(

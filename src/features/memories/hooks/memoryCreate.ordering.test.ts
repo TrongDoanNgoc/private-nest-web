@@ -9,6 +9,7 @@ import {
   canReplaceSelectedPhoto,
   conflictDiscardPatch,
   createPhotoSelectionId,
+  currentPhotoSelectionEpoch,
   decideJournalRecovery,
   interpretPendingJournalRead,
   isPhotoSelectionCurrent,
@@ -1953,6 +1954,213 @@ test('Remove photo with no active attempt adopts the observed journal', () => {
     kind: 'owner',
     owner: { memoryId, attemptId: 'attempt-b' },
   })
+})
+
+test('Remove photo saved confirmation and Save another reset keep a newer journal', async () => {
+  const logic = await import('@/features/memories/hooks/memoryCreate.logic')
+  assert.equal(typeof logic.confirmRemovePhoto, 'function')
+  assert.equal(typeof logic.resetConfirmedDraft, 'function')
+  if (!logic.confirmRemovePhoto || !logic.resetConfirmedDraft) return
+  const user = 'user-r10-confirm-reset'
+  const storage = installStorage()
+  const memoryId = createPhotoSelectionId()
+  const activePath = `${user}/${memoryId}-active.jpg`
+  const newerPath = `${user}/${memoryId}-newer.jpg`
+  const activeAttempt = snapshotFromPending({
+    version: 1,
+    userId: user,
+    memoryId,
+    attemptId: 'attempt-a',
+    path: activePath,
+    title: values.title,
+    caption: values.caption,
+    memoryDate: values.memoryDate,
+    firstMemory: false,
+    createdAt: Date.now(),
+  })
+  const rows = new Map<string, Memory>([[memoryId, memoryRow({ memoryId, path: activePath })]])
+  assert.equal(
+    writePendingMemoryDraft({
+      version: 1,
+      userId: user,
+      memoryId,
+      attemptId: 'attempt-a',
+      path: activePath,
+      title: values.title,
+      caption: values.caption,
+      memoryDate: values.memoryDate,
+      firstMemory: false,
+      createdAt: Date.now(),
+    }).ok,
+    true,
+  )
+
+  const queries: string[] = []
+  const confirmation = await logic.confirmRemovePhoto({
+    ownerId: user,
+    attempt: activeAttempt,
+    startedMemoryId: memoryId,
+    currentMemoryId: () => memoryId,
+    getRow: async (rowId) => {
+      queries.push(rowId)
+      return rows.get(rowId) ?? null
+    },
+    isStale: () => false,
+  })
+
+  assert.equal(confirmation.kind, 'saved')
+  if (confirmation.kind !== 'saved') return
+  assert.deepEqual(queries, [memoryId])
+  assert.deepEqual(confirmation.authority, {
+    kind: 'owner',
+    owner: { memoryId, attemptId: 'attempt-a' },
+  })
+  // The confirmation cleared its own A; the saved exit is available.
+  assert.equal(readPendingMemoryDraft(user).ok, false)
+  assert.equal(
+    canReplaceSelectedPhoto({
+      isRunning: false,
+      isReconciling: false,
+      isCheckingStatus: false,
+      isClearing: false,
+      outcomeUnknown: false,
+      hasUploadedPath: true,
+      rowWriteAttempted: false,
+      lookupFailedWithStoredPath: false,
+      needsStatusCheck: false,
+      journalReady: true,
+      confirmedPersisted: true,
+    }),
+    true,
+  )
+
+  // A newer B claims the journal after the confirmation.
+  assert.equal(
+    writePendingMemoryDraft({
+      version: 1,
+      userId: user,
+      memoryId,
+      attemptId: 'attempt-b',
+      path: newerPath,
+      title: values.title,
+      caption: values.caption,
+      memoryDate: values.memoryDate,
+      firstMemory: false,
+      createdAt: Date.now(),
+    }).ok,
+    true,
+  )
+  const reset = logic.resetConfirmedDraft({ ownerId: user, confirmed: confirmation.authority })
+  assert.equal(reset.kind, 'reset')
+  assert.notEqual(reset.cleanup, 'cleared')
+
+  const stored = readPendingMemoryDraft(user)
+  assert.equal(stored.ok, true)
+  if (!stored.ok) return
+  assert.equal(stored.draft.attemptId, 'attempt-b')
+  assert.equal(stored.draft.path, newerPath)
+
+  // The reset still proceeds when exact-owner cleanup hits a storage failure.
+  assert.equal(
+    writePendingMemoryDraft({
+      version: 1,
+      userId: user,
+      memoryId,
+      attemptId: 'attempt-a',
+      path: newerPath,
+      title: values.title,
+      caption: values.caption,
+      memoryDate: values.memoryDate,
+      firstMemory: false,
+      createdAt: Date.now(),
+    }).ok,
+    true,
+  )
+  storage.failRemoves = true
+  const failedReset = logic.resetConfirmedDraft({
+    ownerId: user,
+    confirmed: confirmation.authority,
+  })
+  assert.equal(failedReset.kind, 'reset')
+  assert.equal(failedReset.cleanup, 'storage_unavailable')
+  storage.failRemoves = false
+  assert.equal(readPendingMemoryDraft(user).ok, true)
+})
+
+test('Remove photo read failure keeps the selection and retries without side effects', async () => {
+  const logic = await import('@/features/memories/hooks/memoryCreate.logic')
+  assert.equal(typeof logic.confirmRemovePhoto, 'function')
+  if (!logic.confirmRemovePhoto) return
+  const user = 'user-r10-read-failure'
+  const storage = installStorage()
+  const memoryId = createPhotoSelectionId()
+  const path = `${user}/${memoryId}.jpg`
+  const activeAttempt = snapshotFromPending({
+    version: 1,
+    userId: user,
+    memoryId,
+    attemptId: 'attempt-a',
+    path,
+    title: values.title,
+    caption: values.caption,
+    memoryDate: values.memoryDate,
+    firstMemory: false,
+    createdAt: Date.now(),
+  })
+  assert.equal(
+    writePendingMemoryDraft({
+      version: 1,
+      userId: user,
+      memoryId,
+      attemptId: 'attempt-a',
+      path,
+      title: values.title,
+      caption: values.caption,
+      memoryDate: values.memoryDate,
+      firstMemory: false,
+      createdAt: Date.now(),
+    }).ok,
+    true,
+  )
+  const epochBefore = currentPhotoSelectionEpoch(user)
+  storage.failReads = true
+  const queries: string[] = []
+  const failed = await logic.confirmRemovePhoto({
+    ownerId: user,
+    attempt: activeAttempt,
+    startedMemoryId: memoryId,
+    currentMemoryId: () => memoryId,
+    getRow: async (rowId) => {
+      queries.push(rowId)
+      return null
+    },
+    isStale: () => false,
+  })
+
+  assert.equal(failed.kind, 'read_failed')
+  assert.deepEqual(queries, [])
+  assert.equal(currentPhotoSelectionEpoch(user), epochBefore)
+  assert.equal(activeAttempt.path, path)
+
+  storage.failReads = false
+  const intact = readPendingMemoryDraft(user)
+  assert.equal(intact.ok, true)
+
+  const retryQueries: string[] = []
+  const retry = await logic.confirmRemovePhoto({
+    ownerId: user,
+    attempt: activeAttempt,
+    startedMemoryId: memoryId,
+    currentMemoryId: () => memoryId,
+    getRow: async (rowId) => {
+      retryQueries.push(rowId)
+      return null
+    },
+    isStale: () => false,
+  })
+  assert.notEqual(retry.kind, 'read_failed')
+  assert.deepEqual(retryQueries, [memoryId])
+  assert.notEqual(currentPhotoSelectionEpoch(user), epochBefore)
 })
 
 test('draft journal authority state and event table', async () => {
