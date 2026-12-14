@@ -175,7 +175,9 @@ export function MemoryListCard({ memory, currentUserId, partnerId, href }: Memor
             ) : null}
           </div>
           <div className="flex min-w-0 flex-1 flex-col gap-2 p-4">
-            <h3 className="line-clamp-1 text-base font-semibold text-foreground">{memory.title}</h3>
+            <h3 className="text-base font-semibold text-foreground [overflow-wrap:anywhere]">
+              {memory.title}
+            </h3>
             {memory.caption ? (
               <p className="line-clamp-2 text-sm text-muted">{memory.caption}</p>
             ) : null}

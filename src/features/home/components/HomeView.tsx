@@ -171,7 +171,10 @@ export function HomeView() {
         <PageHeader
           action={
             hasPartner ? (
-              <Link className={buttonVariants({ variant: 'primary' })} href="/memories/new">
+              <Link
+                className={`${buttonVariants({ variant: 'primary' })} min-h-11`}
+                href="/memories/new"
+              >
                 <Icon name="Plus" size="md" />
                 <span>{t('home.add_memory')}</span>
               </Link>

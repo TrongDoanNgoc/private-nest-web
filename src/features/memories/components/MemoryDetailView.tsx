@@ -997,7 +997,7 @@ export function MemoryDetailView({
                 className="block h-auto max-h-full w-auto max-w-full rounded-xl object-contain"
                 isRetrying={retryMediaPending}
                 onRetry={() => retryMedia(currentMemory)}
-                placeholderClassName="w-full max-w-md rounded-2xl border border-border"
+                placeholderClassName="w-full max-w-md rounded-2xl border border-border [&_button]:min-h-11"
                 placeholderLabel={t('memories.image_locked')}
                 src={
                   mediaState.kind === 'ready' && mediaState.media === 'photo'
