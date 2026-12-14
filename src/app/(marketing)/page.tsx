@@ -37,7 +37,7 @@ export default async function LandingPage() {
     >
       {SITE_CONFIG.nav.map((item) => (
         <Link
-          className="focus-ring whitespace-nowrap rounded-sm text-sm text-muted transition-colors hover:text-foreground"
+          className="focus-ring inline-flex min-h-11 items-center whitespace-nowrap rounded-sm text-sm text-muted transition-colors hover:text-foreground"
           href={item.href}
           key={item.id}
         >

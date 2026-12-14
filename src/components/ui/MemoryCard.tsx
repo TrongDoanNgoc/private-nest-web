@@ -11,9 +11,10 @@ type MemoryCardProps = {
   currentUserId: string
   partnerId: string | null
   href?: string
+  featured?: boolean
 }
 
-export function MemoryCard({ memory, currentUserId, partnerId, href }: MemoryCardProps) {
+export function MemoryCard({ memory, currentUserId, partnerId, href, featured }: MemoryCardProps) {
   const isOwn = memory.userId === currentUserId
   const isPartner = Boolean(partnerId && memory.userId === partnerId)
   const creatorName = memory.creatorDisplayName ?? t('memories.creator_unknown')
@@ -22,6 +23,8 @@ export function MemoryCard({ memory, currentUserId, partnerId, href }: MemoryCar
     : isPartner
       ? t('memories.shared_by_partner')
       : t('memories.shared_by', { name: creatorName })
+  const dateLabel = formatDate(memory.memoryDate ?? memory.createdAt)
+  const memoryLabel = [memory.title.trim(), shareLabel, dateLabel].filter(Boolean).join(', ')
   const placeholderLabel =
     memory.photoPath || memory.posterPath
       ? t('memories.image_locked')
@@ -29,15 +32,16 @@ export function MemoryCard({ memory, currentUserId, partnerId, href }: MemoryCar
 
   return (
     <Link
-      aria-label={`${t('memories.open')}: ${memory.title}`}
+      aria-label={`${t('memories.open')}: ${memoryLabel}`}
       className="focus-ring group block min-w-0 rounded-3xl"
+      data-featured={featured || undefined}
       href={href ?? `/memories/${memory.id}`}
     >
-      <Card className="h-full gap-0 overflow-hidden p-0 transition-transform duration-200 group-hover:-translate-y-0.5">
+      <Card className="h-full gap-0 overflow-hidden p-0 transition-transform duration-200 motion-safe:group-hover:-translate-y-0.5">
         <div className="relative aspect-4/3 w-full overflow-hidden bg-surface-secondary">
           <MemoryImage
             alt={memory.title}
-            className="size-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
+            className="size-full object-cover transition-transform duration-300 motion-safe:group-hover:scale-[1.02]"
             placeholderClassName="size-full"
             placeholderLabel={placeholderLabel}
             src={memory.imageUrl ?? memory.posterUrl}
@@ -49,14 +53,16 @@ export function MemoryCard({ memory, currentUserId, partnerId, href }: MemoryCar
           ) : null}
         </div>
         <div className="flex min-w-0 flex-1 flex-col gap-2 p-4">
-          <h3 className="line-clamp-1 text-base font-semibold text-foreground">{memory.title}</h3>
+          <h3 className="text-base font-semibold text-foreground [overflow-wrap:anywhere]">
+            {memory.title}
+          </h3>
           {memory.caption ? (
             <p className="line-clamp-2 text-sm text-muted">{memory.caption}</p>
           ) : null}
           <div className="mt-auto flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 pt-1 text-xs text-muted">
             <span className="inline-flex items-center gap-1">
               <Icon name="Calendar" size="sm" />
-              <span>{formatDate(memory.memoryDate ?? memory.createdAt)}</span>
+              <span>{dateLabel}</span>
             </span>
             <span aria-hidden="true">·</span>
             <span className="min-w-0 truncate">{creatorName}</span>
