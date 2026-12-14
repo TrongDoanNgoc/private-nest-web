@@ -50,6 +50,8 @@ export function AppHeader() {
   }
 
   const menuOpen = openPath === pathname
+  if (openPath !== null && !menuOpen) setOpenPath(null)
+
   const displayName = profile?.fullName ?? email ?? t('common.you')
   const currentItem = NAV_ITEMS.find((item) => isActive(pathname, item.href))
 
