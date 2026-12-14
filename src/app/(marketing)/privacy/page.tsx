@@ -4,6 +4,7 @@ import { LegalPageShell } from '@/components/marketing/LegalPageShell'
 import { t } from '@/lib/i18n'
 import { SITE_CONFIG } from '@/lib/marketing/config'
 import { buildMarketingMetadata } from '@/lib/marketing/seo'
+import { PrivacyTopicLinks } from './PrivacyTopicLinks'
 
 export function generateMetadata(): Metadata {
   return buildMarketingMetadata({
@@ -19,7 +20,7 @@ export default function PrivacyPage() {
   return (
     <LegalPageShell title={t('privacy.title')}>
       <p>{t('privacy.intro')}</p>
-      <nav aria-label={t('privacy.title')} className="flex flex-wrap gap-x-4 gap-y-1">
+      <PrivacyTopicLinks label={t('privacy.title')}>
         {topics.map((topic) => (
           <a
             className="focus-ring rounded-xs py-1 text-sm font-medium text-link underline underline-offset-4"
@@ -29,10 +30,15 @@ export default function PrivacyPage() {
             {t(`privacy.${topic}_label`)}
           </a>
         ))}
-      </nav>
+      </PrivacyTopicLinks>
       {topics.map((topic) => (
         <section key={topic}>
-          <h2 className="scroll-mt-20 font-semibold text-foreground" id={topic} tabIndex={-1}>
+          <h2
+            className="scroll-mt-20 font-semibold text-foreground"
+            data-privacy-topic=""
+            id={topic}
+            tabIndex={-1}
+          >
             {t(`privacy.${topic}_label`)}
           </h2>
           <p>{t(`privacy.${topic}_body`)}</p>
