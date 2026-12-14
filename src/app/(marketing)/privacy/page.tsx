@@ -13,34 +13,31 @@ export function generateMetadata(): Metadata {
   })
 }
 
+const topics = ['collect', 'location', 'ai', 'media', 'biometric', 'storage'] as const
+
 export default function PrivacyPage() {
   return (
     <LegalPageShell title={t('privacy.title')}>
       <p>{t('privacy.intro')}</p>
-      <p>
-        <strong className="text-foreground">{t('privacy.collect_label')}: </strong>
-        {t('privacy.collect_body')}
-      </p>
-      <p>
-        <strong className="text-foreground">{t('privacy.location_label')}: </strong>
-        {t('privacy.location_body')}
-      </p>
-      <p>
-        <strong className="text-foreground">{t('privacy.ai_label')}: </strong>
-        {t('privacy.ai_body')}
-      </p>
-      <p>
-        <strong className="text-foreground">{t('privacy.media_label')}: </strong>
-        {t('privacy.media_body')}
-      </p>
-      <p>
-        <strong className="text-foreground">{t('privacy.biometric_label')}: </strong>
-        {t('privacy.biometric_body')}
-      </p>
-      <p>
-        <strong className="text-foreground">{t('privacy.storage_label')}: </strong>
-        {t('privacy.storage_body')}
-      </p>
+      <nav aria-label={t('privacy.title')} className="flex flex-wrap gap-x-4 gap-y-1">
+        {topics.map((topic) => (
+          <a
+            className="focus-ring rounded-xs py-1 text-sm font-medium text-link underline underline-offset-4"
+            href={`#${topic}`}
+            key={topic}
+          >
+            {t(`privacy.${topic}_label`)}
+          </a>
+        ))}
+      </nav>
+      {topics.map((topic) => (
+        <section key={topic}>
+          <h2 className="scroll-mt-20 font-semibold text-foreground" id={topic} tabIndex={-1}>
+            {t(`privacy.${topic}_label`)}
+          </h2>
+          <p>{t(`privacy.${topic}_body`)}</p>
+        </section>
+      ))}
       <p>
         {t('privacy.contact_before')}{' '}
         <Link
