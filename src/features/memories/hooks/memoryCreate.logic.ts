@@ -1,13 +1,15 @@
 import type { MemoryFormValues } from '@/features/memories/schema'
-import type {
-  AttemptMemoryDraftSaveResult,
-  DraftJournalExpectation,
-  DraftJournalOwner,
-  DraftJournalStage,
-  LoadPendingDraftResult,
-  PendingMemoryDraft,
-  ReconcileOutcome,
+import {
+  type AttemptMemoryDraftSaveResult,
+  type DraftJournalExpectation,
+  type DraftJournalOwner,
+  type DraftJournalStage,
+  type LoadPendingDraftResult,
+  type PendingMemoryDraft,
+  queryMemoryDraftReconcile,
+  type ReconcileOutcome,
 } from '@/features/memories/services/memoryDraft'
+import type { Memory } from '@/features/memories/types'
 import type { OperationLock } from '@/features/memories/utils/writeGuards'
 
 export type PhotoSaveStatus = 'idle' | 'uploading' | 'uploaded' | 'saving' | 'saved' | 'error'
@@ -296,25 +298,59 @@ export function buildRecoveryFormGate(input: {
   }
 }
 
+function journalMatchesAttempt(
+  stored: PendingMemoryDraft,
+  attempt: MemoryAttemptSnapshot,
+): boolean {
+  const journal = attempt.journal
+  if (journal.kind !== 'owner') return false
+  return stored.memoryId === attempt.memoryId && stored.attemptId === journal.owner.attemptId
+}
+
 export function buildReconcileDraft(
   userId: string,
   stored: PendingMemoryDraft | null,
   attempt: MemoryAttemptSnapshot | null,
 ): PendingMemoryDraft | null {
   if (attempt) {
+    // The active attempt owns the tuple. A stored journal only contributes a path
+    // when it is that exact attempt's journal, never a newer same-id attempt's.
+    const sameAttempt = stored !== null && journalMatchesAttempt(stored, attempt)
     return {
       version: 1,
       userId,
       memoryId: attempt.memoryId,
-      path: mergeRecoveryPath(stored?.path ?? null, attempt.path),
+      path: mergeRecoveryPath(sameAttempt ? stored.path : null, attempt.path),
       title: attempt.payload.title,
       caption: attempt.payload.caption,
       memoryDate: attempt.payload.memoryDate,
       firstMemory: attempt.firstMemory,
-      createdAt: stored?.createdAt ?? Date.now(),
+      createdAt: sameAttempt ? stored.createdAt : Date.now(),
     }
   }
   return stored
+}
+
+export type RemovePhotoReconciliation = {
+  target: PendingMemoryDraft
+  authority: DraftJournalExpectation
+  outcome: ReconcileOutcome
+}
+
+// Remove photo reconciles the active tuple and keeps its journal authority. Only
+// a form with no active attempt may adopt the journal it observes.
+export async function reconcileRemovePhoto(input: {
+  ownerId: string
+  stored: PendingMemoryDraft | null
+  interpretation: JournalReadInterpretation
+  attempt: MemoryAttemptSnapshot | null
+  getRow: (memoryId: string) => Promise<Memory | null>
+}): Promise<RemovePhotoReconciliation | null> {
+  const target = buildReconcileDraft(input.ownerId, input.stored, input.attempt)
+  if (!target) return null
+  const authority = journalExpectationFrom(input.interpretation, target.memoryId, input.attempt)
+  const outcome = await queryMemoryDraftReconcile(target, input.getRow)
+  return { target, authority, outcome }
 }
 
 export function journalExpectationFrom(

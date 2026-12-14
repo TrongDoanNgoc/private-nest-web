@@ -15,6 +15,7 @@ import {
   isSelectionAttemptCurrent,
   journalExpectationFrom,
   journalOwnerOf,
+  type MemoryAttemptSnapshot,
   mergeReseedFromStoredJournal,
   observePhotoSelectionAuthority,
   resolveCreateMemoryFormActions,
@@ -1849,6 +1850,351 @@ test('Save another proceeds when the confirmed cleanup storage fails', () => {
 
   storage.failRemoves = false
   assert.equal(readPendingMemoryDraft(user).ok, true)
+})
+
+test('Remove photo reconciles the active tuple and leaves a newer journal intact', async () => {
+  const user = 'user-r9-remove-photo'
+  installStorage()
+  const memoryId = createPhotoSelectionId()
+  const newerPath = `${user}/${memoryId}-newer.jpg`
+  const activeAttempt = snapshotFromPending({
+    version: 1,
+    userId: user,
+    memoryId,
+    attemptId: 'attempt-a',
+    path: null,
+    title: values.title,
+    caption: values.caption,
+    memoryDate: values.memoryDate,
+    firstMemory: false,
+    createdAt: Date.now(),
+  })
+
+  assert.equal(
+    writePendingMemoryDraft({
+      version: 1,
+      userId: user,
+      memoryId,
+      attemptId: 'attempt-b',
+      path: newerPath,
+      title: values.title,
+      caption: values.caption,
+      memoryDate: values.memoryDate,
+      firstMemory: false,
+      createdAt: Date.now(),
+    }).ok,
+    true,
+  )
+  const stored = readPendingMemoryDraft(user)
+  assert.equal(stored.ok, true)
+  if (!stored.ok) return
+  const interpretation = interpretPendingJournalRead(stored)
+
+  // The active A is pathless; B's path must not rebind the target.
+  const target = buildReconcileDraft(user, stored.draft, activeAttempt)
+  assert.ok(target)
+  assert.equal(target.path, null)
+
+  const logic = await import('@/features/memories/hooks/memoryCreate.logic')
+  assert.equal(typeof logic.reconcileRemovePhoto, 'function')
+  const reconciliation = await logic.reconcileRemovePhoto({
+    ownerId: user,
+    stored: stored.draft,
+    interpretation,
+    attempt: activeAttempt,
+    getRow: async () => null,
+  })
+  assert.ok(reconciliation)
+  if (!reconciliation) return
+  assert.equal(reconciliation.target.path, null)
+  assert.deepEqual(reconciliation.authority, {
+    kind: 'owner',
+    owner: { memoryId, attemptId: 'attempt-a' },
+  })
+  assert.equal(reconciliation.outcome, 'missing')
+
+  const owner = journalOwnerOf(reconciliation.authority)
+  if (owner) removePendingMemoryDraft(user, memoryId, owner.attemptId)
+
+  const after = readPendingMemoryDraft(user)
+  assert.equal(after.ok, true)
+  if (!after.ok) return
+  assert.equal(after.draft.attemptId, 'attempt-b')
+  assert.equal(after.draft.path, newerPath)
+})
+
+test('Remove photo with no active attempt adopts the observed journal', () => {
+  const user = 'user-r9-no-attempt'
+  installStorage()
+  const memoryId = createPhotoSelectionId()
+  const path = `${user}/${memoryId}.jpg`
+  assert.equal(
+    writePendingMemoryDraft({
+      version: 1,
+      userId: user,
+      memoryId,
+      attemptId: 'attempt-b',
+      path,
+      title: values.title,
+      caption: values.caption,
+      memoryDate: values.memoryDate,
+      firstMemory: false,
+      createdAt: Date.now(),
+    }).ok,
+    true,
+  )
+  const stored = readPendingMemoryDraft(user)
+  assert.equal(stored.ok, true)
+  if (!stored.ok) return
+  const interpretation = interpretPendingJournalRead(stored)
+  const target = buildReconcileDraft(user, stored.draft, null)
+  assert.equal(target?.path, path)
+  assert.deepEqual(journalExpectationFrom(interpretation, memoryId, null), {
+    kind: 'owner',
+    owner: { memoryId, attemptId: 'attempt-b' },
+  })
+})
+
+test('draft journal authority state and event table', async () => {
+  const { reconcileRemovePhoto } = await import('@/features/memories/hooks/memoryCreate.logic')
+  const tableUserId = 'user-r9-table'
+  const tableMemoryId = 'memory-r9-table'
+  const tableA: PendingMemoryDraft = {
+    version: 1,
+    userId: tableUserId,
+    memoryId: tableMemoryId,
+    attemptId: 'attempt-a',
+    path: 'uploads/a.jpg',
+    title: values.title,
+    caption: values.caption,
+    memoryDate: values.memoryDate,
+    firstMemory: false,
+    createdAt: Date.now(),
+  }
+  const tableB: PendingMemoryDraft = {
+    ...tableA,
+    attemptId: 'attempt-b',
+    path: 'uploads/b.jpg',
+  }
+  const pathlessA: PendingMemoryDraft = { ...tableA, path: null }
+  const attemptA = snapshotFromPending(tableA)
+  const pathlessAttempt = snapshotFromPending(pathlessA)
+  const absentAttempt: MemoryAttemptSnapshot = {
+    memoryId: tableMemoryId,
+    path: null,
+    payload: values,
+    firstMemory: false,
+    rowWriteAttempted: false,
+    journal: { kind: 'absent' },
+  }
+  const interpA = interpretPendingJournalRead({ ok: true, draft: tableA })
+  const interpB = interpretPendingJournalRead({ ok: true, draft: tableB })
+  const interpMissing = interpretPendingJournalRead({ ok: false, reason: 'missing' })
+  const ownerA = {
+    kind: 'owner' as const,
+    owner: { memoryId: tableMemoryId, attemptId: 'attempt-a' },
+  }
+  const ownerB = {
+    kind: 'owner' as const,
+    owner: { memoryId: tableMemoryId, attemptId: 'attempt-b' },
+  }
+  const absent = { kind: 'absent' as const }
+  const confirmedA = ownerA
+  const confirmedAbsent = absent
+  const confirmedUnreadable = { kind: 'unreadable' as const }
+
+  type TableCell = {
+    state: string
+    event: string
+    check?: () => void | Promise<void>
+    blocked?: string
+  }
+  const cells: TableCell[] = []
+  const covered = (state: string, event: string, check: () => void | Promise<void>) => {
+    cells.push({ state, event, check })
+  }
+  const blocked = (state: string, event: string, reason: string) => {
+    cells.push({ state, event, blocked: reason })
+  }
+  const gate = (saved: boolean, hasFile: boolean) =>
+    resolveCreateMemoryFormActions({
+      ...buildRecoveryFormGate({
+        hasFile,
+        path: null,
+        status: 'error',
+        outcomeUnknown: false,
+        needsStatusCheck: false,
+        rowWriteAttempted: false,
+        lookupFailedWithStoredPath: false,
+        hasRecoverySnapshot: false,
+        hasPendingJournal: false,
+      }),
+      saved,
+    })
+
+  // Observed owner A.
+  covered('Observed owner A', 'Save', () =>
+    assert.deepEqual(journalExpectationFrom(interpA, tableMemoryId, attemptA), ownerA),
+  )
+  covered('Observed owner A', 'Check status', () =>
+    assert.deepEqual(journalExpectationFrom(interpA, tableMemoryId, attemptA), ownerA),
+  )
+  covered('Observed owner A', 'Remount', () =>
+    assert.deepEqual(snapshotFromPending(tableA).journal, ownerA),
+  )
+  blocked('Observed owner A', 'Sign-out', 'local form state only; storage authority is untouched')
+  covered('Observed owner A', 'Retry Save', () =>
+    assert.deepEqual(journalExpectationFrom(interpA, tableMemoryId, attemptA), ownerA),
+  )
+  covered('Observed owner A', 'Remove photo', async () => {
+    const reconciliation = await reconcileRemovePhoto({
+      ownerId: tableUserId,
+      stored: tableA,
+      interpretation: interpA,
+      attempt: attemptA,
+      getRow: async () => null,
+    })
+    assert.deepEqual(reconciliation?.authority, ownerA)
+    assert.equal(reconciliation?.outcome, 'missing')
+  })
+  blocked('Observed owner A', 'Save another', 'not confirmed; the saved exit is not shown')
+
+  // New attempt owns B.
+  covered('New attempt owns B', 'Save', () =>
+    assert.deepEqual(journalExpectationFrom(interpB, tableMemoryId, null), ownerB),
+  )
+  blocked('New attempt owns B', 'Check status', 'operation lock is held by the in-flight B save')
+  covered('New attempt owns B', 'Remount', () =>
+    assert.deepEqual(snapshotFromPending(tableB).journal, ownerB),
+  )
+  blocked('New attempt owns B', 'Sign-out', 'local form state only; B keeps its journal')
+  covered('New attempt owns B', 'Retry Save', () =>
+    assert.deepEqual(journalExpectationFrom(interpB, tableMemoryId, null), ownerB),
+  )
+  blocked('New attempt owns B', 'Remove photo', 'operation lock is held by the in-flight B save')
+  blocked('New attempt owns B', 'Save another', 'not confirmed; the saved exit is not shown')
+
+  // Expected absence.
+  covered('Expected absence', 'Save', () =>
+    assert.deepEqual(journalExpectationFrom(interpMissing, tableMemoryId, absentAttempt), absent),
+  )
+  covered('Expected absence', 'Check status', () =>
+    assert.deepEqual(journalExpectationFrom(interpMissing, tableMemoryId, absentAttempt), absent),
+  )
+  covered('Expected absence', 'Remount', () =>
+    assert.equal(
+      decideJournalRecovery({
+        mode: 'mount',
+        interpretation: interpMissing,
+        attempt: null,
+        hasLocalFile: false,
+      }).kind,
+      'proceed',
+    ),
+  )
+  blocked('Expected absence', 'Sign-out', 'local form state only; storage authority is untouched')
+  covered('Expected absence', 'Retry Save', () =>
+    assert.deepEqual(journalExpectationFrom(interpMissing, tableMemoryId, absentAttempt), absent),
+  )
+  covered('Expected absence', 'Remove photo', async () => {
+    const reconciliation = await reconcileRemovePhoto({
+      ownerId: tableUserId,
+      stored: null,
+      interpretation: interpMissing,
+      attempt: absentAttempt,
+      getRow: async () => null,
+    })
+    assert.deepEqual(reconciliation?.authority, absent)
+    assert.equal(journalOwnerOf(reconciliation?.authority ?? absent), null)
+  })
+  blocked('Expected absence', 'Save another', 'not confirmed; the saved exit is not shown')
+
+  // Superseded A, B exists.
+  covered('Superseded A, B exists', 'Save', () =>
+    assert.deepEqual(journalExpectationFrom(interpB, tableMemoryId, attemptA), ownerA),
+  )
+  covered('Superseded A, B exists', 'Check status', () =>
+    assert.deepEqual(journalExpectationFrom(interpB, tableMemoryId, attemptA), ownerA),
+  )
+  covered('Superseded A, B exists', 'Remount', () =>
+    assert.deepEqual(snapshotFromPending(tableB).journal, ownerB),
+  )
+  blocked('Superseded A, B exists', 'Sign-out', 'local form state only; B keeps its journal')
+  covered('Superseded A, B exists', 'Retry Save', () =>
+    assert.deepEqual(journalExpectationFrom(interpB, tableMemoryId, attemptA), ownerA),
+  )
+  covered('Superseded A, B exists', 'Remove photo', async () => {
+    const target = buildReconcileDraft(tableUserId, tableB, pathlessAttempt)
+    assert.equal(target?.path, null)
+    const reconciliation = await reconcileRemovePhoto({
+      ownerId: tableUserId,
+      stored: tableB,
+      interpretation: interpB,
+      attempt: pathlessAttempt,
+      getRow: async () => null,
+    })
+    assert.deepEqual(reconciliation?.authority, ownerA)
+  })
+  blocked('Superseded A, B exists', 'Save another', 'no row is confirmed yet')
+
+  // Confirmed saved with A, absent or unreadable authority.
+  covered('Confirmed saved', 'Save', () => assert.equal(gate(true, true).canSave, false))
+  covered('Confirmed saved', 'Check status', () =>
+    assert.equal(gate(true, false).canCheckSaveStatus, false),
+  )
+  covered('Confirmed saved', 'Remount', () =>
+    assert.deepEqual(snapshotFromPending(tableB).journal, ownerB),
+  )
+  blocked('Confirmed saved', 'Sign-out', 'local form state only; storage authority is untouched')
+  covered('Confirmed saved', 'Retry Save', () => assert.equal(gate(true, true).canSave, false))
+  covered('Confirmed saved', 'Remove photo', () => {
+    assert.deepEqual(journalExpectationFrom(interpB, tableMemoryId, null, confirmedA), ownerA)
+    assert.equal(
+      journalOwnerOf(journalExpectationFrom(interpB, tableMemoryId, null, confirmedAbsent)),
+      null,
+    )
+    assert.equal(
+      journalOwnerOf(journalExpectationFrom(interpB, tableMemoryId, null, confirmedUnreadable)),
+      null,
+    )
+  })
+  covered('Confirmed saved', 'Save another', () =>
+    assert.deepEqual(journalExpectationFrom(interpB, tableMemoryId, null, confirmedA), ownerA),
+  )
+
+  // Conflict discarded.
+  covered('Conflict discarded', 'Save', () => {
+    assert.equal(conflictDiscardPatch().path, null)
+    assert.equal(gate(false, true).canSave, true)
+    assert.equal(gate(false, false).canSave, false)
+  })
+  covered('Conflict discarded', 'Check status', () =>
+    assert.equal(gate(false, false).canCheckSaveStatus, false),
+  )
+  covered('Conflict discarded', 'Remount', () =>
+    assert.deepEqual(snapshotFromPending(tableB).journal, ownerB),
+  )
+  blocked('Conflict discarded', 'Sign-out', 'local form state only; storage authority is untouched')
+  covered('Conflict discarded', 'Retry Save', () => {
+    assert.equal(conflictDiscardPatch().path, null)
+    assert.equal(gate(false, true).canSave, true)
+  })
+  covered('Conflict discarded', 'Remove photo', () => {
+    assert.equal(conflictDiscardPatch().path, null)
+    assert.equal(journalOwnerOf({ kind: 'absent' }), null)
+  })
+  blocked('Conflict discarded', 'Save another', 'not confirmed; the saved exit is not shown')
+
+  assert.equal(cells.length, 42)
+  const blockedCells = cells.filter((cell) => cell.blocked !== undefined)
+  const coveredCells = cells.filter((cell) => cell.blocked === undefined)
+  for (const cell of coveredCells) {
+    assert.ok(cell.check, `${cell.state}/${cell.event} has no check`)
+    await cell.check?.()
+  }
+  console.log(
+    `[journal-authority-table] covered=${coveredCells.length} blocked=${blockedCells.length} total=${cells.length}`,
+  )
 })
 
 test('an old successful insert cannot clear a newer same-id attempt journal', async () => {

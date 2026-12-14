@@ -26,6 +26,7 @@ import {
   observePhotoSelectionAuthority,
   type PhotoSaveStatus,
   type RecoveryTransitionResult,
+  reconcileRemovePhoto,
   resumeDraftAfterInitialLookup,
   shouldAbortStaleClear,
   snapshotAfterRecoveryCheck,
@@ -79,8 +80,6 @@ type CreatorSnapshot = {
   fullName: string | null
   avatarUrl: string | null
 }
-
-type ObservedJournalOwner = { known: false } | { known: true; attemptId?: string }
 
 function markFirstMemorySaved(userId: string): boolean {
   try {
@@ -202,24 +201,6 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
       setCleanupFailed(true)
     }
     return false
-  }
-
-  // A stored journal only names an owner for the memory being reconciled.
-  function journalAttemptFor(
-    memoryId: string,
-    stored: PendingMemoryDraft | null,
-  ): ObservedJournalOwner {
-    if (!stored || stored.memoryId !== memoryId) return { known: false }
-    return { known: true, attemptId: stored.attemptId }
-  }
-
-  function clearObservedJournal(
-    ownerId: string,
-    memoryId: string,
-    observed: ObservedJournalOwner,
-  ): boolean {
-    if (!observed.known) return false
-    return clearJournalIfMatched(ownerId, memoryId, observed.attemptId)
   }
 
   function clearResultJournal(ownerId: string, result: AttemptMemoryDraftSaveResult): void {
@@ -491,11 +472,6 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
     return true
   }
 
-  function readStoredDraft(): PendingMemoryDraft | null {
-    const stored = readPendingMemoryDraft(userId)
-    return stored.ok ? stored.draft : null
-  }
-
   async function clearDraft(): Promise<boolean> {
     const lock = operationLock.current
     if (!replaceGate() || !acquireExclusiveOperation(lock)) return false
@@ -540,16 +516,16 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
       // A confirmed reset is not a new selection, so it leaves the photo epoch
       // alone and cannot cancel an unrelated attempt's in-flight save.
       beginPhotoSelectionEpoch(userId)
-      const storedDraft = readStoredDraft()
-      const reconcileTarget = buildReconcileDraft(ownerId, storedDraft, attemptRef.current)
-      const targetOwner: ObservedJournalOwner =
-        reconcileTarget === null
-          ? { known: false }
-          : journalAttemptFor(reconcileTarget.memoryId, storedDraft)
-      if (reconcileTarget) {
-        const outcome = await queryMemoryDraftReconcile(reconcileTarget, (memoryId) =>
-          getAccessibleMemory(memoryId, { viewerId: ownerId }),
-        )
+      const journalInterpretation = interpretPendingJournalRead(readPendingMemoryDraft(ownerId))
+      const reconciliation = await reconcileRemovePhoto({
+        ownerId,
+        stored: journalInterpretation.status === 'ok' ? journalInterpretation.draft : null,
+        interpretation: journalInterpretation,
+        attempt: attemptRef.current,
+        getRow: (memoryId) => getAccessibleMemory(memoryId, { viewerId: ownerId }),
+      })
+      if (reconciliation) {
+        const { target: reconcileTarget, authority, outcome } = reconciliation
         if (
           shouldAbortStaleClear({
             startedMemoryId,
@@ -563,13 +539,8 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
         }
         if (outcome === 'saved') {
           if (memoryIdRef.current === reconcileTarget.memoryId) {
-            confirmedJournalRef.current = targetOwner.known
-              ? {
-                  kind: 'owner',
-                  owner: { memoryId: reconcileTarget.memoryId, attemptId: targetOwner.attemptId },
-                }
-              : { kind: 'absent' }
-            clearObservedJournal(ownerId, reconcileTarget.memoryId, targetOwner)
+            confirmedJournalRef.current = authority
+            clearAuthorityJournal(ownerId, reconcileTarget.memoryId, authority)
             storeAttempt(null)
             memoryIdRef.current = null
             setFormSeed(null)
@@ -578,14 +549,14 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
           }
           // The journal belongs to another memory that is already saved. Drop it
           // and keep clearing the photo the viewer is actually looking at.
-          clearObservedJournal(ownerId, reconcileTarget.memoryId, targetOwner)
+          clearAuthorityJournal(ownerId, reconcileTarget.memoryId, authority)
         }
         if (outcome === 'pending') return false
         if (
           memoryIdRef.current === reconcileTarget.memoryId &&
           startedMemoryId === reconcileTarget.memoryId
         ) {
-          clearObservedJournal(ownerId, reconcileTarget.memoryId, targetOwner)
+          clearAuthorityJournal(ownerId, reconcileTarget.memoryId, authority)
         }
       }
 
