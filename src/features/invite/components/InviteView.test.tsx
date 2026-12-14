@@ -21,12 +21,18 @@ test('the invite offers Retry during auth failure and login after a confirmed mi
     canShowIdentity: false,
     inviterRoleReady: true,
   })
-  function renderInvite() {
-    return renderToStaticMarkup(
-      <QueryClientProvider client={cache}>
-        <InviteView token={token} />
-      </QueryClientProvider>,
-    )
+  function renderInviteOnServer() {
+    const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window')
+    if (previousWindow) Object.defineProperty(globalThis, 'window', { value: undefined })
+    try {
+      return renderToStaticMarkup(
+        <QueryClientProvider client={cache}>
+          <InviteView token={token} />
+        </QueryClientProvider>,
+      )
+    } finally {
+      if (previousWindow) Object.defineProperty(globalThis, 'window', previousWindow)
+    }
   }
   function verify(error: AuthRetryableFetchError | AuthSessionMissingError) {
     return cache.fetchQuery({
@@ -37,12 +43,12 @@ test('the invite offers Retry during auth failure and login after a confirmed mi
 
   try {
     await assert.rejects(verify(new AuthRetryableFetchError('Failed to fetch', 0)))
-    const unverified = renderInvite()
+    const unverified = renderInviteOnServer()
     assert.ok(unverified.includes(t('states.retry')))
     assert.doesNotMatch(unverified, /href="\/login/)
 
     await verify(new AuthSessionMissingError())
-    const guest = renderInvite()
+    const guest = renderInviteOnServer()
     assert.ok(guest.includes(t('invite.login_to_accept')))
     const loginHref = guest.match(/href="(\/login\?next=[^"]+)"/)?.[1]
     assert.ok(loginHref)
