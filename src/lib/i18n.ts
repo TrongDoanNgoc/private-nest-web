@@ -140,6 +140,8 @@ const vi = {
 
   'marketing.faq_subtitle': 'Câu hỏi',
   'marketing.faq_title': 'Câu hỏi thường gặp',
+  'marketing.faq_expand_all': 'Mở tất cả',
+  'marketing.faq_collapse_all': 'Thu gọn tất cả',
   'marketing.faq_1_q': 'Private Nest là gì?',
   'marketing.faq_1_a':
     'App cho hai bạn: không gian Crush, kỷ niệm, tủ đồ và gợi ý trang phục theo thời tiết. Có trên App Store và CH Play.',
