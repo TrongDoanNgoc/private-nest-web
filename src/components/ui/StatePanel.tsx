@@ -15,7 +15,7 @@ export function StatePanel({ status, title, description, action, onRetry }: Stat
   if (status === 'loading') {
     return (
       <div className="card-soft flex flex-col items-center gap-3 px-6 py-12 text-center">
-        <Spinner size="lg" />
+        <Spinner aria-hidden="true" size="lg" />
         <div aria-live="polite" className="flex flex-col items-center gap-3" role="status">
           <p className="text-sm text-muted">{t('states.loading')}</p>
           {description ? <p className="max-w-md text-sm text-muted">{description}</p> : null}
