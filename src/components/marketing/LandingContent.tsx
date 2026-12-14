@@ -50,11 +50,15 @@ function SectionFrame({
   )
 }
 
-function WebCtaRow({ authed }: { authed: boolean }) {
+function WebCtaRow({ authed, className }: { authed: boolean; className?: string }) {
   return (
-    <div className="flex flex-wrap items-center justify-center gap-3">
+    <div
+      className={['flex flex-wrap items-center justify-center gap-3', className]
+        .filter(Boolean)
+        .join(' ')}
+    >
       <Link
-        className="focus-ring inline-flex items-center gap-2 rounded-full bg-accent px-6 py-3 text-sm font-semibold text-accent-foreground shadow-surface transition-transform hover:-translate-y-0.5 hover:bg-accent-hover"
+        className="focus-ring inline-flex items-center gap-2 rounded-full bg-accent px-6 py-3 text-sm font-semibold text-accent-foreground shadow-surface transition-transform hover:bg-accent-hover motion-safe:hover:-translate-y-0.5"
         href={authed ? '/home' : '/login'}
       >
         <Icon name={authed ? 'Home' : 'LogIn'} size="md" />
@@ -82,49 +86,48 @@ export function LandingContent({ authed, faqItems }: LandingContentProps) {
   return (
     <>
       <section className="app-shell py-10 sm:py-14 lg:py-20" id="hero">
-        <div className="mx-auto flex max-w-3xl min-w-0 flex-col items-center gap-6 text-center">
-          <span className="inline-flex max-w-full items-center gap-2 rounded-full bg-accent-soft px-3.5 py-1.5 text-xs font-semibold text-accent-soft-foreground">
-            <Icon name="Heart" size="sm" />
-            <span>{t('marketing.hero_badge')}</span>
-          </span>
-
-          <h1 className="max-w-2xl text-balance text-4xl leading-[1.08] font-semibold tracking-tight text-foreground sm:text-5xl">
-            {t('marketing.hero_title')}{' '}
-            <span className="text-accent-soft-foreground">
-              {t('marketing.hero_title_highlight')}
+        <div className="mx-auto grid max-w-5xl min-w-0 grid-cols-1 gap-8 text-center md:grid-cols-[minmax(0,1fr)_280px] md:items-start md:gap-x-12 md:text-left lg:grid-cols-[minmax(0,1fr)_300px] lg:gap-x-16">
+          <div className="flex min-w-0 flex-col items-center gap-6 md:col-start-1 md:row-start-1 md:items-start">
+            <span className="inline-flex max-w-full items-center gap-2 rounded-full bg-accent-soft px-3.5 py-1.5 text-xs font-semibold text-accent-soft-foreground">
+              <Icon name="Heart" size="sm" />
+              <span>{t('marketing.hero_badge')}</span>
             </span>
-          </h1>
 
-          <p className="max-w-xl text-balance text-base text-muted">
-            {t('marketing.hero_description')}
-          </p>
+            <h1 className="max-w-2xl text-balance text-4xl leading-[1.08] font-semibold tracking-tight text-foreground sm:text-5xl">
+              {t('marketing.hero_title')}{' '}
+              <span className="text-accent-soft-foreground">
+                {t('marketing.hero_title_highlight')}
+              </span>
+            </h1>
 
-          <WebCtaRow authed={authed} />
+            <p className="max-w-xl text-balance text-base text-muted">
+              {t('marketing.hero_description')}
+            </p>
 
-          <p className="max-w-xl text-sm text-muted">{t('marketing.hero_web_note')}</p>
-
-          <div className="w-full max-w-xl text-left">
-            <ConfigBanner />
+            <WebCtaRow authed={authed} className="md:justify-start" />
           </div>
 
-          <StoreDownloads id="hero-qr" medium="hero_button" qrSize={104} />
-        </div>
-
-        <div className="mt-12 flex flex-col items-center gap-10 sm:mt-16">
-          <div className="w-[200px] max-w-full sm:w-[220px]">
+          <div className="mx-auto w-[200px] max-w-full sm:w-[220px] md:col-start-2 md:row-span-2 md:row-start-1 md:mx-0 md:w-full md:self-center">
             <PhoneMockup priority screenshot="crush" />
           </div>
 
-          <div className="grid w-full grid-cols-2 items-end gap-4 sm:grid-cols-4 sm:gap-6 lg:gap-8">
-            {HERO_PHONE_SCREENSHOTS.map((screenshot, index) => (
-              <div
-                className={index === 1 || index === 2 ? 'min-w-0 sm:-translate-y-3' : 'min-w-0'}
-                key={screenshot}
-              >
-                <PhoneMockup screenshot={screenshot} />
-              </div>
-            ))}
+          <div className="flex w-full min-w-0 flex-col items-center gap-6 md:col-start-1 md:row-start-2 md:items-start">
+            <p className="max-w-xl text-sm text-muted">{t('marketing.hero_web_note')}</p>
+
+            <div className="w-full max-w-xl text-left">
+              <ConfigBanner />
+            </div>
+
+            <StoreDownloads id="hero-qr" medium="hero_button" qrSize={104} />
           </div>
+        </div>
+
+        <div className="mt-12 grid grid-cols-3 items-end gap-4 sm:mt-16 sm:gap-6 lg:gap-8">
+          {HERO_PHONE_SCREENSHOTS.map((screenshot, index) => (
+            <div className={index === 1 ? 'min-w-0 sm:-translate-y-3' : 'min-w-0'} key={screenshot}>
+              <PhoneMockup screenshot={screenshot} />
+            </div>
+          ))}
         </div>
       </section>
 
@@ -154,13 +157,23 @@ export function LandingContent({ authed, faqItems }: LandingContentProps) {
         <div className="flex flex-col gap-16 sm:gap-24">
           {HIGHLIGHT_ITEMS.map((item, index) => {
             const phoneRight = index % 2 === 0
+            const hasPhone = item.screenshot !== null
+            const textOrder = phoneRight ? 'lg:order-1' : 'lg:order-2'
+            const phoneOrder = phoneRight ? 'lg:order-2' : 'lg:order-1'
             return (
-              <div className="grid items-center gap-8 lg:grid-cols-2 lg:gap-14" key={item.id}>
+              <div
+                className={['grid items-center gap-8', hasPhone && 'lg:grid-cols-2 lg:gap-14']
+                  .filter(Boolean)
+                  .join(' ')}
+                key={item.id}
+              >
                 <div
                   className={[
                     'flex min-w-0 flex-col gap-4',
-                    phoneRight ? 'lg:order-1' : 'lg:order-2',
-                  ].join(' ')}
+                    hasPhone ? textOrder : 'mx-auto max-w-md items-center text-center',
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
                 >
                   <span className="flex size-11 items-center justify-center rounded-2xl bg-accent-soft text-accent-soft-foreground">
                     <MarketingIcon name={item.icon} />
@@ -171,18 +184,16 @@ export function LandingContent({ authed, faqItems }: LandingContentProps) {
                   <p className="max-w-md text-base text-muted">{t(item.bodyKey)}</p>
                 </div>
 
-                <div
-                  className={['flex justify-center', phoneRight ? 'lg:order-2' : 'lg:order-1'].join(
-                    ' ',
-                  )}
-                >
-                  <PhoneMockup
-                    className="w-[240px] max-w-full sm:w-[280px]"
-                    crop={item.crop}
-                    fade
-                    screenshot={item.screenshot}
-                  />
-                </div>
+                {item.screenshot ? (
+                  <div className={['flex justify-center', phoneOrder].join(' ')}>
+                    <PhoneMockup
+                      className="w-[240px] max-w-full sm:w-[280px]"
+                      crop={item.crop}
+                      fade
+                      screenshot={item.screenshot}
+                    />
+                  </div>
+                ) : null}
               </div>
             )
           })}

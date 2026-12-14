@@ -1,7 +1,16 @@
 'use client'
 
-import { Alert, Button, Spinner } from '@heroui/react'
-import { useEffect, useId, useRef, useState } from 'react'
+import { Alert, Button, Disclosure, Spinner } from '@heroui/react'
+import {
+  createContext,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from 'react'
+import { DisclosureStateContext } from 'react-aria-components'
 import { CrushRolePicker } from '@/components/ui/CrushRolePicker'
 import { Icon } from '@/components/ui/Icon'
 import { useAuthUser } from '@/features/auth/hooks/useAuthUser'
@@ -20,12 +29,52 @@ type InviteLinkCardProps = {
   showTitle?: boolean
 }
 
+type InviteLinkEmphasis = 'primary' | 'secondary'
+
+const InviteLinkEmphasisContext = createContext<InviteLinkEmphasis>('secondary')
+
+function InviteLinkEmphasisScope({ children }: { children: ReactNode }) {
+  return (
+    <InviteLinkEmphasisContext.Provider value="primary">
+      {children}
+    </InviteLinkEmphasisContext.Provider>
+  )
+}
+
 type CopyFeedback = {
   kind: 'web' | 'app'
   status: 'copied' | 'failed'
 } | null
 
-export function InviteLinkCard({ showTitle = true }: InviteLinkCardProps) {
+function NativeDisclosureChevron() {
+  const isExpanded = useContext(DisclosureStateContext)?.isExpanded ?? false
+
+  return (
+    <Icon
+      className={`transition-transform duration-200 motion-reduce:transition-none ${isExpanded ? 'rotate-90' : ''}`}
+      name="ArrowRight"
+      size="sm"
+    />
+  )
+}
+
+function NativeDisclosurePanel({ children }: { children: ReactNode }) {
+  const isExpanded = useContext(DisclosureStateContext)?.isExpanded ?? false
+
+  return (
+    <Disclosure.Body className="flex min-w-0 flex-col gap-3 pt-3" inert={!isExpanded}>
+      {children}
+    </Disclosure.Body>
+  )
+}
+
+function InviteLinkCardRoot({ showTitle = true }: InviteLinkCardProps) {
+  const emphasis = useContext(InviteLinkEmphasisContext)
+  const isEmphasized = emphasis === 'primary'
+  const targetClass = isEmphasized ? 'min-h-11' : ''
+  const pickerTargetClass = isEmphasized ? '[&_button]:min-h-11' : ''
+  const openLinkBorder = isEmphasized ? 'border-field-border' : 'border-border'
+  const appCopyVariant = isEmphasized ? 'tertiary' : 'secondary'
   const authUser = useAuthUser()
   const {
     profile,
@@ -64,10 +113,16 @@ export function InviteLinkCard({ showTitle = true }: InviteLinkCardProps) {
   const payload = createInvite.data
   const webLink = payload && origin ? `${origin}/invite/${payload.token}` : ''
   const appLink = payload ? `homemind://crush/join?token=${encodeURIComponent(payload.token)}` : ''
+  const webSharePayload = { url: webLink }
   const webShareAction = getInviteShareAction(
     typeof navigator === 'undefined' ? undefined : navigator.share,
     webLink,
   )
+  const webShareCapable =
+    webShareAction === 'share' &&
+    (!isEmphasized ||
+      typeof navigator === 'undefined' ||
+      navigator.canShare?.(webSharePayload) !== false)
   const role = profile.data?.crushRole ?? null
   const roleReady = Boolean(role)
 
@@ -120,10 +175,9 @@ export function InviteLinkCard({ showTitle = true }: InviteLinkCardProps) {
 
   async function shareWebLink() {
     if (!webLink || linkActionInFlightRef.current) return
-    const data = { url: webLink }
     if (
       getInviteShareAction(navigator.share, webLink) === 'copy' ||
-      navigator.canShare?.(data) === false
+      navigator.canShare?.(webSharePayload) === false
     ) {
       await copy(webLink, 'web')
       return
@@ -133,7 +187,7 @@ export function InviteLinkCard({ showTitle = true }: InviteLinkCardProps) {
     setPendingAction('share')
     let outcome: ReturnType<typeof classifyInviteShareResult>
     try {
-      await navigator.share(data)
+      await navigator.share(webSharePayload)
       outcome = classifyInviteShareResult({ status: 'fulfilled' })
     } catch (reason) {
       outcome = classifyInviteShareResult({ status: 'rejected', reason })
@@ -196,7 +250,12 @@ export function InviteLinkCard({ showTitle = true }: InviteLinkCardProps) {
           <Alert.Content>
             <Alert.Title>{t('common.error_title')}</Alert.Title>
             <Alert.Description>{toAppError(profile.error).message}</Alert.Description>
-            <Button className="mt-2" onPress={retryProfile} size="sm" variant="secondary">
+            <Button
+              className={`mt-2 ${targetClass}`}
+              onPress={retryProfile}
+              size="sm"
+              variant="secondary"
+            >
               <Icon name="RefreshCw" size="sm" />
               <span>{t('common.retry')}</span>
             </Button>
@@ -213,7 +272,12 @@ export function InviteLinkCard({ showTitle = true }: InviteLinkCardProps) {
           </Alert.Indicator>
           <Alert.Content>
             <Alert.Title>{t('invite.profile_not_ready')}</Alert.Title>
-            <Button className="mt-2" onPress={retryProfile} size="sm" variant="secondary">
+            <Button
+              className={`mt-2 ${targetClass}`}
+              onPress={retryProfile}
+              size="sm"
+              variant="secondary"
+            >
               <Icon name="RefreshCw" size="sm" />
               <span>{t('common.retry')}</span>
             </Button>
@@ -224,7 +288,7 @@ export function InviteLinkCard({ showTitle = true }: InviteLinkCardProps) {
 
     if (!roleReady) {
       return (
-        <div className="flex min-w-0 flex-col gap-3">
+        <div className={`flex min-w-0 flex-col gap-3 ${pickerTargetClass}`}>
           <CrushRolePicker
             error={updateRole.isError ? toAppError(updateRole.error).message : undefined}
             hint={t('invite.role_gate_hint')}
@@ -243,6 +307,7 @@ export function InviteLinkCard({ showTitle = true }: InviteLinkCardProps) {
           <p className="text-sm text-muted">{t('invite.keep_note')}</p>
           <Button
             aria-busy={createInvite.isPending || undefined}
+            className={targetClass || undefined}
             isDisabled={createInvite.isPending || !isSupabaseConfigured}
             isPending={createInvite.isPending}
             onPress={handleCreateInvite}
@@ -270,6 +335,101 @@ export function InviteLinkCard({ showTitle = true }: InviteLinkCardProps) {
       )
     }
 
+    const appLinkField = (
+      <div className="flex min-w-0 flex-col gap-2">
+        <label
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-muted"
+          htmlFor={appInputId}
+        >
+          <Icon name="ExternalLink" size="sm" />
+          <span>{t('invite.app_link_label')}</span>
+        </label>
+        <div className="flex min-w-0 flex-col gap-2 sm:flex-row">
+          <input
+            className={`focus-ring w-full min-w-0 flex-1 rounded-xl border border-field-border bg-field px-3 py-2 text-sm text-field-foreground ${targetClass}`}
+            id={appInputId}
+            onClick={(event) => event.currentTarget.select()}
+            onFocus={(event) => event.currentTarget.select()}
+            readOnly
+            ref={appInputRef}
+            value={appLink}
+          />
+          <Button
+            aria-busy={pendingAction === 'app' || undefined}
+            className={`w-full shrink-0 sm:w-auto ${targetClass}`}
+            isDisabled={pendingAction === 'web' || pendingAction === 'share'}
+            isPending={pendingAction === 'app'}
+            onPress={() => void copy(appLink, 'app')}
+            size="sm"
+            variant={appCopyVariant}
+          >
+            {pendingAction === 'app' ? (
+              <Spinner color="current" size="sm" />
+            ) : (
+              <Icon name={appCopied ? 'Check' : 'Copy'} size="sm" />
+            )}
+            <span>{appCopied ? t('invite.app_link_copied') : t('invite.copy_app_link')}</span>
+          </Button>
+        </div>
+      </div>
+    )
+
+    const webOpenAction = (
+      <a
+        className={`focus-ring inline-flex items-center gap-1.5 rounded-full border ${openLinkBorder} bg-surface px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-surface-secondary ${targetClass}`}
+        href={webLink}
+        rel="noreferrer"
+        target="_blank"
+      >
+        <Icon name="ExternalLink" size="sm" />
+        <span>{t('invite.open_link')}</span>
+      </a>
+    )
+
+    const appOpenAction = (
+      <a
+        className={`focus-ring inline-flex items-center gap-1.5 rounded-full border ${openLinkBorder} bg-surface px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-surface-secondary ${targetClass}`}
+        href={appLink}
+      >
+        <Icon name="Link" size="sm" />
+        <span>{t('invite.open_app_link')}</span>
+      </a>
+    )
+
+    const copyAlerts = (
+      <>
+        {copyFeedback?.status === 'copied' ? (
+          <Alert role="status" status="success">
+            <Alert.Indicator>
+              <Icon name="CircleCheck" size="sm" />
+            </Alert.Indicator>
+            <Alert.Content>
+              <Alert.Title>
+                {copyFeedback.kind === 'web'
+                  ? t('invite.copy_web_success')
+                  : t('invite.copy_app_success')}
+              </Alert.Title>
+            </Alert.Content>
+          </Alert>
+        ) : null}
+        {copyFeedback?.status === 'failed' ? (
+          <Alert role="alert" status="warning">
+            <Alert.Indicator>
+              <Icon name="CircleAlert" size="sm" />
+            </Alert.Indicator>
+            <Alert.Content>
+              <Alert.Title>
+                {copyFeedback.kind === 'web'
+                  ? t('invite.copy_web_failed')
+                  : t('invite.copy_app_failed')}
+              </Alert.Title>
+              <Alert.Description>{t('invite.copy_manual_hint')}</Alert.Description>
+            </Alert.Content>
+          </Alert>
+        ) : null}
+      </>
+    )
+
     return (
       <div className="flex min-w-0 flex-col gap-4">
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-accent-soft/60 px-4 py-3">
@@ -293,7 +453,7 @@ export function InviteLinkCard({ showTitle = true }: InviteLinkCardProps) {
           </label>
           <div className="flex min-w-0 flex-col gap-2 sm:flex-row">
             <input
-              className="focus-ring w-full min-w-0 flex-1 rounded-xl border border-field-border bg-field px-3 py-2 text-sm text-field-foreground"
+              className={`focus-ring w-full min-w-0 flex-1 rounded-xl border border-field-border bg-field px-3 py-2 text-sm text-field-foreground ${targetClass}`}
               id={webInputId}
               onClick={(event) => event.currentTarget.select()}
               onFocus={(event) => event.currentTarget.select()}
@@ -303,11 +463,11 @@ export function InviteLinkCard({ showTitle = true }: InviteLinkCardProps) {
             />
             <Button
               aria-busy={pendingAction === 'web' || undefined}
-              className="w-full shrink-0 sm:w-auto"
+              className={`w-full shrink-0 sm:w-auto ${targetClass}`}
               isDisabled={!webLink || pendingAction === 'app' || pendingAction === 'share'}
               isPending={pendingAction === 'web'}
               onPress={() => void copy(webLink, 'web')}
-              variant={webShareAction === 'share' ? 'secondary' : 'primary'}
+              variant={webShareCapable ? 'secondary' : 'primary'}
             >
               {pendingAction === 'web' ? (
                 <Spinner color="current" size="sm" />
@@ -317,107 +477,57 @@ export function InviteLinkCard({ showTitle = true }: InviteLinkCardProps) {
               <span>{webCopied ? t('invite.web_link_copied') : t('invite.copy_link')}</span>
             </Button>
           </div>
-          {webShareAction === 'share' ? (
+          {webShareCapable ? (
             <Button
               aria-busy={pendingAction === 'share' || undefined}
-              className="w-full sm:w-auto sm:self-end"
+              className={`w-full sm:w-auto sm:self-end ${targetClass}`}
               isDisabled={pendingAction === 'web' || pendingAction === 'app'}
               isPending={pendingAction === 'share'}
               onPress={() => void shareWebLink()}
               variant="primary"
             >
               {pendingAction === 'share' ? <Spinner color="current" size="sm" /> : null}
-              <span>Chia sẻ link web</span>
+              <span>{t('invite.share_web_link')}</span>
             </Button>
           ) : null}
         </div>
 
-        <div className="flex min-w-0 flex-col gap-2">
-          <label
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-muted"
-            htmlFor={appInputId}
-          >
-            <Icon name="ExternalLink" size="sm" />
-            <span>{t('invite.app_link_label')}</span>
-          </label>
-          <div className="flex min-w-0 flex-col gap-2 sm:flex-row">
-            <input
-              className="focus-ring w-full min-w-0 flex-1 rounded-xl border border-field-border bg-field px-3 py-2 text-sm text-field-foreground"
-              id={appInputId}
-              onClick={(event) => event.currentTarget.select()}
-              onFocus={(event) => event.currentTarget.select()}
-              readOnly
-              ref={appInputRef}
-              value={appLink}
-            />
-            <Button
-              aria-busy={pendingAction === 'app' || undefined}
-              className="w-full shrink-0 sm:w-auto"
-              isDisabled={pendingAction === 'web' || pendingAction === 'share'}
-              isPending={pendingAction === 'app'}
-              onPress={() => void copy(appLink, 'app')}
-              size="sm"
-              variant="secondary"
-            >
-              {pendingAction === 'app' ? (
-                <Spinner color="current" size="sm" />
-              ) : (
-                <Icon name={appCopied ? 'Check' : 'Copy'} size="sm" />
-              )}
-              <span>{appCopied ? t('invite.app_link_copied') : t('invite.copy_app_link')}</span>
-            </Button>
-          </div>
-        </div>
-
-        {copyFeedback?.status === 'copied' ? (
-          <Alert role="status" status="success">
-            <Alert.Indicator>
-              <Icon name="CircleCheck" size="sm" />
-            </Alert.Indicator>
-            <Alert.Content>
-              <Alert.Title>
-                {copyFeedback.kind === 'web'
-                  ? t('invite.copy_web_success')
-                  : t('invite.copy_app_success')}
-              </Alert.Title>
-            </Alert.Content>
-          </Alert>
-        ) : null}
-
-        {copyFeedback?.status === 'failed' ? (
-          <Alert role="alert" status="warning">
-            <Alert.Indicator>
-              <Icon name="CircleAlert" size="sm" />
-            </Alert.Indicator>
-            <Alert.Content>
-              <Alert.Title>
-                {copyFeedback.kind === 'web'
-                  ? t('invite.copy_web_failed')
-                  : t('invite.copy_app_failed')}
-              </Alert.Title>
-              <Alert.Description>{t('invite.copy_manual_hint')}</Alert.Description>
-            </Alert.Content>
-          </Alert>
-        ) : null}
-
-        <div className="flex flex-wrap gap-2">
-          <a
-            className="focus-ring inline-flex items-center gap-1.5 rounded-full border border-border bg-surface px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-surface-secondary"
-            href={webLink}
-            rel="noreferrer"
-            target="_blank"
-          >
-            <Icon name="ExternalLink" size="sm" />
-            <span>{t('invite.open_link')}</span>
-          </a>
-          <a
-            className="focus-ring inline-flex items-center gap-1.5 rounded-full border border-border bg-surface px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-surface-secondary"
-            href={appLink}
-          >
-            <Icon name="Link" size="sm" />
-            <span>{t('invite.open_app_link')}</span>
-          </a>
-        </div>
+        {isEmphasized ? (
+          <>
+            {copyAlerts}
+            <div className="flex flex-wrap gap-2">{webOpenAction}</div>
+            <Disclosure>
+              <Disclosure.Heading>
+                <Button
+                  className="min-h-11 w-full justify-between"
+                  slot="trigger"
+                  variant="tertiary"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <Icon name="ExternalLink" size="sm" />
+                    <span>{t('invite.open_app_link')}</span>
+                  </span>
+                  <NativeDisclosureChevron />
+                </Button>
+              </Disclosure.Heading>
+              <Disclosure.Content>
+                <NativeDisclosurePanel>
+                  {appLinkField}
+                  {appOpenAction}
+                </NativeDisclosurePanel>
+              </Disclosure.Content>
+            </Disclosure>
+          </>
+        ) : (
+          <>
+            {appLinkField}
+            {copyAlerts}
+            <div className="flex flex-wrap gap-2">
+              {webOpenAction}
+              {appOpenAction}
+            </div>
+          </>
+        )}
 
         <p className="text-xs text-muted">{t('invite.share_hint')}</p>
       </div>
@@ -444,3 +554,7 @@ export function InviteLinkCard({ showTitle = true }: InviteLinkCardProps) {
     </div>
   )
 }
+
+export const InviteLinkCard = Object.assign(InviteLinkCardRoot, {
+  EmphasisScope: InviteLinkEmphasisScope,
+})

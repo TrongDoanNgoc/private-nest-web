@@ -140,6 +140,8 @@ const vi = {
 
   'marketing.faq_subtitle': 'Câu hỏi',
   'marketing.faq_title': 'Câu hỏi thường gặp',
+  'marketing.faq_expand_all': 'Mở tất cả',
+  'marketing.faq_collapse_all': 'Thu gọn tất cả',
   'marketing.faq_1_q': 'Private Nest là gì?',
   'marketing.faq_1_a':
     'App cho hai bạn: không gian Crush, kỷ niệm, tủ đồ và gợi ý trang phục theo thời tiết. Có trên App Store và CH Play.',
@@ -167,6 +169,7 @@ const vi = {
   'marketing.footer_support': 'Hỗ trợ',
   'marketing.footer_legal_nav': 'Liên kết pháp lý và hỗ trợ',
   'marketing.footer_social_nav': 'Mạng xã hội',
+  'marketing.footer_back_to_top': 'Về đầu trang',
 
   'legal.back': 'Về Private Nest',
 
@@ -310,6 +313,7 @@ const vi = {
   'invite.copy_app_link': 'Sao chép link mở app',
   'invite.open_link': 'Mở link web',
   'invite.open_app_link': 'Mở trong app',
+  'invite.share_web_link': 'Chia sẻ link web',
   'invite.link_copied': 'Đã sao chép link',
   'invite.share_hint':
     'Link web là link HTTPS chính thức, mở được trên trình duyệt. Link mở app dành cho người đã cài Private Nest. Cả hai đều cần người nhận xác nhận ghép đôi.',
@@ -385,6 +389,7 @@ const vi = {
   'memories.add': 'Thêm kỷ niệm',
   'memories.empty_title': 'Chưa có kỷ niệm nào',
   'memories.empty_body': 'Chọn một ảnh để lưu khoảnh khắc đầu tiên.',
+  'memories.loaded_count': 'Đã tải {count} kỷ niệm',
   'memories.filter_all': 'Tất cả',
   'memories.filter_mine': 'Của bạn',
   'memories.filter_partner': 'Của người ấy',
@@ -510,6 +515,8 @@ const vi = {
     'Ứng dụng cần NEXT_PUBLIC_SUPABASE_URL và NEXT_PUBLIC_SUPABASE_ANON_KEY trong cấu hình build/deploy. Thêm vào rồi build lại.',
   'errors.network_title': 'Kết nối chưa ổn',
   'errors.network_body': 'Kiểm tra mạng rồi thử lại. Dữ liệu bạn đã nhập vẫn còn trên máy.',
+  'errors.not_found_title': 'Không tìm thấy trang',
+  'errors.not_found_body': 'Kiểm tra lại đường dẫn hoặc chọn một trang bên dưới để tiếp tục.',
   'errors.generic_title': 'Chưa tải được nội dung',
   'errors.generic_body': 'Có thể phiên đăng nhập hoặc kết nối vừa thay đổi. Bạn thử lại nhé.',
 

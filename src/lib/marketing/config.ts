@@ -45,12 +45,7 @@ export const SCREENSHOT_ALT_KEYS: Record<ScreenshotKey, MessageKey> = {
   fund: 'marketing.shot_fund',
 }
 
-export const HERO_PHONE_SCREENSHOTS: readonly ScreenshotKey[] = [
-  'home',
-  'memories',
-  'dates',
-  'fund',
-]
+export const HERO_PHONE_SCREENSHOTS: readonly ScreenshotKey[] = ['home', 'memories', 'fund']
 
 export const PHONE_IMAGE_SIZES = '(max-width: 640px) 180px, (max-width: 1024px) 220px, 300px'
 
@@ -113,16 +108,16 @@ export const HIGHLIGHT_ITEMS = [
   {
     id: 'dates',
     icon: 'dates',
-    screenshot: 'dates',
-    crop: 'peek',
+    screenshot: null,
+    crop: null,
     titleKey: 'marketing.highlight_dates_title',
     bodyKey: 'marketing.highlight_dates_body',
   },
 ] as const satisfies readonly {
   id: string
   icon: MarketingIconKey
-  screenshot: ScreenshotKey
-  crop: 'peek' | 'half'
+  screenshot: ScreenshotKey | null
+  crop: 'peek' | 'half' | null
   titleKey: MessageKey
   bodyKey: MessageKey
 }[]

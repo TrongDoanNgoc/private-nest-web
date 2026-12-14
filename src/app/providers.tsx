@@ -1,11 +1,13 @@
 'use client'
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { type ReactNode, useState } from 'react'
+import { type ReactNode, useEffect, useState } from 'react'
 import { authKeys } from '@/features/auth/api/authKeys'
 import { AuthOutcomeTracker } from '@/features/auth/components/AuthOutcomeTracker'
 import { AuthSessionWatcher } from '@/features/auth/components/AuthSessionWatcher'
 import { shouldRefreshInviteState } from '@/features/invite/inviteRefresh.logic'
+import { refetchEligibleMemoriesOnFocus } from '@/features/memories/hooks/memoriesRefresh.logic'
+import { memoriesRefreshGate } from '@/features/memories/hooks/useMemories'
 
 export function Providers({
   authUnavailable,
@@ -38,6 +40,14 @@ export function Providers({
 
     return client
   })
+
+  useEffect(() => {
+    const handleWindowFocus = () => {
+      void refetchEligibleMemoriesOnFocus(queryClient, memoriesRefreshGate)
+    }
+    window.addEventListener('focus', handleWindowFocus)
+    return () => window.removeEventListener('focus', handleWindowFocus)
+  }, [queryClient])
 
   return (
     <QueryClientProvider client={queryClient}>

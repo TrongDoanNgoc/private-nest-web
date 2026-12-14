@@ -1,6 +1,6 @@
 'use client'
 
-import { Avatar, buttonVariants, Card } from '@heroui/react'
+import { Avatar, Button, buttonVariants, Card } from '@heroui/react'
 import Link from 'next/link'
 import { Icon } from '@/components/ui/Icon'
 import { InviteLinkCard } from '@/components/ui/InviteLinkCard'
@@ -42,6 +42,7 @@ export function HomeView() {
   }
 
   const hasPartner = Boolean(relationship.data)
+  const countBusy = count.fetchStatus !== 'idle'
 
   const statsSection = (
     <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-3">
@@ -51,6 +52,23 @@ export function HomeView() {
           <span>{t('home.stats_memories')}</span>
         </span>
         <span className="text-2xl font-semibold text-foreground">{count.data ?? '—'}</span>
+        {count.isEnabled && (count.isError || (count.isPending && count.errorUpdateCount > 0)) ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-sm text-muted" role="status">
+              {countBusy ? t('states.loading') : t('states.error')}
+            </span>
+            <Button
+              aria-busy={countBusy || undefined}
+              aria-label={`${t('states.retry')}: ${t('home.stats_memories')}`}
+              isPending={countBusy}
+              onPress={() => void count.refetch({ cancelRefetch: false })}
+              size="sm"
+              variant="secondary"
+            >
+              {t('states.retry')}
+            </Button>
+          </div>
+        ) : null}
       </div>
       <div className="card-soft flex min-w-0 flex-col gap-1.5 p-4">
         <span className="inline-flex items-center gap-1.5 text-xs text-muted">
@@ -101,11 +119,17 @@ export function HomeView() {
         </p>
       </div>
       <div className="mt-auto flex flex-wrap gap-2 sm:shrink-0">
-        <Link className={buttonVariants({ size: 'sm', variant: 'secondary' })} href="/memories">
+        <Link
+          className={`${buttonVariants({ size: 'sm', variant: 'secondary' })} min-h-11`}
+          href="/memories"
+        >
           <Icon name="Image" size="sm" />
           <span>{t('home.view_memories')}</span>
         </Link>
-        <Link className={buttonVariants({ size: 'sm', variant: 'tertiary' })} href="/account">
+        <Link
+          className={`${buttonVariants({ size: 'sm', variant: 'tertiary' })} min-h-11`}
+          href="/account"
+        >
           <Icon name="User" size="sm" />
           <span>{t('home.edit_profile')}</span>
         </Link>
@@ -113,17 +137,61 @@ export function HomeView() {
     </Card>
   )
 
+  const recentSection = (
+    <section className="flex min-w-0 flex-col gap-4">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div className="flex min-w-0 flex-col gap-1">
+          <h2 className="text-lg font-semibold text-foreground">{t('home.recent_title')}</h2>
+          <p className="text-sm text-muted">{t('memories.subtitle')}</p>
+        </div>
+        <Link
+          className="focus-ring inline-flex min-h-11 items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium text-accent-soft-foreground transition-colors hover:bg-accent-soft"
+          href="/memories"
+        >
+          <span>{t('home.view_memories')}</span>
+          <Icon name="ArrowRight" size="sm" />
+        </Link>
+      </div>
+
+      {recent.isLoading ? (
+        <StatePanel status="loading" />
+      ) : recent.isError ? (
+        <StatePanel
+          description={t('errors.generic_body')}
+          onRetry={() => void recent.refetch()}
+          status="error"
+        />
+      ) : recent.data && recent.data.length > 0 ? (
+        <div className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2 sm:[&>[data-featured=true]]:col-span-2">
+          {recent.data.map((memory, index) => (
+            <MemoryCard
+              currentUserId={userId}
+              featured={index === 0}
+              key={memory.id}
+              memory={memory}
+              partnerId={relationship.data?.partnerId ?? null}
+            />
+          ))}
+        </div>
+      ) : (
+        <StatePanel
+          description={t('home.no_recent')}
+          status="empty"
+          title={t('memories.empty_title')}
+        />
+      )}
+    </section>
+  )
+
   return (
     <div className="flex min-w-0 flex-col gap-8">
-      <div className="min-w-0 [&>div>div]:min-w-0 [&_h1]:[overflow-wrap:anywhere]">
+      <div className="min-w-0 [&>div>div]:min-w-0 [&_a]:min-h-11 [&_h1]:[overflow-wrap:anywhere]">
         <PageHeader
           action={
-            hasPartner ? (
-              <Link className={buttonVariants({ variant: 'primary' })} href="/memories/new">
-                <Icon name="Plus" size="md" />
-                <span>{t('home.add_memory')}</span>
-              </Link>
-            ) : undefined
+            <Link className={buttonVariants({ variant: 'primary' })} href="/memories/new">
+              <Icon name="Plus" size="md" />
+              <span>{t('home.add_memory')}</span>
+            </Link>
           }
           description={t('home.subtitle')}
           eyebrow={t('landing.eyebrow')}
@@ -133,6 +201,7 @@ export function HomeView() {
 
       {hasPartner ? (
         <>
+          {recentSection}
           {statsSection}
           {partnerCard}
         </>
@@ -143,51 +212,9 @@ export function HomeView() {
             {partnerCard}
           </div>
           {statsSection}
+          {recentSection}
         </>
       )}
-
-      <section className="flex min-w-0 flex-col gap-4">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div className="flex min-w-0 flex-col gap-1">
-            <h2 className="text-lg font-semibold text-foreground">{t('home.recent_title')}</h2>
-            <p className="text-sm text-muted">{t('memories.subtitle')}</p>
-          </div>
-          <Link
-            className="focus-ring inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium text-accent-soft-foreground transition-colors hover:bg-accent-soft"
-            href="/memories"
-          >
-            <span>{t('home.view_memories')}</span>
-            <Icon name="ArrowRight" size="sm" />
-          </Link>
-        </div>
-
-        {recent.isLoading ? (
-          <StatePanel status="loading" />
-        ) : recent.isError ? (
-          <StatePanel
-            description={t('errors.generic_body')}
-            onRetry={() => void recent.refetch()}
-            status="error"
-          />
-        ) : recent.data && recent.data.length > 0 ? (
-          <div className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {recent.data.map((memory) => (
-              <MemoryCard
-                currentUserId={userId}
-                key={memory.id}
-                memory={memory}
-                partnerId={relationship.data?.partnerId ?? null}
-              />
-            ))}
-          </div>
-        ) : (
-          <StatePanel
-            description={t('home.no_recent')}
-            status="empty"
-            title={t('memories.empty_title')}
-          />
-        )}
-      </section>
     </div>
   )
 }

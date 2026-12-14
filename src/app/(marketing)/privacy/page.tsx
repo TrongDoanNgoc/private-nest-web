@@ -4,6 +4,7 @@ import { LegalPageShell } from '@/components/marketing/LegalPageShell'
 import { t } from '@/lib/i18n'
 import { SITE_CONFIG } from '@/lib/marketing/config'
 import { buildMarketingMetadata } from '@/lib/marketing/seo'
+import { PrivacyTopicLinks } from './PrivacyTopicLinks'
 
 export function generateMetadata(): Metadata {
   return buildMarketingMetadata({
@@ -13,34 +14,36 @@ export function generateMetadata(): Metadata {
   })
 }
 
+const topics = ['collect', 'location', 'ai', 'media', 'biometric', 'storage'] as const
+
 export default function PrivacyPage() {
   return (
     <LegalPageShell title={t('privacy.title')}>
       <p>{t('privacy.intro')}</p>
-      <p>
-        <strong className="text-foreground">{t('privacy.collect_label')}: </strong>
-        {t('privacy.collect_body')}
-      </p>
-      <p>
-        <strong className="text-foreground">{t('privacy.location_label')}: </strong>
-        {t('privacy.location_body')}
-      </p>
-      <p>
-        <strong className="text-foreground">{t('privacy.ai_label')}: </strong>
-        {t('privacy.ai_body')}
-      </p>
-      <p>
-        <strong className="text-foreground">{t('privacy.media_label')}: </strong>
-        {t('privacy.media_body')}
-      </p>
-      <p>
-        <strong className="text-foreground">{t('privacy.biometric_label')}: </strong>
-        {t('privacy.biometric_body')}
-      </p>
-      <p>
-        <strong className="text-foreground">{t('privacy.storage_label')}: </strong>
-        {t('privacy.storage_body')}
-      </p>
+      <PrivacyTopicLinks label={t('privacy.title')}>
+        {topics.map((topic) => (
+          <a
+            className="focus-ring rounded-xs py-1 text-sm font-medium text-link underline underline-offset-4"
+            href={`#${topic}`}
+            key={topic}
+          >
+            {t(`privacy.${topic}_label`)}
+          </a>
+        ))}
+      </PrivacyTopicLinks>
+      {topics.map((topic) => (
+        <section key={topic}>
+          <h2
+            className="scroll-mt-20 font-semibold text-foreground"
+            data-privacy-topic=""
+            id={topic}
+            tabIndex={-1}
+          >
+            {t(`privacy.${topic}_label`)}
+          </h2>
+          <p>{t(`privacy.${topic}_body`)}</p>
+        </section>
+      ))}
       <p>
         {t('privacy.contact_before')}{' '}
         <Link

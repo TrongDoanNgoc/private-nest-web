@@ -13,7 +13,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react'
-import { useForm } from 'react-hook-form'
+import { useForm, Watch } from 'react-hook-form'
 import { ControlledField } from '@/components/ui/ControlledField'
 import { Icon } from '@/components/ui/Icon'
 import { PageHeader } from '@/components/ui/PageHeader'
@@ -157,6 +157,9 @@ function selectionError(file: File, error: unknown): string {
   if (message === 'image_too_large_after_conversion') {
     return t('memories.image_too_large_after_conversion')
   }
+  if (message === 'image_too_large_to_process') {
+    return memoryCreateUILabels.imageTooLargeToProcess
+  }
   if (isHeicLike(file)) return t('memories.heic_decode_failed')
   return t('memories.image_decode_failed')
 }
@@ -249,8 +252,11 @@ export function MemoryCreateView() {
 
   async function selectFirstFile(files: FileList | null) {
     if (!files || files.length === 0) return
-    if (!create.canReplace) {
-      setDropNotice(t('memories.save_in_progress'))
+    const expectedActivity = create.beginPhotoSelection()
+    if (expectedActivity === null) {
+      setDropNotice(
+        create.journalReady ? t('memories.save_in_progress') : memoryCreateUILabels.journalNotReady,
+      )
       return
     }
 
@@ -283,15 +289,12 @@ export function MemoryCreateView() {
     }
 
     if (!selectionGate.isCurrent(token)) return
-    if (!create.canReplace) {
-      setDropNotice(t('memories.save_in_progress'))
-      setIsSelecting(false)
-      return
-    }
 
-    const applied = create.selectFile(prepared, { prepared: true })
+    const applied = create.selectFile(prepared, { prepared: true, expectedActivity })
     if (!applied) {
-      setDropNotice(t('memories.save_in_progress'))
+      setDropNotice(
+        create.journalReady ? t('memories.save_in_progress') : memoryCreateUILabels.journalNotReady,
+      )
     } else {
       setAcceptedPreviewCount((count) => count + 1)
       setFormError('')
@@ -349,7 +352,7 @@ export function MemoryCreateView() {
   const pickerDisabled =
     create.isRunning || create.isClearing || create.saved || !create.canReplace || isSelecting
   const canSave = formActions.canSave
-  const canCheckSaveStatus = formActions.canCheckSaveStatus && !create.isCheckingStatus
+  const canCheckSaveStatus = formActions.canCheckSaveStatus || create.isCheckingStatus
   const isRetryState =
     formActions.primarySaveKind !== 'save' && formActions.primarySaveKind !== 'busy'
   const submitLabel = resolveSubmitLabel(draft, create.isRunning)
@@ -377,7 +380,7 @@ export function MemoryCreateView() {
       <PageHeader
         action={
           <Link
-            className="focus-ring inline-flex min-h-10 items-center gap-1.5 rounded-full px-4 py-2 text-sm font-medium text-muted hover:text-foreground"
+            className="focus-ring inline-flex min-h-11 items-center gap-1.5 rounded-full px-4 py-2 text-sm font-medium text-muted hover:text-foreground"
             href="/memories"
           >
             <Icon name="ArrowLeft" size="sm" />
@@ -394,18 +397,26 @@ export function MemoryCreateView() {
       >
         <div className="grid gap-6 lg:grid-cols-[1fr_1.05fr] lg:items-start">
           <div className="flex min-w-0 flex-col gap-4">
-            <ControlledField
+            <Watch
               control={form.control}
-              isDisabled={create.isFieldsLocked}
-              isRequired
-              label={t('memories.title_label')}
               name="title"
-              placeholder={t('memories.title_placeholder')}
+              render={(title) => (
+                <ControlledField
+                  control={form.control}
+                  description={`${title.trim().length}/${memoryFormSchema.shape.title.maxLength}`}
+                  isDisabled={create.isFieldsLocked}
+                  isRequired
+                  label={t('memories.title_label')}
+                  name="title"
+                  placeholder={t('memories.title_placeholder')}
+                />
+              )}
             />
             <ControlledField
               control={form.control}
               isDisabled={create.isFieldsLocked}
               label={t('memories.caption')}
+              multiline
               name="caption"
               placeholder={t('memories.caption_placeholder')}
             />
@@ -459,16 +470,20 @@ export function MemoryCreateView() {
                 ) : (
                   <div className="flex aspect-4/3 w-full flex-col items-center justify-center gap-2 rounded-xl border border-border bg-surface px-4 text-center text-sm text-muted">
                     <Icon name="Image" size="lg" />
-                    <span>{t('memories.resumed_photo')}</span>
+                    <span>
+                      {draft.path ? t('memories.resumed_photo') : t('memories.no_photo_selected')}
+                    </span>
                   </div>
                 )}
 
                 <span className="min-w-0 truncate text-sm font-medium text-foreground">
-                  {draft.file?.name ?? t('memories.uploaded_photo')}
+                  {draft.file?.name ??
+                    (draft.path ? t('memories.uploaded_photo') : t('memories.no_photo_selected'))}
                 </span>
 
                 <div className="flex flex-wrap items-center gap-2">
                   <Button
+                    className="min-h-11"
                     isDisabled={pickerDisabled}
                     onPress={() => inputRef.current?.click()}
                     size="sm"
@@ -478,6 +493,7 @@ export function MemoryCreateView() {
                     {isSelecting ? t('memories.validating_photo') : t('memories.choose_another')}
                   </Button>
                   <Button
+                    className="min-h-11"
                     isDisabled={pickerDisabled}
                     onPress={clearSelected}
                     size="sm"
@@ -498,7 +514,7 @@ export function MemoryCreateView() {
               </div>
             ) : (
               <button
-                className="focus-ring flex w-full flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-border bg-surface px-5 py-8 text-center transition-colors hover:border-accent-soft-foreground/40 disabled:opacity-60"
+                className="focus-ring flex w-full flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-field-border bg-surface px-5 py-8 text-center transition-colors hover:border-accent-soft-foreground/70 disabled:opacity-60"
                 disabled={pickerDisabled}
                 onClick={() => inputRef.current?.click()}
                 type="button"
@@ -513,7 +529,7 @@ export function MemoryCreateView() {
                   {t('memories.drop_hint')}
                 </span>
                 <span className="text-xs text-muted">{t('memories.upload_hint')}</span>
-                <span className="mt-1 inline-flex items-center gap-1.5 rounded-full border border-border bg-surface-secondary px-3 py-1.5 text-xs font-medium text-foreground">
+                <span className="mt-1 inline-flex min-h-11 items-center gap-1.5 rounded-full border border-field-border bg-surface-secondary px-3 py-1.5 text-xs font-medium text-foreground">
                   <Icon name="Image" size="sm" />
                   {isSelecting ? t('memories.validating_photo') : t('memories.choose_photos')}
                 </span>
@@ -580,6 +596,7 @@ export function MemoryCreateView() {
                 <Alert.Title>{memoryCreateUILabels.journalReadFailed}</Alert.Title>
                 <Alert.Description>
                   <Button
+                    className="min-h-11"
                     onPress={() => {
                       create.retryLoadPendingJournal()
                     }}
@@ -615,6 +632,17 @@ export function MemoryCreateView() {
             </Alert>
           ) : null}
 
+          {formActions.alert.kind === 'journal_photo_conflict' ? (
+            <Alert role="alert" status="warning">
+              <Alert.Indicator>
+                <Icon name="CircleAlert" size="sm" />
+              </Alert.Indicator>
+              <Alert.Content>
+                <Alert.Description>{memoryCreateUILabels.journalPhotoConflict}</Alert.Description>
+              </Alert.Content>
+            </Alert>
+          ) : null}
+
           {formActions.alert.kind === 'journal' ? (
             <Alert role="alert" status="warning">
               <Alert.Indicator>
@@ -626,7 +654,7 @@ export function MemoryCreateView() {
             </Alert>
           ) : null}
 
-          {formActions.alert.kind === 'cleanup_failed' ? (
+          {formActions.cleanupWarning ? (
             <Alert role="status" status="warning">
               <Alert.Indicator>
                 <Icon name="CircleAlert" size="sm" />
@@ -676,6 +704,7 @@ export function MemoryCreateView() {
           <div className="flex flex-wrap items-center gap-2">
             <Button
               aria-busy={create.isRunning || create.isReconciling || undefined}
+              className="min-h-11"
               isDisabled={!canSave}
               isPending={create.isRunning}
               type="submit"
@@ -692,9 +721,16 @@ export function MemoryCreateView() {
 
             {canCheckSaveStatus ? (
               <Button
-                isDisabled={create.isRunning || create.isReconciling || create.isClearing}
+                className="min-h-11"
+                isDisabled={
+                  create.isRunning ||
+                  create.isReconciling ||
+                  create.isClearing ||
+                  create.isCheckingStatus
+                }
                 isPending={create.isCheckingStatus}
                 onPress={() => {
+                  if (create.isCheckingStatus) return
                   void create.checkSaveStatus()
                 }}
                 type="button"
@@ -711,11 +747,15 @@ export function MemoryCreateView() {
 
             {create.saved ? (
               <>
-                <Button onPress={startAnother} variant="secondary">
+                <Button className="min-h-11" onPress={startAnother} variant="secondary">
                   <Icon name="Plus" size="sm" />
                   {t('memories.save_another')}
                 </Button>
-                <Button onPress={() => router.push('/memories')} variant="tertiary">
+                <Button
+                  className="min-h-11"
+                  onPress={() => router.push('/memories')}
+                  variant="tertiary"
+                >
                   <Icon name="ArrowLeft" size="sm" />
                   {t('home.view_memories')}
                 </Button>

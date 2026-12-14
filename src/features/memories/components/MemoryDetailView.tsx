@@ -2,6 +2,7 @@
 
 import { Alert, Avatar, Button, Modal, Spinner } from '@heroui/react'
 import { zodResolver } from '@hookform/resolvers/zod'
+import { useQueryClient } from '@tanstack/react-query'
 import { animate } from 'motion/react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
@@ -20,17 +21,47 @@ import { MemoryImage } from '@/components/ui/MemoryImage'
 import { StatePanel } from '@/components/ui/StatePanel'
 import { useCurrentUser } from '@/features/auth/context/CurrentUserContext'
 import { useRelationship } from '@/features/auth/hooks/useProfile'
-import { useDeleteMemory, useMemory, useUpdateMemory } from '@/features/memories/hooks/useMemories'
+import { memoryKeys } from '@/features/memories/api/memoryKeys'
+import {
+  type MemoryEditDivergence,
+  type MemoryEditField,
+  rebaseMemoryEdit,
+} from '@/features/memories/components/memoryEditRebase.logic'
+import { isCurrentMemoryReload } from '@/features/memories/components/memoryEditReload.logic'
+import {
+  useDeleteMemory,
+  useMemory,
+  useRetryMemoryMedia,
+  useUpdateMemory,
+} from '@/features/memories/hooks/useMemories'
+import {
+  acceptMediaRetry,
+  beginMediaRetry,
+  type MemoryMediaKind,
+  type MemoryMediaLoadFailure,
+  type MemoryMediaRetryRequest,
+  withMediaLoadFailure,
+} from '@/features/memories/media.logic'
 import {
   emptyMemoryForm,
   type MemoryFormValues,
   memoryFormSchema,
 } from '@/features/memories/schema'
+import {
+  getAccessibleMemory,
+  isMemoryUpdateConflict,
+  type MemoryUpdateInput,
+} from '@/features/memories/services/memory.service'
+import {
+  buildMemoryUpdatePlan,
+  type MemoryEditRevision,
+  type MemoryEditValues,
+  revisionFromMemory,
+} from '@/features/memories/services/memoryUpdate.logic'
 import type { Memory } from '@/features/memories/types'
 import { toAppError } from '@/lib/errors'
 import { formatDate, formatDateTime, initials } from '@/lib/format'
 import { t } from '@/lib/i18n'
-import { invalidateSignedMediaPaths } from '@/lib/media'
 
 const VIEWER_IMAGE_TRANSITION = {
   duration: 0.18,
@@ -186,6 +217,13 @@ function resolveBackHref(rawFilter: string | null | undefined): string {
   return '/memories'
 }
 
+function mediaRetryLabel(media: MemoryMediaKind, isRetrying: boolean): string {
+  if (media === 'photo') {
+    return isRetrying ? t('memories.image_retrying') : t('memories.image_retry')
+  }
+  return isRetrying ? t('common.loading') : t('common.retry')
+}
+
 function savedFormValues(
   memory: Pick<Memory, 'title' | 'caption' | 'memoryDate'>,
 ): MemoryFormValues {
@@ -194,6 +232,28 @@ function savedFormValues(
     caption: memory.caption ?? '',
     memoryDate: memory.memoryDate ?? '',
   }
+}
+
+function editValuesFromForm(values: MemoryFormValues): MemoryEditValues {
+  return {
+    title: values.title,
+    caption: values.caption || null,
+    memoryDate: values.memoryDate || null,
+  }
+}
+
+function formValuesFromEdit(values: MemoryEditValues): MemoryFormValues {
+  return {
+    title: values.title,
+    caption: values.caption ?? '',
+    memoryDate: values.memoryDate ?? '',
+  }
+}
+
+function editFieldLabel(field: MemoryEditField): string {
+  if (field === 'title') return t('memories.title_label')
+  if (field === 'caption') return t('memories.caption')
+  return t('memories.memory_date')
 }
 
 export function MemoryDetailView({
@@ -205,16 +265,25 @@ export function MemoryDetailView({
 }) {
   const router = useRouter()
   const searchParams = useSearchParams()
+  const queryClient = useQueryClient()
   const { userId } = useCurrentUser()
   const relationship = useRelationship(userId)
   const memoryQuery = useMemory(memoryId)
   const update = useUpdateMemory()
   const remove = useDeleteMemory()
   const [editOpen, setEditOpen] = useState(false)
+  const [editRevision, setEditRevision] = useState<MemoryEditRevision | null>(null)
+  const [editScopeKey, setEditScopeKey] = useState<string | null>(null)
+  const [editDivergences, setEditDivergences] = useState<MemoryEditDivergence[]>([])
+  const [editRowMissing, setEditRowMissing] = useState(false)
+  const [conflictReloadFailed, setConflictReloadFailed] = useState(false)
+  const [conflictReloading, setConflictReloading] = useState(false)
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [fullImageOpen, setFullImageOpen] = useState(false)
   const [fullImageOpenCount, setFullImageOpenCount] = useState(0)
-  const [mediaFailed, setMediaFailed] = useState(false)
+  const [mediaFailure, setMediaFailure] = useState<MemoryMediaLoadFailure | null>(null)
+  const [mediaRetryVersion, setMediaRetryVersion] = useState(0)
+  const retryMemoryMedia = useRetryMemoryMedia()
   const fullImageTriggerRef = useRef<HTMLButtonElement>(null)
   const shouldReduceMotion = useSyncExternalStore(
     subscribeReducedMotion,
@@ -229,27 +298,59 @@ export function MemoryDetailView({
   const backHref = resolveBackHref(searchParams.get('filter') ?? initialFilter)
   const memory = memoryQuery.data
   const isOwn = memory?.userId === userId
-  const displayImageUrl = memory?.videoUrl ? null : (memory?.imageUrl ?? memory?.posterUrl ?? null)
-  const canOpenFullImage = Boolean(displayImageUrl) && !mediaFailed
   const viewerScopeKey = `${userId}:${memoryId}`
+  const mediaState = memory
+    ? withMediaLoadFailure(memory.media, mediaFailure, viewerScopeKey)
+    : ({ kind: 'none' } as const)
+  const retryMediaPending =
+    retryMemoryMedia.isPending && retryMemoryMedia.variables?.memory.id === memory?.id
   const previousScopeKeyRef = useRef(viewerScopeKey)
+  const retryRequestRef = useRef<MemoryMediaRetryRequest | null>(null)
+  const currentViewerScopeKeyRef = useRef(viewerScopeKey)
+  currentViewerScopeKeyRef.current = viewerScopeKey
+  const currentMemoryRef = useRef<Memory | null>(memory ?? null)
+  currentMemoryRef.current = memory ?? null
+  const mountedRef = useRef(true)
+  const editSessionRef = useRef(0)
+  const editReloadAbortRef = useRef<AbortController | null>(null)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      editReloadAbortRef.current?.abort()
+    }
+  }, [])
 
   useEffect(() => {
     if (previousScopeKeyRef.current === viewerScopeKey) return
     previousScopeKeyRef.current = viewerScopeKey
+    editReloadAbortRef.current?.abort()
+    editSessionRef.current += 1
+    setEditOpen(false)
+    setEditRevision(null)
+    setEditScopeKey(null)
+    setEditDivergences([])
+    setEditRowMissing(false)
+    setConflictReloadFailed(false)
     setFullImageOpen(false)
-    setMediaFailed(false)
+    setMediaFailure(null)
+    setMediaRetryVersion(0)
   }, [viewerScopeKey])
 
   useEffect(() => {
-    if (memory?.videoUrl && fullImageOpen) {
+    if (editOpen && !memory) setEditRowMissing(true)
+  }, [editOpen, memory])
+
+  useEffect(() => {
+    if (fullImageOpen && mediaState.kind !== 'ready') {
       setFullImageOpen(false)
     }
-  }, [memory?.videoUrl, fullImageOpen])
+  }, [fullImageOpen, mediaState.kind])
 
   if (memoryQuery.isLoading) return <StatePanel status="loading" />
 
-  if (memoryQuery.isError) {
+  if (memoryQuery.isError && !memory) {
     return (
       <StatePanel
         description={t('errors.generic_body')}
@@ -261,17 +362,25 @@ export function MemoryDetailView({
 
   if (!memory) {
     return (
-      <StatePanel
-        action={
-          <Button onPress={() => router.push(backHref)} size="sm" variant="secondary">
-            <Icon name="ArrowLeft" size="sm" />
-            {t('memories.back_to_list')}
-          </Button>
-        }
-        description={t('memories.not_found_body')}
-        status="error"
-        title={t('memories.not_found_title')}
-      />
+      <>
+        <StatePanel
+          action={
+            <Button
+              className="min-h-11"
+              onPress={() => router.push(backHref)}
+              size="sm"
+              variant="secondary"
+            >
+              <Icon name="ArrowLeft" size="sm" />
+              {t('memories.back_to_list')}
+            </Button>
+          }
+          description={t('memories.not_found_body')}
+          status="error"
+          title={t('memories.not_found_title')}
+        />
+        {renderEditDialog()}
+      </>
     )
   }
 
@@ -286,30 +395,173 @@ export function MemoryDetailView({
       ? t('memories.shared_by_partner')
       : t('memories.shared_by', { name: creatorName })
 
-  function retryMedia() {
-    invalidateSignedMediaPaths(
-      [currentMemory.photoPath, currentMemory.videoPath, currentMemory.posterPath].filter(
-        (path): path is string => Boolean(path),
-      ),
+  function recordMediaLoadFailure(media: MemoryMediaKind, url: string) {
+    setMediaFailure((current) =>
+      current &&
+      current.scopeKey === viewerScopeKey &&
+      current.media === media &&
+      current.url === url
+        ? current
+        : { scopeKey: viewerScopeKey, media, url },
     )
-    void memoryQuery.refetch()
+  }
+
+  function clearMediaLoadFailure(media: MemoryMediaKind, url: string) {
+    setMediaFailure((current) =>
+      current &&
+      current.scopeKey === viewerScopeKey &&
+      current.media === media &&
+      current.url === url
+        ? null
+        : current,
+    )
+  }
+
+  function retryMedia(target: Memory) {
+    const request = beginMediaRetry({
+      attempt: retryRequestRef.current?.attempt ?? 0,
+      viewerScopeKey,
+      memory: target,
+    })
+    retryRequestRef.current = request
+    const isLatestAttempt = () =>
+      retryRequestRef.current?.attempt === request.attempt && mountedRef.current
+    const getCurrentScopeKey = () => (mountedRef.current ? currentViewerScopeKeyRef.current : null)
+    retryMemoryMedia.mutate(
+      {
+        memory: target,
+        viewerId: userId,
+        request,
+        isLatestAttempt,
+        getCurrentScopeKey,
+      },
+      {
+        onSuccess: (refreshed) => {
+          if (
+            !acceptMediaRetry({
+              request,
+              isLatestAttempt: isLatestAttempt(),
+              currentScopeKey: getCurrentScopeKey(),
+              currentMemory: currentMemoryRef.current,
+              refreshed,
+            })
+          ) {
+            return
+          }
+          setMediaFailure(null)
+          setMediaRetryVersion((version) => version + 1)
+        },
+      },
+    )
   }
 
   function openEditModal() {
+    if (conflictReloading || !memory) return
+    editSessionRef.current += 1
     update.reset()
-    form.reset(savedFormValues(currentMemory))
+    setConflictReloadFailed(false)
+    setEditDivergences([])
+    setEditRowMissing(false)
+    setEditScopeKey(viewerScopeKey)
+    form.reset(savedFormValues(memory))
+    setEditRevision(revisionFromMemory(memory))
     setEditOpen(true)
   }
 
   function handleEditOpenChange(nextOpen: boolean) {
     if (!nextOpen) {
-      if (update.isPending) return
+      if (update.isPending || conflictReloading) return
+      editSessionRef.current += 1
       setEditOpen(false)
+      setEditRevision(null)
+      setEditScopeKey(null)
+      setEditDivergences([])
+      setEditRowMissing(false)
+      setConflictReloadFailed(false)
       update.reset()
-      form.reset(savedFormValues(currentMemory))
+      if (memory) form.reset(savedFormValues(memory))
       return
     }
     openEditModal()
+  }
+
+  function closeEditAfterSave() {
+    editSessionRef.current += 1
+    setEditOpen(false)
+    setEditRevision(null)
+    setEditScopeKey(null)
+    setEditDivergences([])
+    setEditRowMissing(false)
+    setConflictReloadFailed(false)
+    update.reset()
+  }
+
+  async function reloadEditAfterConflict() {
+    if (update.isPending || conflictReloading || !editRevision || editRowMissing) return
+    const session = editSessionRef.current
+    const scopeKey = viewerScopeKey
+    const controller = new AbortController()
+    const stillCurrent = () =>
+      isCurrentMemoryReload({
+        mounted: mountedRef.current,
+        session,
+        currentSession: editSessionRef.current,
+        scopeKey,
+        currentScopeKey: currentViewerScopeKeyRef.current,
+      })
+
+    editReloadAbortRef.current?.abort()
+    editReloadAbortRef.current = controller
+    setConflictReloading(true)
+
+    try {
+      let latest: Memory | null
+      try {
+        latest = await getAccessibleMemory(memoryId, {
+          viewerId: userId,
+          signal: controller.signal,
+        })
+      } catch {
+        if (!controller.signal.aborted && stillCurrent()) setConflictReloadFailed(true)
+        return
+      }
+
+      if (controller.signal.aborted || !stillCurrent()) return
+
+      queryClient.setQueryData(memoryKeys.detail(userId, memoryId), latest)
+
+      const rebase = rebaseMemoryEdit({
+        base: editRevision,
+        local: editValuesFromForm(form.getValues()),
+        remote: latest ? revisionFromMemory(latest) : null,
+      })
+
+      setConflictReloadFailed(false)
+      update.reset()
+
+      if (rebase.kind === 'deleted') {
+        setEditRowMissing(true)
+        setEditDivergences([])
+        return
+      }
+
+      setEditRowMissing(false)
+      form.reset(formValuesFromEdit(rebase.values))
+      if (latest) setEditRevision(revisionFromMemory(latest))
+      setEditDivergences(rebase.divergent)
+    } finally {
+      if (editReloadAbortRef.current === controller) editReloadAbortRef.current = null
+      setConflictReloading(false)
+    }
+  }
+
+  function resolveEditDivergence(field: MemoryEditField, choice: 'local' | 'remote') {
+    const divergence = editDivergences.find((item) => item.field === field)
+    if (!divergence) return
+    if (choice === 'remote') {
+      form.setValue(field, divergence.remote, { shouldDirty: true })
+    }
+    setEditDivergences((current) => current.filter((item) => item.field !== field))
   }
 
   function openDeleteModal() {
@@ -339,11 +591,221 @@ export function MemoryDetailView({
     }
   }
 
+  function renderEditDialog() {
+    const rowMissing = editRowMissing || !memory
+    const divergencePending = editDivergences.length > 0
+    const editLocked = update.isPending || conflictReloading || divergencePending
+    const fieldsDisabled = editLocked && !rowMissing
+    const showConflict = update.isError && isMemoryUpdateConflict(update.error)
+
+    return (
+      <Modal.Backdrop
+        isOpen={editOpen && editScopeKey === viewerScopeKey}
+        onOpenChange={handleEditOpenChange}
+      >
+        <Modal.Container>
+          <Modal.Dialog className="sm:max-w-lg">
+            <Modal.CloseTrigger aria-label={t('memories.edit_close')} className="size-11">
+              <Icon name="X" size="md" />
+            </Modal.CloseTrigger>
+            <Modal.Header>
+              <Modal.Heading>{t('memories.edit_title')}</Modal.Heading>
+            </Modal.Header>
+            <Modal.Body>
+              <form
+                className="flex flex-col gap-4"
+                onSubmit={form.handleSubmit((values) => {
+                  if (
+                    update.isPending ||
+                    conflictReloading ||
+                    rowMissing ||
+                    divergencePending ||
+                    !editRevision
+                  ) {
+                    return
+                  }
+                  const plan = buildMemoryUpdatePlan(values, editRevision)
+                  if (plan.kind === 'unchanged') {
+                    closeEditAfterSave()
+                    return
+                  }
+                  const payload: MemoryUpdateInput = {
+                    title: values.title,
+                    caption: values.caption || null,
+                    memoryDate: values.memoryDate || null,
+                    expectedRevision: editRevision,
+                  }
+                  update.mutate({ memoryId, values: payload }, { onSuccess: closeEditAfterSave })
+                })}
+              >
+                <ControlledField
+                  control={form.control}
+                  isDisabled={fieldsDisabled}
+                  isReadOnly={rowMissing}
+                  isRequired
+                  label={t('memories.title_label')}
+                  name="title"
+                />
+                <ControlledField
+                  control={form.control}
+                  isDisabled={fieldsDisabled}
+                  isReadOnly={rowMissing}
+                  label={t('memories.caption')}
+                  multiline
+                  name="caption"
+                  placeholder={t('memories.caption_placeholder')}
+                />
+                <ControlledField
+                  control={form.control}
+                  isDisabled={fieldsDisabled}
+                  isReadOnly={rowMissing}
+                  label={t('memories.memory_date')}
+                  name="memoryDate"
+                  type="date"
+                />
+                {rowMissing ? (
+                  <Alert role="alert" status="danger">
+                    <Alert.Indicator>
+                      <Icon name="CircleAlert" size="sm" />
+                    </Alert.Indicator>
+                    <Alert.Content>
+                      <Alert.Title>Kỷ niệm không còn tồn tại</Alert.Title>
+                      <Alert.Description>
+                        Kỷ niệm này đã bị xoá nên mình không thể lưu. Nội dung bạn nhập vẫn được giữ
+                        lại để bạn chọn và sao chép.
+                      </Alert.Description>
+                    </Alert.Content>
+                  </Alert>
+                ) : divergencePending ? (
+                  <Alert role="alert" status="warning">
+                    <Alert.Indicator>
+                      <Icon name="CircleAlert" size="sm" />
+                    </Alert.Indicator>
+                    <Alert.Content>
+                      <Alert.Title>Có trường bị thay đổi ở cả hai nơi</Alert.Title>
+                      <Alert.Description>
+                        Bản mới nhất cũng đổi những trường dưới đây. Chọn giữ bản nào cho từng
+                        trường trước khi lưu.
+                      </Alert.Description>
+                      <ul className="mt-3 flex flex-col gap-3">
+                        {editDivergences.map((divergence) => (
+                          <li className="flex min-w-0 flex-col gap-2" key={divergence.field}>
+                            <span className="text-sm font-medium text-foreground">
+                              {editFieldLabel(divergence.field)}
+                            </span>
+                            <span className="text-xs text-muted">
+                              Bản của bạn:{' '}
+                              <span className="break-words whitespace-pre-wrap text-foreground">
+                                {divergence.local || '(trống)'}
+                              </span>
+                            </span>
+                            <span className="text-xs text-muted">
+                              Bản mới nhất:{' '}
+                              <span className="break-words whitespace-pre-wrap text-foreground">
+                                {divergence.remote || '(trống)'}
+                              </span>
+                            </span>
+                            <div className="flex flex-wrap gap-2">
+                              <Button
+                                aria-label={`${editFieldLabel(divergence.field)}: giữ bản của tôi`}
+                                className="min-h-11"
+                                onPress={() => resolveEditDivergence(divergence.field, 'local')}
+                                size="sm"
+                                variant="secondary"
+                              >
+                                Giữ bản của tôi
+                              </Button>
+                              <Button
+                                aria-label={`${editFieldLabel(divergence.field)}: dùng bản mới nhất`}
+                                className="min-h-11"
+                                onPress={() => resolveEditDivergence(divergence.field, 'remote')}
+                                size="sm"
+                                variant="secondary"
+                              >
+                                Dùng bản mới nhất
+                              </Button>
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
+                    </Alert.Content>
+                  </Alert>
+                ) : showConflict ? (
+                  <Alert role="alert" status="warning">
+                    <Alert.Indicator>
+                      <Icon name="CircleAlert" size="sm" />
+                    </Alert.Indicator>
+                    <Alert.Content>
+                      <Alert.Title>Kỷ niệm đã thay đổi ở nơi khác</Alert.Title>
+                      <Alert.Description>
+                        Mình chưa lưu để tránh ghi đè thay đổi mới hơn. Nội dung bạn nhập vẫn được
+                        giữ nguyên. Tải lại bản mới nhất sẽ giữ phần bạn đã sửa và cập nhật phần còn
+                        lại.
+                        {conflictReloadFailed
+                          ? ' Không tải lại được lúc này, bạn thử lại giúp mình nhé.'
+                          : ''}
+                      </Alert.Description>
+                      <Button
+                        aria-busy={conflictReloading || undefined}
+                        className="mt-2 min-h-11 w-fit"
+                        isDisabled={update.isPending || conflictReloading}
+                        isPending={conflictReloading}
+                        onPress={() => void reloadEditAfterConflict()}
+                        size="sm"
+                        variant="secondary"
+                      >
+                        {conflictReloading ? (
+                          <Spinner color="current" size="sm" />
+                        ) : (
+                          <Icon name="RefreshCw" size="sm" />
+                        )}
+                        Tải lại bản mới nhất
+                      </Button>
+                    </Alert.Content>
+                  </Alert>
+                ) : update.isError ? (
+                  <Alert role="alert" status="danger">
+                    <Alert.Indicator>
+                      <Icon name="CircleAlert" size="sm" />
+                    </Alert.Indicator>
+                    <Alert.Content>
+                      <Alert.Title>{t('common.error_title')}</Alert.Title>
+                    </Alert.Content>
+                  </Alert>
+                ) : null}
+                <div className="flex flex-wrap justify-end gap-2 pt-2">
+                  <Button
+                    className="min-h-11"
+                    isDisabled={update.isPending || conflictReloading}
+                    onPress={() => handleEditOpenChange(false)}
+                    variant="secondary"
+                  >
+                    {t('common.cancel')}
+                  </Button>
+                  <Button
+                    aria-busy={editLocked || undefined}
+                    className="min-h-11"
+                    isDisabled={editLocked || rowMissing}
+                    isPending={update.isPending}
+                    type="submit"
+                  >
+                    {update.isPending ? <Spinner color="current" size="sm" /> : null}
+                    {update.isPending ? t('common.saving') : t('common.save')}
+                  </Button>
+                </div>
+              </form>
+            </Modal.Body>
+          </Modal.Dialog>
+        </Modal.Container>
+      </Modal.Backdrop>
+    )
+  }
+
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Link
-          className="focus-ring inline-flex min-h-10 items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium text-muted hover:text-foreground"
+          className="focus-ring inline-flex min-h-11 items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium text-muted hover:text-foreground"
           href={backHref}
         >
           <Icon name="ArrowLeft" size="sm" />
@@ -351,11 +813,11 @@ export function MemoryDetailView({
         </Link>
         {isOwn ? (
           <div className="flex flex-wrap gap-2">
-            <Button onPress={openEditModal} size="sm" variant="secondary">
+            <Button className="min-h-11" onPress={openEditModal} size="sm" variant="secondary">
               <Icon name="Pencil" size="sm" />
               {t('common.edit')}
             </Button>
-            <Button onPress={openDeleteModal} size="sm" variant="danger-soft">
+            <Button className="min-h-11" onPress={openDeleteModal} size="sm" variant="danger-soft">
               <Icon name="Trash2" size="sm" />
               {t('common.delete')}
             </Button>
@@ -365,64 +827,94 @@ export function MemoryDetailView({
 
       <div className="grid gap-6 lg:grid-cols-[1.15fr_0.85fr]">
         <div className="flex min-w-0 flex-col gap-3">
-          {memory.videoUrl ? (
+          {mediaState.kind === 'ready' && mediaState.media === 'video' ? (
             <video
               className="w-full rounded-3xl bg-black shadow-sm"
               controls
+              key={`${mediaState.url}:${mediaRetryVersion}`}
+              onError={() => recordMediaLoadFailure('video', mediaState.url)}
               playsInline
-              poster={memory.posterUrl ?? undefined}
+              poster={mediaState.posterUrl ?? undefined}
               preload="metadata"
-              src={memory.videoUrl}
+              src={mediaState.url}
             />
-          ) : (
+          ) : mediaState.kind === 'ready' ? (
             <div className="flex flex-col gap-3">
               <div className="overflow-hidden rounded-3xl bg-surface-secondary shadow-sm">
                 <MemoryImage
                   alt={memory.title}
                   className="max-h-[30rem] w-full object-contain"
-                  isRetrying={memoryQuery.isFetching}
-                  onLoadStatusChange={setMediaFailed}
-                  onRetry={retryMedia}
+                  key={`${mediaState.url}:${mediaRetryVersion}`}
+                  onLoadStatusChange={(failed) => {
+                    if (failed) {
+                      recordMediaLoadFailure('photo', mediaState.url)
+                    } else {
+                      clearMediaLoadFailure('photo', mediaState.url)
+                    }
+                  }}
                   placeholderClassName="aspect-4/3 w-full"
-                  placeholderLabel={
-                    memory.photoPath
-                      ? t('memories.image_locked')
-                      : t('memories.no_image_placeholder')
-                  }
-                  src={displayImageUrl}
+                  placeholderLabel={t('memories.image_locked')}
+                  src={mediaState.url}
                 />
               </div>
-              {canOpenFullImage ? (
-                <div className="flex justify-end">
-                  <Button
-                    onPress={() => handleFullImageOpenChange(true)}
-                    ref={fullImageTriggerRef}
-                    size="sm"
-                    variant="secondary"
-                  >
-                    <Icon name="Image" size="sm" />
-                    {t('memories.view_full_image')}
-                  </Button>
-                </div>
-              ) : null}
+              <div className="flex justify-end">
+                <Button
+                  className="min-h-11"
+                  onPress={() => handleFullImageOpenChange(true)}
+                  ref={fullImageTriggerRef}
+                  size="sm"
+                  variant="secondary"
+                >
+                  <Icon name="Image" size="sm" />
+                  {t('memories.view_full_image')}
+                </Button>
+              </div>
             </div>
-          )}
-          {memory.photoPath && !memory.imageUrl ? (
-            <Alert role="alert" status="warning">
+          ) : mediaState.kind === 'sign_failed' || mediaState.kind === 'load_failed' ? (
+            <Alert role="alert" status="danger">
               <Alert.Indicator>
                 <Icon name="CircleAlert" size="sm" />
               </Alert.Indicator>
               <Alert.Content>
-                <Alert.Title>{t('memories.permission_denied_title')}</Alert.Title>
-                <Alert.Description>{t('memories.permission_denied_body')}</Alert.Description>
+                <Alert.Title>
+                  {mediaState.media === 'photo'
+                    ? t('memories.image_locked')
+                    : t('common.error_title')}
+                </Alert.Title>
+                <Alert.Description>{t('errors.generic_body')}</Alert.Description>
+                <Button
+                  aria-busy={retryMediaPending || undefined}
+                  className="mt-2 min-h-11 w-fit"
+                  isPending={retryMediaPending}
+                  onPress={() => retryMedia(currentMemory)}
+                  size="sm"
+                  variant="secondary"
+                >
+                  {retryMediaPending ? (
+                    <Spinner color="current" size="sm" />
+                  ) : (
+                    <Icon name="RefreshCw" size="sm" />
+                  )}
+                  {mediaRetryLabel(mediaState.media, retryMediaPending)}
+                </Button>
               </Alert.Content>
             </Alert>
-          ) : null}
+          ) : (
+            <div className="overflow-hidden rounded-3xl bg-surface-secondary shadow-sm">
+              <MemoryImage
+                alt={memory.title}
+                className="max-h-[30rem] w-full object-contain"
+                placeholderClassName="aspect-4/3 w-full"
+                placeholderLabel={t('memories.no_image_placeholder')}
+                src={null}
+              />
+            </div>
+          )}
         </div>
 
         <div className="card-soft flex min-w-0 flex-col gap-5 p-5 sm:p-6">
           <div className="flex min-w-0 flex-col gap-2">
-            <h1 className="text-2xl font-semibold tracking-tight text-foreground">
+            <h1 className="text-2xl font-semibold tracking-tight text-foreground [overflow-wrap:anywhere]">
               {memory.title}
             </h1>
             <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
@@ -441,12 +933,10 @@ export function MemoryDetailView({
           </div>
 
           {memory.caption ? (
-            <p className="text-sm leading-relaxed whitespace-pre-wrap text-foreground">
+            <p className="text-sm leading-relaxed whitespace-pre-wrap text-foreground [overflow-wrap:anywhere]">
               {memory.caption}
             </p>
-          ) : (
-            <p className="text-sm text-muted">{t('memories.caption_placeholder')}</p>
-          )}
+          ) : null}
 
           <div className="mt-auto flex min-w-0 items-center gap-3 border-t border-border pt-4">
             <Avatar className="size-9 shrink-0">
@@ -505,116 +995,22 @@ export function MemoryDetailView({
               <MemoryImage
                 alt={currentMemory.title}
                 className="block h-auto max-h-full w-auto max-w-full rounded-xl object-contain"
-                isRetrying={memoryQuery.isFetching}
-                onRetry={retryMedia}
-                placeholderClassName="w-full max-w-md rounded-2xl border border-border"
-                placeholderLabel={
-                  currentMemory.photoPath
-                    ? t('memories.image_locked')
-                    : t('memories.no_image_placeholder')
+                isRetrying={retryMediaPending}
+                onRetry={() => retryMedia(currentMemory)}
+                placeholderClassName="w-full max-w-md rounded-2xl border border-border [&_button]:min-h-11"
+                placeholderLabel={t('memories.image_locked')}
+                src={
+                  mediaState.kind === 'ready' && mediaState.media === 'photo'
+                    ? mediaState.url
+                    : null
                 }
-                src={displayImageUrl}
               />
-              {currentMemory.photoPath && !currentMemory.imageUrl ? (
-                <Alert className="w-full max-w-md shrink-0" role="alert" status="warning">
-                  <Alert.Indicator>
-                    <Icon name="CircleAlert" size="sm" />
-                  </Alert.Indicator>
-                  <Alert.Content>
-                    <Alert.Title>{t('memories.permission_denied_title')}</Alert.Title>
-                    <Alert.Description>{t('memories.permission_denied_body')}</Alert.Description>
-                  </Alert.Content>
-                </Alert>
-              ) : null}
             </ViewerImageBody>
           </Modal.Dialog>
         </Modal.Container>
       </Modal.Backdrop>
 
-      <Modal.Backdrop isOpen={editOpen} onOpenChange={handleEditOpenChange}>
-        <Modal.Container>
-          <Modal.Dialog className="sm:max-w-lg">
-            <Modal.CloseTrigger aria-label={t('memories.edit_close')} className="size-11">
-              <Icon name="X" size="md" />
-            </Modal.CloseTrigger>
-            <Modal.Header>
-              <Modal.Heading>{t('memories.edit_title')}</Modal.Heading>
-            </Modal.Header>
-            <Modal.Body>
-              <form
-                className="flex flex-col gap-4"
-                onSubmit={form.handleSubmit((values) => {
-                  if (update.isPending) return
-                  update.mutate(
-                    {
-                      memoryId,
-                      values: {
-                        title: values.title,
-                        caption: values.caption || null,
-                        memoryDate: values.memoryDate || null,
-                      },
-                    },
-                    {
-                      onSuccess: () => {
-                        setEditOpen(false)
-                        update.reset()
-                      },
-                    },
-                  )
-                })}
-              >
-                <ControlledField
-                  control={form.control}
-                  isDisabled={update.isPending}
-                  isRequired
-                  label={t('memories.title_label')}
-                  name="title"
-                />
-                <ControlledField
-                  control={form.control}
-                  isDisabled={update.isPending}
-                  label={t('memories.caption')}
-                  name="caption"
-                />
-                <ControlledField
-                  control={form.control}
-                  isDisabled={update.isPending}
-                  label={t('memories.memory_date')}
-                  name="memoryDate"
-                  type="date"
-                />
-                {update.isError ? (
-                  <Alert role="alert" status="danger">
-                    <Alert.Indicator>
-                      <Icon name="CircleAlert" size="sm" />
-                    </Alert.Indicator>
-                    <Alert.Content>
-                      <Alert.Title>{t('common.error_title')}</Alert.Title>
-                    </Alert.Content>
-                  </Alert>
-                ) : null}
-                <div className="flex flex-wrap justify-end gap-2 pt-2">
-                  <Button
-                    isDisabled={update.isPending}
-                    onPress={() => handleEditOpenChange(false)}
-                    variant="secondary"
-                  >
-                    {t('common.cancel')}
-                  </Button>
-                  <Button
-                    aria-busy={update.isPending || undefined}
-                    isPending={update.isPending}
-                    type="submit"
-                  >
-                    {update.isPending ? <Spinner color="current" size="sm" /> : null}
-                    {update.isPending ? t('common.saving') : t('common.save')}
-                  </Button>
-                </div>
-              </form>
-            </Modal.Body>
-          </Modal.Dialog>
-        </Modal.Container>
-      </Modal.Backdrop>
+      {renderEditDialog()}
 
       <Modal.Backdrop isOpen={deleteOpen} onOpenChange={handleDeleteOpenChange}>
         <Modal.Container>
@@ -640,11 +1036,17 @@ export function MemoryDetailView({
               ) : null}
             </Modal.Body>
             <Modal.Footer>
-              <Button isDisabled={remove.isPending} slot="close" variant="secondary">
+              <Button
+                className="min-h-11"
+                isDisabled={remove.isPending}
+                slot="close"
+                variant="secondary"
+              >
                 {t('common.cancel')}
               </Button>
               <Button
                 aria-busy={remove.isPending || undefined}
+                className="min-h-11"
                 isPending={remove.isPending}
                 onPress={() => {
                   if (remove.isPending) return

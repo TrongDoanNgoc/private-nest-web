@@ -22,7 +22,7 @@ export function PublicShell({
       <header className="sticky top-0 z-30 border-b border-border/70 bg-background/85 backdrop-blur-xl">
         <div className="app-shell flex h-16 items-center justify-between gap-2">
           <Link
-            className="focus-ring flex min-w-0 shrink-0 items-center gap-2 rounded-2xl py-1"
+            className="focus-ring flex min-h-11 min-w-0 shrink-0 items-center gap-2 rounded-2xl py-1"
             href="/"
           >
             <Image
@@ -36,7 +36,7 @@ export function PublicShell({
               <span className="whitespace-nowrap text-sm font-semibold tracking-tight text-foreground">
                 {t('common.app_name')}
               </span>
-              <span className="mt-1 hidden text-[11px] text-muted sm:inline">
+              <span className="mt-1 hidden text-[11px] text-muted lg:inline">
                 {t('common.tagline')}
               </span>
             </span>
@@ -47,7 +47,7 @@ export function PublicShell({
           {headerActions ? (
             <nav
               aria-label={t('nav.public_label')}
-              className="flex shrink-0 items-center gap-1.5 sm:gap-2"
+              className="flex shrink-0 items-center gap-2 sm:gap-3"
             >
               {headerActions}
             </nav>

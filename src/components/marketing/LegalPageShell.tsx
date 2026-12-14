@@ -9,7 +9,7 @@ export function PublicHeaderActions({ authed }: { authed: boolean }) {
   if (authed) {
     return (
       <Link
-        className="focus-ring inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-field-border bg-surface px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-surface-secondary sm:px-4 sm:py-2 sm:text-sm"
+        className="focus-ring inline-flex min-h-11 items-center gap-1.5 whitespace-nowrap rounded-full border border-field-border bg-surface px-3 text-sm font-medium text-foreground transition-colors hover:bg-surface-secondary sm:px-4"
         href="/home"
       >
         <Icon name="Home" size="sm" />
@@ -21,13 +21,13 @@ export function PublicHeaderActions({ authed }: { authed: boolean }) {
   return (
     <>
       <Link
-        className="focus-ring inline-flex items-center whitespace-nowrap rounded-full px-2.5 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-surface-secondary sm:px-4 sm:py-2 sm:text-sm"
+        className="focus-ring inline-flex min-h-11 items-center whitespace-nowrap rounded-full px-1.5 text-sm font-medium text-foreground transition-colors hover:bg-surface-secondary min-[375px]:px-3 sm:px-4"
         href="/login"
       >
         {t('common.login')}
       </Link>
       <Link
-        className="focus-ring inline-flex items-center whitespace-nowrap rounded-full border border-field-border bg-surface px-2.5 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-surface-secondary sm:px-4 sm:py-2 sm:text-sm"
+        className="focus-ring inline-flex min-h-11 items-center whitespace-nowrap rounded-full border border-field-border bg-surface px-1.5 text-sm font-medium text-foreground transition-colors hover:bg-surface-secondary min-[375px]:px-3 sm:px-4"
         href="/register"
       >
         <span className="sm:hidden">{t('landing.nav_register')}</span>
@@ -51,7 +51,7 @@ export async function LegalPageShell({ title, children }: LegalPageShellProps) {
       <article className="app-shell py-10 sm:py-14">
         <div className="mx-auto max-w-3xl">
           <Link
-            className="focus-ring inline-flex items-center gap-1.5 rounded-sm text-sm font-medium text-muted transition-colors hover:text-foreground"
+            className="focus-ring inline-flex min-h-11 items-center gap-1.5 rounded-sm text-sm font-medium text-muted transition-colors hover:text-foreground"
             href="/"
           >
             <Icon name="ArrowLeft" size="sm" />
