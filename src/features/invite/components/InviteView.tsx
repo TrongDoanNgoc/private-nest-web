@@ -46,7 +46,8 @@ function InviteShell({
   icon = 'Heart',
   tone = 'accent',
   statusLabel,
-  role,
+  statusRole,
+  focusTitle = false,
   children,
 }: {
   title: string
@@ -54,14 +55,20 @@ function InviteShell({
   icon?: IconName
   tone?: ShellTone
   statusLabel?: string
-  role?: 'status'
+  statusRole?: 'status'
+  focusTitle?: boolean
   children?: ReactNode
 }) {
   const toneClass = TONE_CLASSES[tone]
+  const titleRef = useRef<HTMLHeadingElement>(null)
+
+  useEffect(() => {
+    if (focusTitle) titleRef.current?.focus()
+  }, [focusTitle])
 
   return (
-    <div className="card-soft flex w-full min-w-0 flex-col gap-4 p-5 sm:p-8" role={role}>
-      <div className="flex min-w-0 flex-col gap-2.5">
+    <div className="card-soft flex w-full min-w-0 flex-col gap-4 p-5 sm:p-8">
+      <div className="flex min-w-0 flex-col gap-2.5" role={statusRole}>
         <div className="flex flex-wrap items-center gap-2.5">
           <span
             aria-hidden="true"
@@ -77,7 +84,11 @@ function InviteShell({
             </span>
           ) : null}
         </div>
-        <h1 className="text-2xl font-semibold tracking-tight text-foreground [overflow-wrap:anywhere]">
+        <h1
+          className="focus-ring text-2xl font-semibold tracking-tight text-foreground [overflow-wrap:anywhere]"
+          ref={titleRef}
+          tabIndex={focusTitle ? -1 : undefined}
+        >
           {title}
         </h1>
         {description ? (
@@ -312,9 +323,10 @@ function InviteSession({
       return (
         <InviteShell
           description={t('invite.accepted_body')}
+          focusTitle
           icon="CircleCheck"
-          role="status"
           statusLabel={t('invite.status_accepted')}
+          statusRole="status"
           title={t('invite.accepted_title')}
           tone="success"
         >
@@ -694,14 +706,16 @@ function InviteSession({
   }
 
   return (
-    <PublicShell
-      headerActions={headerActions}
-      mainClassName="flex items-center justify-center px-4 py-8 sm:py-10"
-    >
-      <div className="flex w-full max-w-lg min-w-0 flex-col gap-4">
-        <ConfigBanner />
-        <InviteLinkCard.EmphasisScope>{renderBody()}</InviteLinkCard.EmphasisScope>
-      </div>
-    </PublicShell>
+    <div className="[&_header_nav_a]:min-h-11">
+      <PublicShell
+        headerActions={headerActions}
+        mainClassName="flex items-center justify-center px-4 py-8 sm:py-10"
+      >
+        <div className="flex w-full max-w-lg min-w-0 flex-col gap-4">
+          <ConfigBanner />
+          <InviteLinkCard.EmphasisScope>{renderBody()}</InviteLinkCard.EmphasisScope>
+        </div>
+      </PublicShell>
+    </div>
   )
 }

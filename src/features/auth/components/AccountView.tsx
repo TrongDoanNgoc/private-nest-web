@@ -64,12 +64,11 @@ export function AccountView() {
   const profileNameEchoesEmail =
     profileName !== '' && profileName.toLowerCase() === accountEmail.toLowerCase()
   const profileSubtitle = profileNameEchoesEmail ? '' : profileName
-  const editableName = profileNameEchoesEmail ? '' : (profile.data?.fullName ?? '')
 
   useEffect(() => {
     if (!profile.data) return
-    profileForm.reset({ fullName: editableName })
-  }, [editableName, profile.data, profileForm])
+    profileForm.reset({ fullName: profile.data.fullName ?? '' })
+  }, [profile.data, profileForm])
 
   if (profile.isLoading) return <StatePanel status="loading" />
 

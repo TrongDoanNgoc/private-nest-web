@@ -1,6 +1,6 @@
 'use client'
 
-import { Alert, Button, Spinner } from '@heroui/react'
+import { Alert, Button, Disclosure, Spinner } from '@heroui/react'
 import {
   createContext,
   type ReactNode,
@@ -312,6 +312,101 @@ function InviteLinkCardRoot({ showTitle = true }: InviteLinkCardProps) {
       )
     }
 
+    const appLinkField = (
+      <div className="flex min-w-0 flex-col gap-2">
+        <label
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-muted"
+          htmlFor={appInputId}
+        >
+          <Icon name="ExternalLink" size="sm" />
+          <span>{t('invite.app_link_label')}</span>
+        </label>
+        <div className="flex min-w-0 flex-col gap-2 sm:flex-row">
+          <input
+            className={`focus-ring w-full min-w-0 flex-1 rounded-xl border border-field-border bg-field px-3 py-2 text-sm text-field-foreground ${targetClass}`}
+            id={appInputId}
+            onClick={(event) => event.currentTarget.select()}
+            onFocus={(event) => event.currentTarget.select()}
+            readOnly
+            ref={appInputRef}
+            value={appLink}
+          />
+          <Button
+            aria-busy={pendingAction === 'app' || undefined}
+            className={`w-full shrink-0 sm:w-auto ${targetClass}`}
+            isDisabled={pendingAction === 'web' || pendingAction === 'share'}
+            isPending={pendingAction === 'app'}
+            onPress={() => void copy(appLink, 'app')}
+            size="sm"
+            variant={appCopyVariant}
+          >
+            {pendingAction === 'app' ? (
+              <Spinner color="current" size="sm" />
+            ) : (
+              <Icon name={appCopied ? 'Check' : 'Copy'} size="sm" />
+            )}
+            <span>{appCopied ? t('invite.app_link_copied') : t('invite.copy_app_link')}</span>
+          </Button>
+        </div>
+      </div>
+    )
+
+    const webOpenAction = (
+      <a
+        className={`focus-ring inline-flex items-center gap-1.5 rounded-full border ${openLinkBorder} bg-surface px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-surface-secondary ${targetClass}`}
+        href={webLink}
+        rel="noreferrer"
+        target="_blank"
+      >
+        <Icon name="ExternalLink" size="sm" />
+        <span>{t('invite.open_link')}</span>
+      </a>
+    )
+
+    const appOpenAction = (
+      <a
+        className={`focus-ring inline-flex items-center gap-1.5 rounded-full border ${openLinkBorder} bg-surface px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-surface-secondary ${targetClass}`}
+        href={appLink}
+      >
+        <Icon name="Link" size="sm" />
+        <span>{t('invite.open_app_link')}</span>
+      </a>
+    )
+
+    const copyAlerts = (
+      <>
+        {copyFeedback?.status === 'copied' ? (
+          <Alert role="status" status="success">
+            <Alert.Indicator>
+              <Icon name="CircleCheck" size="sm" />
+            </Alert.Indicator>
+            <Alert.Content>
+              <Alert.Title>
+                {copyFeedback.kind === 'web'
+                  ? t('invite.copy_web_success')
+                  : t('invite.copy_app_success')}
+              </Alert.Title>
+            </Alert.Content>
+          </Alert>
+        ) : null}
+        {copyFeedback?.status === 'failed' ? (
+          <Alert role="alert" status="warning">
+            <Alert.Indicator>
+              <Icon name="CircleAlert" size="sm" />
+            </Alert.Indicator>
+            <Alert.Content>
+              <Alert.Title>
+                {copyFeedback.kind === 'web'
+                  ? t('invite.copy_web_failed')
+                  : t('invite.copy_app_failed')}
+              </Alert.Title>
+              <Alert.Description>{t('invite.copy_manual_hint')}</Alert.Description>
+            </Alert.Content>
+          </Alert>
+        ) : null}
+      </>
+    )
+
     return (
       <div className="flex min-w-0 flex-col gap-4">
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-accent-soft/60 px-4 py-3">
@@ -374,92 +469,42 @@ function InviteLinkCardRoot({ showTitle = true }: InviteLinkCardProps) {
           ) : null}
         </div>
 
-        <div className="flex min-w-0 flex-col gap-2">
-          <label
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-muted"
-            htmlFor={appInputId}
-          >
-            <Icon name="ExternalLink" size="sm" />
-            <span>{t('invite.app_link_label')}</span>
-          </label>
-          <div className="flex min-w-0 flex-col gap-2 sm:flex-row">
-            <input
-              className={`focus-ring w-full min-w-0 flex-1 rounded-xl border border-field-border bg-field px-3 py-2 text-sm text-field-foreground ${targetClass}`}
-              id={appInputId}
-              onClick={(event) => event.currentTarget.select()}
-              onFocus={(event) => event.currentTarget.select()}
-              readOnly
-              ref={appInputRef}
-              value={appLink}
-            />
-            <Button
-              aria-busy={pendingAction === 'app' || undefined}
-              className={`w-full shrink-0 sm:w-auto ${targetClass}`}
-              isDisabled={pendingAction === 'web' || pendingAction === 'share'}
-              isPending={pendingAction === 'app'}
-              onPress={() => void copy(appLink, 'app')}
-              size="sm"
-              variant={appCopyVariant}
-            >
-              {pendingAction === 'app' ? (
-                <Spinner color="current" size="sm" />
-              ) : (
-                <Icon name={appCopied ? 'Check' : 'Copy'} size="sm" />
-              )}
-              <span>{appCopied ? t('invite.app_link_copied') : t('invite.copy_app_link')}</span>
-            </Button>
-          </div>
-        </div>
-
-        {copyFeedback?.status === 'copied' ? (
-          <Alert role="status" status="success">
-            <Alert.Indicator>
-              <Icon name="CircleCheck" size="sm" />
-            </Alert.Indicator>
-            <Alert.Content>
-              <Alert.Title>
-                {copyFeedback.kind === 'web'
-                  ? t('invite.copy_web_success')
-                  : t('invite.copy_app_success')}
-              </Alert.Title>
-            </Alert.Content>
-          </Alert>
-        ) : null}
-
-        {copyFeedback?.status === 'failed' ? (
-          <Alert role="alert" status="warning">
-            <Alert.Indicator>
-              <Icon name="CircleAlert" size="sm" />
-            </Alert.Indicator>
-            <Alert.Content>
-              <Alert.Title>
-                {copyFeedback.kind === 'web'
-                  ? t('invite.copy_web_failed')
-                  : t('invite.copy_app_failed')}
-              </Alert.Title>
-              <Alert.Description>{t('invite.copy_manual_hint')}</Alert.Description>
-            </Alert.Content>
-          </Alert>
-        ) : null}
-
-        <div className="flex flex-wrap gap-2">
-          <a
-            className={`focus-ring inline-flex items-center gap-1.5 rounded-full border ${openLinkBorder} bg-surface px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-surface-secondary ${targetClass}`}
-            href={webLink}
-            rel="noreferrer"
-            target="_blank"
-          >
-            <Icon name="ExternalLink" size="sm" />
-            <span>{t('invite.open_link')}</span>
-          </a>
-          <a
-            className={`focus-ring inline-flex items-center gap-1.5 rounded-full border ${openLinkBorder} bg-surface px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-surface-secondary ${targetClass}`}
-            href={appLink}
-          >
-            <Icon name="Link" size="sm" />
-            <span>{t('invite.open_app_link')}</span>
-          </a>
-        </div>
+        {isEmphasized ? (
+          <>
+            {copyAlerts}
+            <div className="flex flex-wrap gap-2">{webOpenAction}</div>
+            <Disclosure>
+              <Disclosure.Heading>
+                <Button
+                  className="min-h-11 w-full justify-between"
+                  slot="trigger"
+                  variant="tertiary"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <Icon name="ExternalLink" size="sm" />
+                    <span>{t('invite.open_app_link')}</span>
+                  </span>
+                  <Disclosure.Indicator />
+                </Button>
+              </Disclosure.Heading>
+              <Disclosure.Content>
+                <Disclosure.Body className="flex min-w-0 flex-col gap-3 pt-3">
+                  {appLinkField}
+                  {appOpenAction}
+                </Disclosure.Body>
+              </Disclosure.Content>
+            </Disclosure>
+          </>
+        ) : (
+          <>
+            {appLinkField}
+            {copyAlerts}
+            <div className="flex flex-wrap gap-2">
+              {webOpenAction}
+              {appOpenAction}
+            </div>
+          </>
+        )}
 
         <p className="text-xs text-muted">{t('invite.share_hint')}</p>
       </div>
