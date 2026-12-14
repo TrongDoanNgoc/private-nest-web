@@ -33,7 +33,8 @@ export function MemoryCard({ memory, currentUserId, partnerId, href, featured }:
   return (
     <Link
       aria-label={`${t('memories.open')}: ${memoryLabel}`}
-      className={`focus-ring group block min-w-0 rounded-3xl${featured ? ' sm:col-span-2' : ''}`}
+      className="focus-ring group block min-w-0 rounded-3xl"
+      data-featured={featured || undefined}
       href={href ?? `/memories/${memory.id}`}
     >
       <Card className="h-full gap-0 overflow-hidden p-0 transition-transform duration-200 motion-safe:group-hover:-translate-y-0.5">

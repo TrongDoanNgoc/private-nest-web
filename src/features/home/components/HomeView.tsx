@@ -144,7 +144,7 @@ export function HomeView() {
           status="error"
         />
       ) : recent.data && recent.data.length > 0 ? (
-        <div className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2">
+        <div className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2 sm:[&>[data-featured=true]]:col-span-2">
           {recent.data.map((memory, index) => (
             <MemoryCard
               currentUserId={userId}
