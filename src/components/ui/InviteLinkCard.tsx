@@ -10,6 +10,7 @@ import {
   useRef,
   useState,
 } from 'react'
+import { DisclosureStateContext } from 'react-aria-components'
 import { CrushRolePicker } from '@/components/ui/CrushRolePicker'
 import { Icon } from '@/components/ui/Icon'
 import { useAuthUser } from '@/features/auth/hooks/useAuthUser'
@@ -44,6 +45,28 @@ type CopyFeedback = {
   kind: 'web' | 'app'
   status: 'copied' | 'failed'
 } | null
+
+function NativeDisclosureChevron() {
+  const isExpanded = useContext(DisclosureStateContext)?.isExpanded ?? false
+
+  return (
+    <Icon
+      className={`transition-transform duration-200 motion-reduce:transition-none ${isExpanded ? 'rotate-90' : ''}`}
+      name="ArrowRight"
+      size="sm"
+    />
+  )
+}
+
+function NativeDisclosurePanel({ children }: { children: ReactNode }) {
+  const isExpanded = useContext(DisclosureStateContext)?.isExpanded ?? false
+
+  return (
+    <Disclosure.Body className="flex min-w-0 flex-col gap-3 pt-3" inert={!isExpanded}>
+      {children}
+    </Disclosure.Body>
+  )
+}
 
 function InviteLinkCardRoot({ showTitle = true }: InviteLinkCardProps) {
   const emphasis = useContext(InviteLinkEmphasisContext)
@@ -484,14 +507,14 @@ function InviteLinkCardRoot({ showTitle = true }: InviteLinkCardProps) {
                     <Icon name="ExternalLink" size="sm" />
                     <span>{t('invite.open_app_link')}</span>
                   </span>
-                  <Disclosure.Indicator />
+                  <NativeDisclosureChevron />
                 </Button>
               </Disclosure.Heading>
               <Disclosure.Content>
-                <Disclosure.Body className="flex min-w-0 flex-col gap-3 pt-3">
+                <NativeDisclosurePanel>
                   {appLinkField}
                   {appOpenAction}
-                </Disclosure.Body>
+                </NativeDisclosurePanel>
               </Disclosure.Content>
             </Disclosure>
           </>
