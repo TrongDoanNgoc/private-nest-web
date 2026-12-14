@@ -23,6 +23,8 @@ export function MemoryCard({ memory, currentUserId, partnerId, href, featured }:
     : isPartner
       ? t('memories.shared_by_partner')
       : t('memories.shared_by', { name: creatorName })
+  const dateLabel = formatDate(memory.memoryDate ?? memory.createdAt)
+  const memoryLabel = [memory.title.trim(), shareLabel, dateLabel].filter(Boolean).join(', ')
   const placeholderLabel =
     memory.photoPath || memory.posterPath
       ? t('memories.image_locked')
@@ -30,7 +32,7 @@ export function MemoryCard({ memory, currentUserId, partnerId, href, featured }:
 
   return (
     <Link
-      aria-label={`${t('memories.open')}: ${memory.title}`}
+      aria-label={`${t('memories.open')}: ${memoryLabel}`}
       className={`focus-ring group block min-w-0 rounded-3xl${featured ? ' sm:col-span-2' : ''}`}
       href={href ?? `/memories/${memory.id}`}
     >
@@ -59,7 +61,7 @@ export function MemoryCard({ memory, currentUserId, partnerId, href, featured }:
           <div className="mt-auto flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 pt-1 text-xs text-muted">
             <span className="inline-flex items-center gap-1">
               <Icon name="Calendar" size="sm" />
-              <span>{formatDate(memory.memoryDate ?? memory.createdAt)}</span>
+              <span>{dateLabel}</span>
             </span>
             <span aria-hidden="true">·</span>
             <span className="min-w-0 truncate">{creatorName}</span>

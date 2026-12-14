@@ -144,7 +144,7 @@ export function HomeView() {
           status="error"
         />
       ) : recent.data && recent.data.length > 0 ? (
-        <div className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2">
           {recent.data.map((memory, index) => (
             <MemoryCard
               currentUserId={userId}
@@ -167,18 +167,13 @@ export function HomeView() {
 
   return (
     <div className="flex min-w-0 flex-col gap-8">
-      <div className="min-w-0 [&>div>div]:min-w-0 [&_h1]:[overflow-wrap:anywhere]">
+      <div className="min-w-0 [&>div>div]:min-w-0 [&_a]:min-h-11 [&_h1]:[overflow-wrap:anywhere]">
         <PageHeader
           action={
-            hasPartner ? (
-              <Link
-                className={`${buttonVariants({ variant: 'primary' })} min-h-11`}
-                href="/memories/new"
-              >
-                <Icon name="Plus" size="md" />
-                <span>{t('home.add_memory')}</span>
-              </Link>
-            ) : undefined
+            <Link className={buttonVariants({ variant: 'primary' })} href="/memories/new">
+              <Icon name="Plus" size="md" />
+              <span>{t('home.add_memory')}</span>
+            </Link>
           }
           description={t('home.subtitle')}
           eyebrow={t('landing.eyebrow')}

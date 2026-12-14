@@ -190,7 +190,7 @@ export function MemoriesView({ initialFilter }: { initialFilter?: string }) {
 
       <ToggleButtonGroup
         aria-label={t('memories.filter_label')}
-        className="flex-wrap gap-2"
+        className="flex-wrap gap-1.5 sm:gap-2"
         disallowEmptySelection
         isDetached
         onSelectionChange={(keys) => {
@@ -204,7 +204,7 @@ export function MemoriesView({ initialFilter }: { initialFilter?: string }) {
       >
         {filters.map((item) => (
           <ToggleButton
-            className="focus-ring min-h-11 gap-1.5 rounded-full border border-field-border bg-surface px-4 text-sm font-medium text-muted hover:text-foreground data-[selected=true]:border-accent-soft-foreground/40 data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground"
+            className="focus-ring min-h-11 gap-1.5 rounded-full border border-field-border bg-surface px-2.5 text-sm font-medium text-muted hover:text-foreground data-[selected=true]:border-accent-soft-foreground/40 data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground sm:px-4"
             id={item.id}
             key={item.id}
           >

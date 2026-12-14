@@ -16,18 +16,19 @@ export function StatePanel({ status, title, description, action, onRetry }: Stat
     return (
       <div className="card-soft flex flex-col items-center gap-3 px-6 py-12 text-center">
         <Spinner size="lg" />
-        <p className="text-sm text-muted">{t('states.loading')}</p>
-        {description ? <p className="max-w-md text-sm text-muted">{description}</p> : null}
+        <div aria-live="polite" className="flex flex-col items-center gap-3" role="status">
+          <p className="text-sm text-muted">{t('states.loading')}</p>
+          {description ? <p className="max-w-md text-sm text-muted">{description}</p> : null}
+        </div>
       </div>
     )
   }
 
+  const isError = status === 'error'
+
   return (
-    <div
-      className="card-soft flex flex-col items-center gap-3 px-6 py-12 text-center"
-      role={status === 'error' ? 'alert' : undefined}
-    >
-      {status === 'error' ? (
+    <div className="card-soft flex flex-col items-center gap-3 px-6 py-12 text-center">
+      {isError ? (
         <span
           aria-hidden="true"
           className="flex size-12 items-center justify-center rounded-full bg-danger/10 text-danger-soft-foreground"
@@ -44,10 +45,16 @@ export function StatePanel({ status, title, description, action, onRetry }: Stat
           </span>
         </span>
       )}
-      <h2 className="text-lg font-semibold text-foreground">
-        {title ?? (status === 'error' ? t('states.error') : t('states.empty'))}
-      </h2>
-      {description ? <p className="max-w-md text-sm text-muted">{description}</p> : null}
+      <div
+        aria-live={isError ? 'assertive' : undefined}
+        className="flex flex-col items-center gap-3"
+        role={isError ? 'alert' : undefined}
+      >
+        <h2 className="text-lg font-semibold text-foreground">
+          {title ?? (isError ? t('states.error') : t('states.empty'))}
+        </h2>
+        {description ? <p className="max-w-md text-sm text-muted">{description}</p> : null}
+      </div>
       <div className="mt-2 flex flex-wrap items-center justify-center gap-2 [&_button]:min-h-11 [&_a]:min-h-11">
         {onRetry ? (
           <Button className="min-h-11" variant="secondary" onPress={onRetry}>
