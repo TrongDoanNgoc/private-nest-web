@@ -49,6 +49,7 @@ function InviteLinkCardRoot({ showTitle = true }: InviteLinkCardProps) {
   const emphasis = useContext(InviteLinkEmphasisContext)
   const isEmphasized = emphasis === 'primary'
   const targetClass = isEmphasized ? 'min-h-11' : ''
+  const pickerTargetClass = isEmphasized ? '[&_button]:min-h-11' : ''
   const openLinkBorder = isEmphasized ? 'border-field-border' : 'border-border'
   const appCopyVariant = isEmphasized ? 'tertiary' : 'secondary'
   const authUser = useAuthUser()
@@ -96,7 +97,9 @@ function InviteLinkCardRoot({ showTitle = true }: InviteLinkCardProps) {
   )
   const webShareCapable =
     webShareAction === 'share' &&
-    (typeof navigator === 'undefined' || navigator.canShare?.(webSharePayload) !== false)
+    (!isEmphasized ||
+      typeof navigator === 'undefined' ||
+      navigator.canShare?.(webSharePayload) !== false)
   const role = profile.data?.crushRole ?? null
   const roleReady = Boolean(role)
 
@@ -262,7 +265,7 @@ function InviteLinkCardRoot({ showTitle = true }: InviteLinkCardProps) {
 
     if (!roleReady) {
       return (
-        <div className="flex min-w-0 flex-col gap-3">
+        <div className={`flex min-w-0 flex-col gap-3 ${pickerTargetClass}`}>
           <CrushRolePicker
             error={updateRole.isError ? toAppError(updateRole.error).message : undefined}
             hint={t('invite.role_gate_hint')}

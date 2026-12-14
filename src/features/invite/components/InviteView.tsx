@@ -624,13 +624,15 @@ function InviteSession({
           </Alert>
         ) : null}
         {body.kind === 'self-role' ? (
-          <CrushRolePicker
-            error={confirmError}
-            hint={t('invite.role_required_body')}
-            isSaving={roleMutation.isPending || isBootstrapping}
-            onSelect={selectRole}
-            title={t('invite.role_required_title')}
-          />
+          <div className="[&_button]:min-h-11">
+            <CrushRolePicker
+              error={confirmError}
+              hint={t('invite.role_required_body')}
+              isSaving={roleMutation.isPending || isBootstrapping}
+              onSelect={selectRole}
+              title={t('invite.role_required_title')}
+            />
+          </div>
         ) : (
           <>
             <Alert status="accent">

@@ -58,10 +58,18 @@ export function AccountView() {
     defaultValues: { currentPassword: '', newPassword: '', confirmPassword: '' },
   })
 
+  const displayName = profile.data?.fullName ?? email ?? t('common.you')
+  const accountEmail = profile.data?.email ?? email ?? ''
+  const profileName = profile.data?.fullName?.trim() ?? ''
+  const profileNameEchoesEmail =
+    profileName !== '' && profileName.toLowerCase() === accountEmail.toLowerCase()
+  const profileSubtitle = profileNameEchoesEmail ? '' : profileName
+  const editableName = profileNameEchoesEmail ? '' : (profile.data?.fullName ?? '')
+
   useEffect(() => {
     if (!profile.data) return
-    profileForm.reset({ fullName: profile.data.fullName ?? '' })
-  }, [profile.data, profileForm])
+    profileForm.reset({ fullName: editableName })
+  }, [editableName, profile.data, profileForm])
 
   if (profile.isLoading) return <StatePanel status="loading" />
 
@@ -75,11 +83,6 @@ export function AccountView() {
     )
   }
 
-  const displayName = profile.data?.fullName ?? email ?? t('common.you')
-  const accountEmail = profile.data?.email ?? email ?? ''
-  const profileName = profile.data?.fullName?.trim() ?? ''
-  const profileSubtitle =
-    profileName && profileName.toLowerCase() !== accountEmail.toLowerCase() ? profileName : ''
   const relationshipState = resolveRelationshipState(relationship)
 
   return (
