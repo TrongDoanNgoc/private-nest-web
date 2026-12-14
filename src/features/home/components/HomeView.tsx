@@ -1,6 +1,6 @@
 'use client'
 
-import { Avatar, buttonVariants, Card } from '@heroui/react'
+import { Avatar, Button, buttonVariants, Card } from '@heroui/react'
 import Link from 'next/link'
 import { Icon } from '@/components/ui/Icon'
 import { InviteLinkCard } from '@/components/ui/InviteLinkCard'
@@ -42,6 +42,7 @@ export function HomeView() {
   }
 
   const hasPartner = Boolean(relationship.data)
+  const countBusy = count.fetchStatus !== 'idle'
 
   const statsSection = (
     <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-3">
@@ -51,6 +52,23 @@ export function HomeView() {
           <span>{t('home.stats_memories')}</span>
         </span>
         <span className="text-2xl font-semibold text-foreground">{count.data ?? '—'}</span>
+        {count.isEnabled && (count.isError || (count.isPending && count.errorUpdateCount > 0)) ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-sm text-muted" role="status">
+              {countBusy ? t('states.loading') : t('states.error')}
+            </span>
+            <Button
+              aria-busy={countBusy || undefined}
+              aria-label={`${t('states.retry')}: ${t('home.stats_memories')}`}
+              isPending={countBusy}
+              onPress={() => void count.refetch({ cancelRefetch: false })}
+              size="sm"
+              variant="secondary"
+            >
+              {t('states.retry')}
+            </Button>
+          </div>
+        ) : null}
       </div>
       <div className="card-soft flex min-w-0 flex-col gap-1.5 p-4">
         <span className="inline-flex items-center gap-1.5 text-xs text-muted">
