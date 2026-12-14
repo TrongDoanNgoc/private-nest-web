@@ -6,6 +6,7 @@ import {
   LinkedInGlyph,
   XGlyph,
 } from '@/components/marketing/MarketingIcon'
+import { BackToTopButton } from '@/components/ui/BackToTopButton'
 import { t } from '@/lib/i18n'
 import { SITE_CONFIG } from '@/lib/marketing/config'
 
@@ -92,6 +93,8 @@ export function AppFooter() {
               </a>
             ))}
           </nav>
+
+          <BackToTopButton />
         </div>
       </div>
     </footer>
