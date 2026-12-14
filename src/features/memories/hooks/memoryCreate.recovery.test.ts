@@ -8,9 +8,11 @@ import {
   buildRecoveryFormGate,
   decideJournalRecovery,
   interpretPendingJournalRead,
+  journalExpectationFrom,
   type MemoryAttemptSnapshot,
   resolveCreateMemoryFormActions,
   shouldAbortStaleClear,
+  snapshotAfterRecoveryCheck,
   snapshotFromPending,
   transitionAfterRecoveryCheck,
 } from '@/features/memories/hooks/memoryCreate.logic'
@@ -207,6 +209,7 @@ test('lost reply, reload, transient check failure, then success keeps one insert
     mode: 'mount',
     interpretation: interpretPendingJournalRead(reload),
     attempt: null,
+    hasLocalFile: false,
   })
   assert.equal(adoption.kind, 'adopt')
   if (adoption.kind !== 'adopt') return
@@ -301,7 +304,12 @@ test('expired journal keeps its uuid and payload and reconciles without a new in
 
   const interpretation = interpretPendingJournalRead(reload)
   assert.equal(interpretation.status, 'expired')
-  const decision = decideJournalRecovery({ mode: 'mount', interpretation, attempt: null })
+  const decision = decideJournalRecovery({
+    mode: 'mount',
+    interpretation,
+    attempt: null,
+    hasLocalFile: false,
+  })
   assert.equal(decision.kind, 'adopt')
   if (decision.kind !== 'adopt') return
   assert.equal(decision.expired, true)
@@ -332,7 +340,12 @@ test('pathless expired journal proceeds to save instead of blocking both actions
     reason: 'expired',
     draft: draft({ path: null }),
   })
-  const decision = decideJournalRecovery({ mode: 'save', interpretation, attempt: null })
+  const decision = decideJournalRecovery({
+    mode: 'save',
+    interpretation,
+    attempt: null,
+    hasLocalFile: false,
+  })
   assert.deepEqual(decision, { kind: 'proceed', warning: 'expired' })
 
   const actions = resolveCreateMemoryFormActions(
@@ -366,6 +379,7 @@ test('invalid journal lets the next save overwrite it after a successful initial
     mode: 'save',
     interpretation: interpretPendingJournalRead(reload),
     attempt: null,
+    hasLocalFile: false,
   })
   assert.deepEqual(decision, { kind: 'proceed', warning: 'invalid' })
 
@@ -412,11 +426,13 @@ test('corrupt journal with an in-memory attempt still reconciles on check', () =
     payload: values,
     firstMemory: false,
     rowWriteAttempted: true,
+    journal: { kind: 'absent' },
   }
   const decision = decideJournalRecovery({
     mode: 'check',
     interpretation: interpretPendingJournalRead({ ok: false, reason: 'invalid' }),
     attempt,
+    hasLocalFile: false,
   })
   assert.equal(decision.kind, 'proceed')
   const target = buildReconcileDraft(userId, null, attempt)
@@ -433,11 +449,21 @@ test('storage read failure fails closed and a successful retry clears the warnin
   const blocked = interpretPendingJournalRead(readPendingMemoryDraft(userId))
   assert.equal(blocked.status, 'read_failed')
   assert.equal(
-    decideJournalRecovery({ mode: 'save', interpretation: blocked, attempt: null }).kind,
+    decideJournalRecovery({
+      mode: 'save',
+      interpretation: blocked,
+      attempt: null,
+      hasLocalFile: false,
+    }).kind,
     'fails_closed',
   )
   assert.equal(
-    decideJournalRecovery({ mode: 'check', interpretation: blocked, attempt: null }).kind,
+    decideJournalRecovery({
+      mode: 'check',
+      interpretation: blocked,
+      attempt: null,
+      hasLocalFile: false,
+    }).kind,
     'fails_closed',
   )
 
@@ -465,6 +491,7 @@ test('storage read failure fails closed and a successful retry clears the warnin
     mode: 'mount',
     interpretation: interpretPendingJournalRead(readPendingMemoryDraft(userId)),
     attempt: null,
+    hasLocalFile: false,
   })
   assert.equal(retried.kind, 'adopt')
   if (retried.kind !== 'adopt') return
@@ -519,12 +546,20 @@ test('save keeps the active attempt instead of reseeding from the journal', () =
     payload: values,
     firstMemory: false,
     rowWriteAttempted: true,
+    journal: { kind: 'absent' },
   }
-  assert.deepEqual(decideJournalRecovery({ mode: 'save', interpretation, attempt }), {
-    kind: 'proceed',
-    warning: null,
-  })
-  assert.equal(decideJournalRecovery({ mode: 'save', interpretation, attempt: null }).kind, 'adopt')
+  assert.deepEqual(
+    decideJournalRecovery({ mode: 'save', interpretation, attempt, hasLocalFile: false }),
+    {
+      kind: 'proceed',
+      warning: null,
+    },
+  )
+  assert.equal(
+    decideJournalRecovery({ mode: 'save', interpretation, attempt: null, hasLocalFile: false })
+      .kind,
+    'adopt',
+  )
 })
 
 test('edited text survives a failed retry and lands in the next insert', async () => {
@@ -656,11 +691,179 @@ test('initial journal error keeps retry upload without status check', () => {
   assert.equal(actions.primarySaveKind, 'retry_upload')
 })
 
+test('journal expectation distinguishes tagged, legacy, absent and unreadable', () => {
+  assert.deepEqual(
+    journalExpectationFrom(
+      interpretPendingJournalRead({ ok: true, draft: draft({ attemptId: 'attempt-a' }) }),
+      stableId,
+    ),
+    { kind: 'owner', owner: { memoryId: stableId, attemptId: 'attempt-a' } },
+  )
+  assert.deepEqual(
+    journalExpectationFrom(interpretPendingJournalRead({ ok: true, draft: draft() }), stableId),
+    { kind: 'owner', owner: { memoryId: stableId, attemptId: undefined } },
+  )
+  assert.deepEqual(
+    journalExpectationFrom(
+      interpretPendingJournalRead({ ok: true, draft: draft({ memoryId: 'other' }) }),
+      stableId,
+    ),
+    { kind: 'absent' },
+  )
+  assert.deepEqual(
+    journalExpectationFrom(interpretPendingJournalRead({ ok: false, reason: 'missing' }), stableId),
+    { kind: 'absent' },
+  )
+  assert.deepEqual(
+    journalExpectationFrom(
+      interpretPendingJournalRead({ ok: false, reason: 'storage_unavailable' }),
+      stableId,
+    ),
+    { kind: 'unreadable' },
+  )
+  assert.deepEqual(
+    journalExpectationFrom(interpretPendingJournalRead({ ok: false, reason: 'invalid' }), stableId),
+    { kind: 'unreadable' },
+  )
+})
+
+test('an active attempt journal outranks a newer same-id check observation', () => {
+  const active = snapshotFromPending(draft({ attemptId: 'attempt-a' }))
+  const observed = interpretPendingJournalRead({
+    ok: true,
+    draft: draft({ attemptId: 'attempt-b', path: 'uploads/newer.jpg' }),
+  })
+
+  assert.deepEqual(journalExpectationFrom(observed, stableId, active), {
+    kind: 'owner',
+    owner: { memoryId: stableId, attemptId: 'attempt-a' },
+  })
+  assert.deepEqual(journalExpectationFrom(observed, stableId, null), {
+    kind: 'owner',
+    owner: { memoryId: stableId, attemptId: 'attempt-b' },
+  })
+  assert.deepEqual(journalExpectationFrom(observed, stableId, snapshotFromPending(draft())), {
+    kind: 'owner',
+    owner: { memoryId: stableId, attemptId: undefined },
+  })
+  const absentAttempt: MemoryAttemptSnapshot = {
+    memoryId: stableId,
+    path: photoPath,
+    payload: values,
+    firstMemory: false,
+    rowWriteAttempted: true,
+    journal: { kind: 'absent' },
+  }
+  assert.deepEqual(
+    journalExpectationFrom(
+      interpretPendingJournalRead({ ok: false, reason: 'missing' }),
+      stableId,
+      absentAttempt,
+    ),
+    { kind: 'absent' },
+  )
+})
+
+test('a check after a failed reconciliation synchronizes the attempt snapshot', async () => {
+  installStorage()
+  const backend = createBackend()
+  const target = buildReconcileDraft(userId, null, {
+    memoryId: stableId,
+    path: photoPath,
+    payload: values,
+    firstMemory: false,
+    rowWriteAttempted: false,
+    journal: { kind: 'absent' },
+  })
+  assert.ok(target)
+
+  const pendingTransition = transitionAfterRecoveryCheck({
+    path: target.path,
+    activePath: target.path,
+    rowWriteAttempted: true,
+    outcome: 'pending',
+  })
+  const pendingSnapshot = snapshotAfterRecoveryCheck(target, pendingTransition, {
+    kind: 'owner',
+    owner: { memoryId: stableId, attemptId: 'attempt-1' },
+  })
+  assert.equal(pendingSnapshot.rowWriteAttempted, true)
+  assert.equal(pendingSnapshot.path, photoPath)
+  assert.deepEqual(pendingSnapshot.payload, values)
+
+  const missingTransition = transitionAfterRecoveryCheck({
+    path: target.path,
+    activePath: target.path,
+    rowWriteAttempted: true,
+    outcome: 'missing',
+  })
+  const missingSnapshot = snapshotAfterRecoveryCheck(target, missingTransition, {
+    kind: 'owner',
+    owner: { memoryId: stableId, attemptId: 'attempt-1' },
+  })
+  assert.equal(missingSnapshot.rowWriteAttempted, true)
+  assert.equal(missingSnapshot.path, photoPath)
+  assert.deepEqual(missingSnapshot.journal, {
+    kind: 'owner',
+    owner: { memoryId: stableId, attemptId: 'attempt-1' },
+  })
+
+  backend.rows.set(stableId, rowFrom({ memoryId: stableId, path: photoPath, values }))
+  const next = await attemptMemoryDraftSave({
+    ...persistencePrelude(),
+    expectedJournal: missingSnapshot.journal,
+    rowWriteAttempted: missingSnapshot.rowWriteAttempted,
+    createRow: backend.createRow,
+    getRow: backend.getRow,
+  })
+  assert.equal(next.outcome, 'saved')
+  assert.equal(backend.inserts.length, 0)
+  assert.equal(backend.rows.size, 1)
+})
+
+test('a check missing snapshot writes once when the row is genuinely absent', async () => {
+  installStorage()
+  const backend = createBackend()
+  const target = buildReconcileDraft(userId, null, {
+    memoryId: stableId,
+    path: photoPath,
+    payload: values,
+    firstMemory: false,
+    rowWriteAttempted: false,
+    journal: { kind: 'absent' },
+  })
+  assert.ok(target)
+
+  const missingTransition = transitionAfterRecoveryCheck({
+    path: target.path,
+    activePath: target.path,
+    rowWriteAttempted: true,
+    outcome: 'missing',
+  })
+  const missingSnapshot = snapshotAfterRecoveryCheck(target, missingTransition, {
+    kind: 'owner',
+    owner: { memoryId: stableId, attemptId: 'attempt-1' },
+  })
+  const next = await attemptMemoryDraftSave({
+    ...persistencePrelude(),
+    expectedJournal: missingSnapshot.journal,
+    rowWriteAttempted: missingSnapshot.rowWriteAttempted,
+    createRow: backend.createRow,
+    getRow: backend.getRow,
+  })
+
+  assert.equal(next.outcome, 'saved')
+  assert.equal(backend.inserts.length, 1)
+  assert.equal(backend.rows.size, 1)
+})
+
 test('loaded failed save keeps its unknown outcome mapped', () => {
   const mapped = applyAttemptSaveToDraft({
     outcome: 'pending',
     journalStage: null,
     memoryId: stableId,
+    attemptId: 'attempt-1',
+    journalOwner: null,
     path: photoPath,
     payload: values,
     firstMemory: false,

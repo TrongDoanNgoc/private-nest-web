@@ -1,3 +1,12 @@
+import {
+  buildStaticImageDecodeOptions,
+  computePreparedImageSize,
+  isDecodedImageWithinBounds,
+  isSourceWithinBudget,
+  parseImageMetadata,
+  planImageDecode,
+  shouldPrepareImageForUpload,
+} from '@/features/memories/services/memoryPhoto.logic'
 import { MEMORIES_BUCKET } from '@/lib/media'
 import { getSupabaseBrowserClient } from '@/lib/supabase/client'
 
@@ -22,25 +31,38 @@ export async function prepareStaticImage(file: File): Promise<File> {
     throw new Error('image_normalize_unsupported')
   }
 
+  let source: ReturnType<typeof parseImageMetadata>
+  try {
+    source = parseImageMetadata(new Uint8Array(await file.arrayBuffer()), file.type)
+  } catch {
+    source = null
+  }
+  if (!source) throw new Error('image_decode_failed')
+  if (!isSourceWithinBudget(source)) throw new Error('image_too_large_to_process')
+
+  const plan = planImageDecode(source)
   let bitmap: ImageBitmap
   try {
-    bitmap = await createImageBitmap(file)
+    bitmap = await createImageBitmap(file, buildStaticImageDecodeOptions(plan))
   } catch {
     throw new Error('image_decode_failed')
   }
 
   try {
-    if (bitmap.width <= 0 || bitmap.height <= 0) {
-      throw new Error('image_decode_failed')
+    if (!isDecodedImageWithinBounds(bitmap)) {
+      throw new Error('image_too_large_to_process')
     }
 
+    const output = computePreparedImageSize(bitmap)
     const canvas = document.createElement('canvas')
-    canvas.width = bitmap.width
-    canvas.height = bitmap.height
+    canvas.width = output.width
+    canvas.height = output.height
     const context = canvas.getContext('2d')
     if (!context) throw new Error('image_normalize_failed')
 
-    context.drawImage(bitmap, 0, 0)
+    context.imageSmoothingEnabled = true
+    context.imageSmoothingQuality = 'high'
+    context.drawImage(bitmap, 0, 0, output.width, output.height)
     const blob = await new Promise<Blob | null>((resolve) => {
       canvas.toBlob(resolve, 'image/jpeg', 0.92)
     })
@@ -77,8 +99,12 @@ export async function uploadMemoryPhoto(
     throw new Error('unsupported_image')
   }
 
-  const uploadFile =
-    options?.prepared && file.type === 'image/jpeg' ? file : await prepareStaticImage(file)
+  const uploadFile = shouldPrepareImageForUpload({
+    prepared: options?.prepared === true,
+    type: file.type,
+  })
+    ? await prepareStaticImage(file)
+    : file
 
   if (!isSupportedImage(uploadFile)) {
     throw new Error('unsupported_image')

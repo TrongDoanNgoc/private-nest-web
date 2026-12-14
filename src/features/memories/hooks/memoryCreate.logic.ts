@@ -1,11 +1,17 @@
 import type { MemoryFormValues } from '@/features/memories/schema'
-import type {
-  AttemptMemoryDraftSaveResult,
-  DraftJournalStage,
-  LoadPendingDraftResult,
-  PendingMemoryDraft,
-  ReconcileOutcome,
+import {
+  type AttemptMemoryDraftSaveResult,
+  type DraftJournalExpectation,
+  type DraftJournalOwner,
+  type DraftJournalStage,
+  type LoadPendingDraftResult,
+  type PendingMemoryDraft,
+  queryMemoryDraftReconcile,
+  type ReconcileOutcome,
+  readPendingMemoryDraft,
+  removePendingMemoryDraft,
 } from '@/features/memories/services/memoryDraft'
+import type { Memory } from '@/features/memories/types'
 import type { OperationLock } from '@/features/memories/utils/writeGuards'
 
 export type PhotoSaveStatus = 'idle' | 'uploading' | 'uploaded' | 'saving' | 'saved' | 'error'
@@ -17,6 +23,7 @@ export type MemoryAttemptSnapshot = {
   payload: MemoryFormValues
   firstMemory: boolean | null
   rowWriteAttempted: boolean
+  journal: DraftJournalExpectation
 }
 
 export const memoryCreateUILabels = {
@@ -27,13 +34,16 @@ export const memoryCreateUILabels = {
     'Ảnh đã tải lên nhưng bản nháp trình duyệt chưa cập nhật. Bạn thử lưu lại, chưa nên đổi ảnh.',
   journalPreInsert:
     'Ảnh sẵn sàng lưu nhưng bản nháp trình duyệt chưa ghi được. Bạn thử lưu lại nhé.',
-  draftCleanupFailed:
-    'Đã lưu kỷ niệm nhưng chưa dọn được bản nháp trên trình duyệt. Bạn có thể bỏ qua.',
+  draftCleanupFailed: 'Chưa dọn được bản nháp trên trình duyệt. Bạn có thể bỏ qua.',
   journalReadFailed:
     'Không đọc được bản nháp lưu trên trình duyệt. Bạn tải lại bản nháp trước khi lưu tiếp.',
   reloadJournal: 'Tải lại bản nháp',
   journalExpired: 'Bản nháp lưu đã quá 24 giờ. Bạn kiểm tra trạng thái lưu trước khi lưu tiếp nhé.',
   journalInvalid: 'Bản nháp lưu bị hỏng và không khôi phục được. Bạn chọn ảnh mới rồi lưu lại nhé.',
+  journalNotReady: 'Đang kiểm tra bản nháp trên trình duyệt. Bạn thử lại sau giây lát nhé.',
+  journalPhotoConflict:
+    'Bản nháp lưu thuộc một ảnh khác. Ảnh đang chọn vẫn được giữ nguyên; bạn xoá ảnh này nếu muốn tải lại bản nháp nhé.',
+  imageTooLargeToProcess: 'Ảnh quá lớn để xử lý trên trình duyệt. Bạn chọn ảnh nhỏ hơn nhé.',
 } as const
 
 export type CreateMemoryAlert =
@@ -44,6 +54,7 @@ export type CreateMemoryAlert =
   | { kind: 'journal_read_failed' }
   | { kind: 'journal_expired' }
   | { kind: 'journal_invalid' }
+  | { kind: 'journal_photo_conflict' }
 
 export type CreateMemoryFormGate = {
   hasDraft: boolean
@@ -65,7 +76,7 @@ export type CreateMemoryFormGate = {
   cleanupFailed: boolean
   needsStatusCheck: boolean
   journalReadFailed: boolean
-  journalMountIssue: 'read_failed' | 'expired' | 'invalid' | null
+  journalMountIssue: 'read_failed' | 'expired' | 'invalid' | 'photo_conflict' | null
   isClearing: boolean
 }
 
@@ -74,6 +85,7 @@ export type CreateMemoryFormActions = {
   canCheckSaveStatus: boolean
   primarySaveKind: 'save' | 'retry_save' | 'retry_upload' | 'busy'
   alert: CreateMemoryAlert
+  cleanupWarning: boolean
   checkSaveStatusLabel: string
 }
 
@@ -98,7 +110,7 @@ export type JournalReadInterpretation =
   | { status: 'expired'; draft: PendingMemoryDraft }
   | { status: 'invalid' }
 
-export type JournalMountIssue = 'read_failed' | 'expired' | 'invalid' | null
+export type JournalMountIssue = 'read_failed' | 'expired' | 'invalid' | 'photo_conflict' | null
 
 export function interpretPendingJournalRead(
   result: LoadPendingDraftResult,
@@ -131,6 +143,7 @@ export function decideJournalRecovery(input: {
   mode: JournalRecoveryMode
   interpretation: JournalReadInterpretation
   attempt: MemoryAttemptSnapshot | null
+  hasLocalFile: boolean
 }): JournalRecoveryDecision {
   const { interpretation, attempt, mode } = input
   if (interpretation.status === 'read_failed') return { kind: 'fails_closed' }
@@ -142,18 +155,42 @@ export function decideJournalRecovery(input: {
   if (attempt && attempt.memoryId !== draft.memoryId) {
     return { kind: 'proceed', warning: null }
   }
+  if (mode === 'save' && input.hasLocalFile === true) {
+    return { kind: 'proceed', warning: expired ? 'expired' : null }
+  }
   if (mode === 'mount' || (attempt === null && draft.path !== null)) {
     return { kind: 'adopt', draft, expired }
   }
   return { kind: 'proceed', warning: expired ? 'expired' : null }
 }
 
+export type PhotoTuple = {
+  memoryId: string
+  path: string | null
+  file: File | null
+  previewUrl: string | null
+}
+
+export type ReseedJournalMerge =
+  | {
+      kind: 'restored'
+      formSeed: PendingMemoryDraft
+      attempt: MemoryAttemptSnapshot
+      tuple: PhotoTuple
+    }
+  | { kind: 'kept_current'; attempt: MemoryAttemptSnapshot | null }
+
 export function mergeReseedFromStoredJournal(input: {
   stored: PendingMemoryDraft
   attempt: MemoryAttemptSnapshot | null
   activePath: string | null
   activePayload: MemoryFormValues | null
-}): { formSeed: PendingMemoryDraft; attempt: MemoryAttemptSnapshot } {
+  hasLocalFile: boolean
+}): ReseedJournalMerge {
+  if (input.hasLocalFile) {
+    return { kind: 'kept_current', attempt: input.attempt }
+  }
+
   const path = mergeRecoveryPath(
     input.stored.path,
     mergeRecoveryPath(input.attempt?.path ?? null, input.activePath),
@@ -172,6 +209,7 @@ export function mergeReseedFromStoredJournal(input: {
     memoryDate: payload.memoryDate,
   }
   return {
+    kind: 'restored',
     formSeed,
     attempt: {
       memoryId: formSeed.memoryId,
@@ -179,12 +217,50 @@ export function mergeReseedFromStoredJournal(input: {
       payload,
       firstMemory: input.attempt?.firstMemory ?? input.stored.firstMemory,
       rowWriteAttempted: Boolean(path) && (input.attempt?.rowWriteAttempted ?? Boolean(path)),
+      journal: {
+        kind: 'owner',
+        owner: { memoryId: formSeed.memoryId, attemptId: formSeed.attemptId },
+      },
+    },
+    tuple: {
+      memoryId: formSeed.memoryId,
+      path,
+      file: null,
+      previewUrl: null,
     },
   }
 }
 
 export function acquireExclusiveOperation(lock: OperationLock): boolean {
   return lock.tryAcquire()
+}
+
+export function isSelectionAttemptCurrent(expected: number, current: number): boolean {
+  return expected === current
+}
+
+const photoSelectionEpochs = new Map<string, number>()
+
+export function beginPhotoSelectionEpoch(userId: string): number {
+  const next = (photoSelectionEpochs.get(userId) ?? 0) + 1
+  photoSelectionEpochs.set(userId, next)
+  return next
+}
+
+export function currentPhotoSelectionEpoch(userId: string): number {
+  return photoSelectionEpochs.get(userId) ?? 0
+}
+
+export function observePhotoSelectionAuthority(userId: string): number {
+  return currentPhotoSelectionEpoch(userId)
+}
+
+export function isPhotoSelectionCurrent(userId: string, epoch: number): boolean {
+  return currentPhotoSelectionEpoch(userId) === epoch
+}
+
+export function createPhotoSelectionId(): string {
+  return crypto.randomUUID()
 }
 
 export function buildRecoveryFormGate(input: {
@@ -224,25 +300,249 @@ export function buildRecoveryFormGate(input: {
   }
 }
 
+function journalMatchesAttempt(
+  stored: PendingMemoryDraft,
+  attempt: MemoryAttemptSnapshot,
+): boolean {
+  const journal = attempt.journal
+  if (journal.kind !== 'owner') return false
+  return stored.memoryId === attempt.memoryId && stored.attemptId === journal.owner.attemptId
+}
+
 export function buildReconcileDraft(
   userId: string,
   stored: PendingMemoryDraft | null,
   attempt: MemoryAttemptSnapshot | null,
 ): PendingMemoryDraft | null {
   if (attempt) {
+    // The active attempt owns the tuple. A stored journal only contributes a path
+    // when it is that exact attempt's journal, never a newer same-id attempt's.
+    const sameAttempt = stored !== null && journalMatchesAttempt(stored, attempt)
     return {
       version: 1,
       userId,
       memoryId: attempt.memoryId,
-      path: mergeRecoveryPath(stored?.path ?? null, attempt.path),
+      path: mergeRecoveryPath(sameAttempt ? stored.path : null, attempt.path),
       title: attempt.payload.title,
       caption: attempt.payload.caption,
       memoryDate: attempt.payload.memoryDate,
       firstMemory: attempt.firstMemory,
-      createdAt: stored?.createdAt ?? Date.now(),
+      createdAt: sameAttempt ? stored.createdAt : Date.now(),
     }
   }
   return stored
+}
+
+export type RemovePhotoReconciliation = {
+  target: PendingMemoryDraft
+  authority: DraftJournalExpectation
+  outcome: ReconcileOutcome
+}
+
+// Remove photo reconciles the active tuple and keeps its journal authority. Only
+// a form with no active attempt may adopt the journal it observes.
+export async function reconcileRemovePhoto(input: {
+  ownerId: string
+  stored: PendingMemoryDraft | null
+  interpretation: JournalReadInterpretation
+  attempt: MemoryAttemptSnapshot | null
+  getRow: (memoryId: string) => Promise<Memory | null>
+}): Promise<RemovePhotoReconciliation | null> {
+  const target = buildReconcileDraft(input.ownerId, input.stored, input.attempt)
+  if (!target) return null
+  const authority = journalExpectationFrom(input.interpretation, target.memoryId, input.attempt)
+  const outcome = await queryMemoryDraftReconcile(target, input.getRow)
+  return { target, authority, outcome }
+}
+
+export type RemovePhotoCleanup =
+  | 'cleared'
+  | 'missing'
+  | 'mismatch'
+  | 'storage_unavailable'
+  | 'skipped'
+
+export type RemovePhotoResult =
+  | { kind: 'read_failed' }
+  | { kind: 'aborted' }
+  | {
+      kind: 'saved'
+      target: PendingMemoryDraft
+      authority: DraftJournalExpectation
+      cleanup: RemovePhotoCleanup
+    }
+  | { kind: 'pending' }
+  | { kind: 'discarded'; cleanup: RemovePhotoCleanup }
+
+function clearRemovePhotoAuthority(
+  ownerId: string,
+  targetMemoryId: string,
+  authority: DraftJournalExpectation,
+): RemovePhotoCleanup {
+  const owner = journalOwnerOf(authority)
+  if (!owner || owner.memoryId !== targetMemoryId) return 'skipped'
+  const cleared = removePendingMemoryDraft(ownerId, owner.memoryId, owner.attemptId)
+  return cleared.ok ? 'cleared' : cleared.error
+}
+
+// One production coordinator owns the Remove photo read gate, epoch transfer,
+// row query, confirmation clear and discard decision. The hook only applies the
+// returned transition, so the read-failure path cannot leak a query or a clear.
+export async function confirmRemovePhoto(input: {
+  ownerId: string
+  attempt: MemoryAttemptSnapshot | null
+  startedMemoryId: string | null
+  currentMemoryId: () => string | null
+  getRow: (memoryId: string) => Promise<Memory | null>
+  isStale: () => boolean
+}): Promise<RemovePhotoResult> {
+  const interpretation = interpretPendingJournalRead(readPendingMemoryDraft(input.ownerId))
+  if (interpretation.status === 'read_failed') return { kind: 'read_failed' }
+  beginPhotoSelectionEpoch(input.ownerId)
+
+  const reconciliation = await reconcileRemovePhoto({
+    ownerId: input.ownerId,
+    stored: interpretation.status === 'ok' ? interpretation.draft : null,
+    interpretation,
+    attempt: input.attempt,
+    getRow: input.getRow,
+  })
+  if (input.isStale()) return { kind: 'aborted' }
+  if (!reconciliation) return { kind: 'discarded', cleanup: 'skipped' }
+
+  const { target, authority, outcome } = reconciliation
+  if (outcome === 'pending') return { kind: 'pending' }
+  if (outcome === 'saved') {
+    const cleanup = clearRemovePhotoAuthority(input.ownerId, target.memoryId, authority)
+    if (input.currentMemoryId() === target.memoryId) {
+      return { kind: 'saved', target, authority, cleanup }
+    }
+    return { kind: 'discarded', cleanup }
+  }
+  const cleanup =
+    input.currentMemoryId() === target.memoryId && input.startedMemoryId === target.memoryId
+      ? clearRemovePhotoAuthority(input.ownerId, target.memoryId, authority)
+      : 'skipped'
+  return { kind: 'discarded', cleanup }
+}
+
+export type RemovePhotoUiPatch = {
+  journalReadFailed: boolean | null
+  setReadFailedIssue: boolean
+  clearReadFailedIssue: boolean
+  clearPhotoConflictIssue: boolean
+  cleanupFailed: boolean | null
+  transition: 'read_failed' | 'aborted' | 'pending' | 'saved' | 'discarded'
+}
+
+// The hook consumes this patch directly. A read failure sets the warning and
+// issue; a current success clears only a read_failed issue; an aborted action
+// changes nothing. Benign cleanup results clear a stale cleanup warning.
+export function removePhotoUiPatch(result: RemovePhotoResult): RemovePhotoUiPatch {
+  switch (result.kind) {
+    case 'read_failed':
+      return {
+        journalReadFailed: true,
+        setReadFailedIssue: true,
+        clearReadFailedIssue: false,
+        clearPhotoConflictIssue: false,
+        cleanupFailed: null,
+        transition: 'read_failed',
+      }
+    case 'aborted':
+      return {
+        journalReadFailed: null,
+        setReadFailedIssue: false,
+        clearReadFailedIssue: false,
+        clearPhotoConflictIssue: false,
+        cleanupFailed: null,
+        transition: 'aborted',
+      }
+    case 'pending':
+      return {
+        journalReadFailed: false,
+        setReadFailedIssue: false,
+        clearReadFailedIssue: true,
+        clearPhotoConflictIssue: false,
+        cleanupFailed: null,
+        transition: 'pending',
+      }
+    case 'saved':
+      return {
+        journalReadFailed: false,
+        setReadFailedIssue: false,
+        clearReadFailedIssue: true,
+        clearPhotoConflictIssue: true,
+        cleanupFailed: result.cleanup === 'storage_unavailable',
+        transition: 'saved',
+      }
+    case 'discarded':
+      return {
+        journalReadFailed: false,
+        setReadFailedIssue: false,
+        clearReadFailedIssue: true,
+        clearPhotoConflictIssue: true,
+        cleanupFailed: result.cleanup === 'storage_unavailable',
+        transition: 'discarded',
+      }
+    default: {
+      const _exhaustive: never = result
+      return _exhaustive
+    }
+  }
+}
+
+export type ConfirmedResetCleanup =
+  | 'cleared'
+  | 'missing'
+  | 'mismatch'
+  | 'storage_unavailable'
+  | 'skipped'
+
+export type ConfirmedResetResult = {
+  kind: 'reset'
+  cleanup: ConfirmedResetCleanup
+}
+
+// Save another owns the confirmed cleanup and always returns a reset, even when
+// the exact-owner cleanup is missing, mismatched or storage-unavailable.
+export function resetConfirmedDraft(input: {
+  ownerId: string
+  confirmed: DraftJournalExpectation | null
+}): ConfirmedResetResult {
+  const owner = input.confirmed ? journalOwnerOf(input.confirmed) : null
+  if (!owner) return { kind: 'reset', cleanup: 'skipped' }
+  const cleared = removePendingMemoryDraft(input.ownerId, owner.memoryId, owner.attemptId)
+  return { kind: 'reset', cleanup: cleared.ok ? 'cleared' : cleared.error }
+}
+
+export function journalExpectationFrom(
+  interpretation: JournalReadInterpretation,
+  memoryId: string,
+  attempt?: MemoryAttemptSnapshot | null,
+  confirmed?: DraftJournalExpectation | null,
+): DraftJournalExpectation {
+  // A confirmed save keeps the authority that was verified when it was saved.
+  // Its reset must not adopt whatever journal the check or a newer retry left.
+  if (confirmed) {
+    if (confirmed.kind === 'owner' && confirmed.owner.memoryId !== memoryId)
+      return { kind: 'absent' }
+    return confirmed
+  }
+  // An active attempt keeps its own authority. A status check must not hand the
+  // attempt a newer same-id journal it merely observed, and must not clear it.
+  if (attempt && attempt.memoryId === memoryId) return attempt.journal
+  if (interpretation.status === 'ok' || interpretation.status === 'expired') {
+    const draft = interpretation.draft
+    if (draft.memoryId !== memoryId) return { kind: 'absent' }
+    return { kind: 'owner', owner: { memoryId: draft.memoryId, attemptId: draft.attemptId } }
+  }
+  if (interpretation.status === 'missing') return { kind: 'absent' }
+  return { kind: 'unreadable' }
+}
+
+export function journalOwnerOf(authority: DraftJournalExpectation): DraftJournalOwner | null {
+  return authority.kind === 'owner' ? authority.owner : null
 }
 
 export function snapshotFromPending(draft: PendingMemoryDraft): MemoryAttemptSnapshot {
@@ -256,6 +556,10 @@ export function snapshotFromPending(draft: PendingMemoryDraft): MemoryAttemptSna
     },
     firstMemory: draft.firstMemory,
     rowWriteAttempted: Boolean(draft.path),
+    journal: {
+      kind: 'owner',
+      owner: { memoryId: draft.memoryId, attemptId: draft.attemptId },
+    },
   }
 }
 
@@ -269,7 +573,10 @@ export function canReplaceSelectedPhoto(gate: {
   rowWriteAttempted: boolean
   lookupFailedWithStoredPath: boolean
   needsStatusCheck: boolean
+  journalReady: boolean
+  confirmedPersisted: boolean
 }): boolean {
+  if (!gate.journalReady) return false
   if (
     gate.isRunning ||
     gate.isReconciling ||
@@ -279,6 +586,7 @@ export function canReplaceSelectedPhoto(gate: {
   ) {
     return false
   }
+  if (gate.confirmedPersisted) return true
   if (
     gate.hasUploadedPath &&
     (gate.rowWriteAttempted || gate.lookupFailedWithStoredPath || gate.needsStatusCheck)
@@ -286,6 +594,34 @@ export function canReplaceSelectedPhoto(gate: {
     return false
   }
   return true
+}
+
+export type ConflictDiscardPatch = {
+  path: null
+  uploadKnown: false
+  outcomeUnknown: false
+  definitiveFailure: true
+  rowWriteAttempted: false
+  journalStage: null
+  lookupFailedWithStoredPath: false
+  needsStatusCheck: false
+  status: 'error'
+  stage: 'save'
+}
+
+export function conflictDiscardPatch(): ConflictDiscardPatch {
+  return {
+    path: null,
+    uploadKnown: false,
+    outcomeUnknown: false,
+    definitiveFailure: true,
+    rowWriteAttempted: false,
+    journalStage: null,
+    lookupFailedWithStoredPath: false,
+    needsStatusCheck: false,
+    status: 'error',
+    stage: 'save',
+  }
 }
 
 export function shouldRecommendStatusCheck(input: {
@@ -325,6 +661,7 @@ export function resolveCreateMemoryFormActions(
       canCheckSaveStatus: false,
       primarySaveKind: 'busy',
       alert: alertFromGate(gate),
+      cleanupWarning: gate.cleanupFailed,
       checkSaveStatusLabel: memoryCreateUILabels.checkSaveStatus,
     }
   }
@@ -344,6 +681,7 @@ export function resolveCreateMemoryFormActions(
         (gate.hasRecoverySnapshot || gate.hasPendingJournal || gate.rowWriteAttempted),
       primarySaveKind: 'retry_save',
       alert,
+      cleanupWarning: gate.cleanupFailed,
       checkSaveStatusLabel,
     }
   }
@@ -364,6 +702,7 @@ export function resolveCreateMemoryFormActions(
       canCheckSaveStatus: false,
       primarySaveKind: gate.hasUploadedPath ? 'retry_save' : 'retry_upload',
       alert,
+      cleanupWarning: gate.cleanupFailed,
       checkSaveStatusLabel,
     }
   }
@@ -401,7 +740,14 @@ export function resolveCreateMemoryFormActions(
     primarySaveKind = gate.hasUploadedPath ? 'retry_save' : 'retry_upload'
   }
 
-  return { canSave, canCheckSaveStatus, primarySaveKind, alert, checkSaveStatusLabel }
+  return {
+    canSave,
+    canCheckSaveStatus,
+    primarySaveKind,
+    alert,
+    cleanupWarning: gate.cleanupFailed,
+    checkSaveStatusLabel,
+  }
 }
 
 function alertFromGate(gate: CreateMemoryFormGate): CreateMemoryAlert {
@@ -412,6 +758,11 @@ function alertFromGate(gate: CreateMemoryFormGate): CreateMemoryAlert {
   if (gate.outcomeUnknown) return { kind: 'outcome_unknown' }
   if (gate.journalMountIssue === 'expired') return { kind: 'journal_expired' }
   if (gate.journalMountIssue === 'invalid') return { kind: 'journal_invalid' }
+  // The conflict instruction asks the viewer to remove the current photo. Once
+  // the photo is already discarded, the instruction is stale and misleading.
+  if (gate.journalMountIssue === 'photo_conflict' && (gate.hasFile || gate.hasUploadedPath)) {
+    return { kind: 'journal_photo_conflict' }
+  }
   if (gate.cleanupFailed) return { kind: 'cleanup_failed' }
   return { kind: 'none' }
 }
@@ -537,7 +888,12 @@ export function transitionAfterRecoveryCheck(
   }
 }
 
-export function applyAttemptSaveToDraft(result: AttemptMemoryDraftSaveResult): {
+// A superseded save is not proof that no row was written. It stays fenced unless
+// the caller supplies the outcome of a read-only row check for the same id.
+export function applyAttemptSaveToDraft(
+  result: AttemptMemoryDraftSaveResult,
+  recovery?: RecoveryTransitionResult,
+): {
   journalStage: DraftJournalStage | null
   outcomeUnknown: boolean
   needsStatusCheck: boolean
@@ -609,10 +965,97 @@ export function applyAttemptSaveToDraft(result: AttemptMemoryDraftSaveResult): {
         definitiveFailure: false,
         path: result.path,
       }
+    case 'superseded': {
+      if (!recovery) {
+        return {
+          journalStage: null,
+          outcomeUnknown: true,
+          needsStatusCheck: true,
+          rowWriteAttempted: true,
+          status: 'error',
+          stage: 'save',
+          definitiveFailure: false,
+          path: result.path,
+        }
+      }
+      switch (recovery.kind) {
+        case 'saved':
+          return {
+            journalStage: null,
+            outcomeUnknown: false,
+            needsStatusCheck: false,
+            rowWriteAttempted: false,
+            status: 'saved',
+            stage: null,
+            definitiveFailure: false,
+            path: recovery.path,
+          }
+        case 'conflict':
+          return {
+            journalStage: null,
+            outcomeUnknown: false,
+            needsStatusCheck: false,
+            rowWriteAttempted: false,
+            status: 'error',
+            stage: 'save',
+            definitiveFailure: true,
+            path: null,
+          }
+        case 'still_pending':
+          return {
+            journalStage: null,
+            outcomeUnknown: true,
+            needsStatusCheck: true,
+            rowWriteAttempted: true,
+            status: 'error',
+            stage: 'save',
+            definitiveFailure: false,
+            path: recovery.path,
+          }
+        case 'missing_retryable':
+          return {
+            journalStage: null,
+            outcomeUnknown: false,
+            needsStatusCheck: false,
+            // The missing read is not a lease to skip the next row check: a
+            // replacement can commit between this check and the next save.
+            rowWriteAttempted: true,
+            status: 'idle',
+            stage: null,
+            definitiveFailure: false,
+            path: recovery.path,
+          }
+        default: {
+          const _exhaustive: never = recovery
+          return _exhaustive
+        }
+      }
+    }
     default: {
       const _exhaustive: never = result.outcome
       return _exhaustive
     }
+  }
+}
+
+// The draft and the attempt snapshot must agree after a recovery check, or the
+// next save falls back to a stale row-write flag and skips its own recheck.
+export function snapshotAfterRecoveryCheck(
+  target: PendingMemoryDraft,
+  transition: RecoveryTransitionResult,
+  journal: DraftJournalExpectation,
+): MemoryAttemptSnapshot {
+  return {
+    memoryId: target.memoryId,
+    path: transition.path,
+    payload: {
+      title: target.title,
+      caption: target.caption,
+      memoryDate: target.memoryDate,
+    },
+    firstMemory: target.firstMemory,
+    rowWriteAttempted: transition.rowWriteAttempted,
+    journal,
   }
 }
 
@@ -626,5 +1069,8 @@ export function attemptSnapshotFromSaveResult(
     payload: result.payload ?? values,
     firstMemory: result.firstMemory,
     rowWriteAttempted: result.rowWriteAttempted,
+    journal: result.journalOwner
+      ? { kind: 'owner', owner: result.journalOwner }
+      : { kind: 'absent' },
   }
 }
