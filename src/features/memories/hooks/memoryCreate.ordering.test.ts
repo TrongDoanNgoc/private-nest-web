@@ -14,6 +14,7 @@ import {
   isPhotoSelectionCurrent,
   isSelectionAttemptCurrent,
   journalExpectationFrom,
+  journalOwnerOf,
   mergeReseedFromStoredJournal,
   observePhotoSelectionAuthority,
   resolveCreateMemoryFormActions,
@@ -57,7 +58,7 @@ const storedDraft: PendingMemoryDraft = {
 }
 
 function installStorage() {
-  const fake = { store: new Map<string, string>(), failReads: false }
+  const fake = { store: new Map<string, string>(), failReads: false, failRemoves: false }
   Object.defineProperty(globalThis, 'window', {
     value: {
       sessionStorage: {
@@ -69,6 +70,7 @@ function installStorage() {
           fake.store.set(key, value)
         },
         removeItem(key: string) {
+          if (fake.failRemoves) throw new Error('storage_write_failed')
           fake.store.delete(key)
         },
       },
@@ -1699,6 +1701,154 @@ test('a manual check with the unchanged active journal completes', async () => {
 
   assert.equal(next.outcome, 'saved')
   assert.deepEqual(inserts, [path])
+})
+
+test('Save another keeps a newer attempt journal after a confirmed check', () => {
+  const user = 'user-r8-confirmed-reset'
+  installStorage()
+  const memoryId = createPhotoSelectionId()
+  const newerPath = `${user}/${memoryId}-newer.jpg`
+  const confirmed = {
+    kind: 'owner' as const,
+    owner: { memoryId, attemptId: 'attempt-a' },
+  }
+
+  assert.equal(
+    writePendingMemoryDraft({
+      version: 1,
+      userId: user,
+      memoryId,
+      attemptId: 'attempt-b',
+      path: newerPath,
+      title: values.title,
+      caption: values.caption,
+      memoryDate: values.memoryDate,
+      firstMemory: false,
+      createdAt: Date.now(),
+    }).ok,
+    true,
+  )
+
+  const current = interpretPendingJournalRead(readPendingMemoryDraft(user))
+  const authority = journalExpectationFrom(current, memoryId, null, confirmed)
+  const owner = journalOwnerOf(authority)
+  if (owner) removePendingMemoryDraft(user, memoryId, owner.attemptId)
+
+  const stored = readPendingMemoryDraft(user)
+  assert.equal(stored.ok, true)
+  if (!stored.ok) return
+  assert.equal(stored.draft.attemptId, 'attempt-b')
+  assert.equal(stored.draft.path, newerPath)
+})
+
+test('Save another clears the confirmed journal authority it still owns', () => {
+  const user = 'user-r8-same-owner'
+  installStorage()
+  const memoryId = createPhotoSelectionId()
+  const path = `${user}/${memoryId}.jpg`
+  const confirmed = {
+    kind: 'owner' as const,
+    owner: { memoryId, attemptId: 'attempt-a' },
+  }
+
+  assert.equal(
+    writePendingMemoryDraft({
+      version: 1,
+      userId: user,
+      memoryId,
+      attemptId: 'attempt-a',
+      path,
+      title: values.title,
+      caption: values.caption,
+      memoryDate: values.memoryDate,
+      firstMemory: false,
+      createdAt: Date.now(),
+    }).ok,
+    true,
+  )
+
+  const current = interpretPendingJournalRead(readPendingMemoryDraft(user))
+  const authority = journalExpectationFrom(current, memoryId, null, confirmed)
+  const owner = journalOwnerOf(authority)
+  assert.ok(owner)
+  if (!owner) return
+  assert.equal(removePendingMemoryDraft(user, memoryId, owner.attemptId).ok, true)
+  assert.equal(readPendingMemoryDraft(user).ok, false)
+})
+
+test('Save another leaves a newer journal when the confirmed authority is absent', () => {
+  const user = 'user-r8-absent-authority'
+  installStorage()
+  const memoryId = createPhotoSelectionId()
+  const newerPath = `${user}/${memoryId}-newer.jpg`
+  const confirmed = { kind: 'absent' as const }
+
+  assert.equal(
+    writePendingMemoryDraft({
+      version: 1,
+      userId: user,
+      memoryId,
+      attemptId: 'attempt-b',
+      path: newerPath,
+      title: values.title,
+      caption: values.caption,
+      memoryDate: values.memoryDate,
+      firstMemory: false,
+      createdAt: Date.now(),
+    }).ok,
+    true,
+  )
+
+  const current = interpretPendingJournalRead(readPendingMemoryDraft(user))
+  const authority = journalExpectationFrom(current, memoryId, null, confirmed)
+  const owner = journalOwnerOf(authority)
+  if (owner) removePendingMemoryDraft(user, memoryId, owner.attemptId)
+
+  const stored = readPendingMemoryDraft(user)
+  assert.equal(stored.ok, true)
+  if (!stored.ok) return
+  assert.equal(stored.draft.attemptId, 'attempt-b')
+})
+
+test('Save another proceeds when the confirmed cleanup storage fails', () => {
+  const user = 'user-r8-storage-failure'
+  const storage = installStorage()
+  const memoryId = createPhotoSelectionId()
+  const path = `${user}/${memoryId}.jpg`
+  const confirmed = {
+    kind: 'owner' as const,
+    owner: { memoryId, attemptId: 'attempt-a' },
+  }
+
+  assert.equal(
+    writePendingMemoryDraft({
+      version: 1,
+      userId: user,
+      memoryId,
+      attemptId: 'attempt-a',
+      path,
+      title: values.title,
+      caption: values.caption,
+      memoryDate: values.memoryDate,
+      firstMemory: false,
+      createdAt: Date.now(),
+    }).ok,
+    true,
+  )
+  storage.failRemoves = true
+
+  const current = interpretPendingJournalRead(readPendingMemoryDraft(user))
+  const authority = journalExpectationFrom(current, memoryId, null, confirmed)
+  const owner = journalOwnerOf(authority)
+  assert.ok(owner)
+  if (!owner) return
+  const cleared = removePendingMemoryDraft(user, memoryId, owner.attemptId)
+  assert.equal(cleared.ok, false)
+  if (cleared.ok) return
+  assert.equal(cleared.error, 'storage_unavailable')
+
+  storage.failRemoves = false
+  assert.equal(readPendingMemoryDraft(user).ok, true)
 })
 
 test('an old successful insert cannot clear a newer same-id attempt journal', async () => {

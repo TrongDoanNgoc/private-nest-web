@@ -321,7 +321,15 @@ export function journalExpectationFrom(
   interpretation: JournalReadInterpretation,
   memoryId: string,
   attempt?: MemoryAttemptSnapshot | null,
+  confirmed?: DraftJournalExpectation | null,
 ): DraftJournalExpectation {
+  // A confirmed save keeps the authority that was verified when it was saved.
+  // Its reset must not adopt whatever journal the check or a newer retry left.
+  if (confirmed) {
+    if (confirmed.kind === 'owner' && confirmed.owner.memoryId !== memoryId)
+      return { kind: 'absent' }
+    return confirmed
+  }
   // An active attempt keeps its own authority. A status check must not hand the
   // attempt a newer same-id journal it merely observed, and must not clear it.
   if (attempt && attempt.memoryId === memoryId) return attempt.journal
