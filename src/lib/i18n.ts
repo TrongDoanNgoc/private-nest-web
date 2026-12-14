@@ -511,6 +511,8 @@ const vi = {
     'Ứng dụng cần NEXT_PUBLIC_SUPABASE_URL và NEXT_PUBLIC_SUPABASE_ANON_KEY trong cấu hình build/deploy. Thêm vào rồi build lại.',
   'errors.network_title': 'Kết nối chưa ổn',
   'errors.network_body': 'Kiểm tra mạng rồi thử lại. Dữ liệu bạn đã nhập vẫn còn trên máy.',
+  'errors.not_found_title': 'Không tìm thấy trang',
+  'errors.not_found_body': 'Kiểm tra lại đường dẫn hoặc chọn một trang bên dưới để tiếp tục.',
   'errors.generic_title': 'Chưa tải được nội dung',
   'errors.generic_body': 'Có thể phiên đăng nhập hoặc kết nối vừa thay đổi. Bạn thử lại nhé.',
 
