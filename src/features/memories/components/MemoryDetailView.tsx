@@ -804,13 +804,27 @@ export function MemoryDetailView({
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <Link
-          className="focus-ring inline-flex min-h-11 items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium text-muted hover:text-foreground"
-          href={backHref}
-        >
-          <Icon name="ArrowLeft" size="sm" />
-          {t('memories.back_to_list')}
-        </Link>
+        <nav aria-label={t('nav.current_section')} className="min-w-0 text-sm font-medium">
+          <ol className="flex items-center gap-2">
+            <li>
+              <Link
+                className="focus-ring inline-flex min-h-11 items-center gap-1.5 rounded-full px-2 text-link hover:underline"
+                href={backHref}
+              >
+                <Icon name="ArrowLeft" size="sm" />
+                {t('memories.title')}
+              </Link>
+            </li>
+            <li className="flex min-w-0 items-center gap-2">
+              <span aria-hidden="true" className="text-muted">
+                /
+              </span>
+              <span aria-current="page" className="text-foreground">
+                {t('memories.detail_title')}
+              </span>
+            </li>
+          </ol>
+        </nav>
         {isOwn ? (
           <div className="flex flex-wrap gap-2">
             <Button className="min-h-11" onPress={openEditModal} size="sm" variant="secondary">
