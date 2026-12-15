@@ -275,6 +275,16 @@ export function LandingContent({ authed, faqItems }: LandingContentProps) {
       <SectionFrame eyebrow={t('marketing.faq_subtitle')} id="faq" title={t('marketing.faq_title')}>
         <div className="mx-auto max-w-2xl">
           <FaqSection items={faqItems} />
+          <p className="mt-4 flex flex-wrap items-center justify-center gap-x-2 text-sm text-muted">
+            {t('marketing.faq_unanswered')}
+            <Link
+              className="focus-ring inline-flex min-h-11 items-center gap-1.5 rounded-sm font-medium text-link underline-offset-4 hover:underline"
+              href="/support"
+            >
+              {t('marketing.faq_contact')}
+              <Icon name="ArrowRight" size="sm" />
+            </Link>
+          </p>
         </div>
       </SectionFrame>
 
