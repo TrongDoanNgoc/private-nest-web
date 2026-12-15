@@ -29,6 +29,7 @@ const vi = {
   'common.you': 'Bạn',
   'common.partner': 'Người ấy',
 
+  'nav.skip_to_content': 'Đến nội dung chính',
   'nav.home': 'Trang chủ',
   'nav.memories': 'Kỷ niệm',
   'nav.account': 'Tài khoản',
