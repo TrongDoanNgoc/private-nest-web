@@ -11,6 +11,7 @@ import {
   useState,
 } from 'react'
 import { DisclosureStateContext } from 'react-aria-components'
+import { z } from 'zod'
 import { CrushRolePicker } from '@/components/ui/CrushRolePicker'
 import { Icon } from '@/components/ui/Icon'
 import { useAuthUser } from '@/features/auth/hooks/useAuthUser'
@@ -21,7 +22,6 @@ import { useCreateInvite } from '@/features/invite/hooks/useInvite'
 import { trackEvent } from '@/lib/analytics'
 import { getSiteOrigin, isSupabaseConfigured } from '@/lib/env'
 import { toAppError } from '@/lib/errors'
-import { formatDate } from '@/lib/format'
 import { t } from '@/lib/i18n'
 import { classifyInviteShareResult, getInviteShareAction } from './inviteLinkCard.logic'
 
@@ -30,6 +30,8 @@ type InviteLinkCardProps = {
 }
 
 type InviteLinkEmphasis = 'primary' | 'secondary'
+
+const inviteInstant = z.iso.datetime({ offset: true })
 
 const InviteLinkEmphasisContext = createContext<InviteLinkEmphasis>('secondary')
 
@@ -335,6 +337,11 @@ function InviteLinkCardRoot({ showTitle = true }: InviteLinkCardProps) {
       )
     }
 
+    const expiry =
+      origin && inviteInstant.safeParse(payload.expiresAt).success
+        ? new Date(payload.expiresAt)
+        : null
+
     const appLinkField = (
       <div className="flex min-w-0 flex-col gap-2">
         <label
@@ -437,10 +444,24 @@ function InviteLinkCardRoot({ showTitle = true }: InviteLinkCardProps) {
             <Icon name="CircleCheck" size="sm" />
             <span>{t('home.invite_ready')}</span>
           </span>
-          <span className="inline-flex items-center gap-1 text-xs text-muted">
-            <Icon name="Calendar" size="sm" />
-            <span>{t('home.invite_expires', { date: formatDate(payload.expiresAt) })}</span>
-          </span>
+          {expiry && Number.isFinite(expiry.getTime()) ? (
+            <span className="inline-flex min-w-0 items-center gap-1 text-xs text-muted">
+              <Icon name="Calendar" size="sm" />
+              <time dateTime={expiry.toISOString()}>
+                {t('home.invite_expires', {
+                  date: expiry.toLocaleString('vi-VN', {
+                    day: '2-digit',
+                    month: '2-digit',
+                    year: 'numeric',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    second: '2-digit',
+                    timeZoneName: 'shortOffset',
+                  }),
+                })}
+              </time>
+            </span>
+          ) : null}
         </div>
 
         <div className="flex min-w-0 flex-col gap-2">
