@@ -9,6 +9,7 @@ import { Icon, type IconName } from '@/components/ui/Icon'
 import { InviteLinkCard } from '@/components/ui/InviteLinkCard'
 import { PublicShell } from '@/components/ui/PublicShell'
 import { StatePanel } from '@/components/ui/StatePanel'
+import { markAttributionOnce } from '@/features/auth/attributionStorage.logic'
 import { type AuthUser, useAuthUser } from '@/features/auth/hooks/useAuthUser'
 import { useRelationship, useUpdateCrushRole } from '@/features/auth/hooks/useProfile'
 import { useProfileBootstrap } from '@/features/auth/hooks/useProfileBootstrap'
@@ -18,6 +19,7 @@ import {
   beginInviteAction,
   failureReason,
   type InviteAction,
+  type InviteAuthStatus,
   ownsInviteAction,
   type RoleGate,
   resolveInviteBody,
@@ -101,12 +103,22 @@ function InviteShell({
 }
 
 export function InviteView({ token }: { token: string }) {
-  const { data: authUser, isLoading: authLoading } = useAuthUser()
+  const authQuery = useAuthUser()
+  const authUser = authQuery.isSuccess ? authQuery.data : null
+  const authStatus: InviteAuthStatus = authQuery.isPending
+    ? 'loading'
+    : authQuery.isError
+      ? 'error'
+      : authUser
+        ? 'signed-in'
+        : 'guest'
   return (
     <InviteSession
-      authLoading={authLoading}
+      authError={authQuery.error}
+      authStatus={authStatus}
       authUser={authUser}
       key={JSON.stringify([token, authUser?.userId ?? null])}
+      retryAuth={() => void authQuery.refetch({ cancelRefetch: false })}
       token={token}
     />
   )
@@ -115,11 +127,15 @@ export function InviteView({ token }: { token: string }) {
 function InviteSession({
   token,
   authUser,
-  authLoading,
+  authStatus,
+  authError,
+  retryAuth,
 }: {
   token: string
-  authUser: AuthUser | null | undefined
-  authLoading: boolean
+  authUser: AuthUser | null
+  authStatus: InviteAuthStatus
+  authError: Error | null
+  retryAuth: () => void
 }) {
   const viewerId = authUser?.userId ?? null
   const scope = { token, viewerId }
@@ -156,17 +172,13 @@ function InviteSession({
   )
 
   useEffect(() => {
-    const key = `pn_invite_opened:${token}`
-    if (window.sessionStorage.getItem(key)) return
-    window.sessionStorage.setItem(key, '1')
+    if (!markAttributionOnce(`pn_invite_opened:${token}`)) return
     trackEvent('invite_opened', { invite_type: 'couple', source: 'deep_link' })
   }, [token])
 
   useEffect(() => {
     if (previewQuery.data?.status !== 'valid') return
-    const key = `pn_invite_preview:${token}`
-    if (window.sessionStorage.getItem(key)) return
-    window.sessionStorage.setItem(key, '1')
+    if (!markAttributionOnce(`pn_invite_preview:${token}`)) return
     trackEvent('invite_preview_viewed', { invite_type: 'couple' })
   }, [previewQuery.data, token])
 
@@ -233,7 +245,8 @@ function InviteSession({
     })
   }
 
-  const headerActions = authLoading ? null : authUser ? (
+  const authResolved = authStatus === 'signed-in' || authStatus === 'guest'
+  const headerActions = !authResolved ? null : authUser ? (
     <Link
       className="focus-ring inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-field-border bg-surface px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-surface-secondary sm:px-4 sm:py-2 sm:text-sm"
       href="/home"
@@ -295,8 +308,7 @@ function InviteSession({
       previewLoading: previewQuery.isLoading,
       previewError: previewQuery.isError && !(ownInvite && preview),
       accepted: Boolean(accept.data),
-      authLoading,
-      signedIn: Boolean(authUser),
+      authStatus,
       relationshipLoading: relationship.isLoading,
       relationshipError: relationship.isError,
       partnered: Boolean(relationship.data),
@@ -382,7 +394,7 @@ function InviteSession({
               <Icon name="Home" size="md" />
               <span>{t('invite.go_home')}</span>
             </Link>
-            {authLoading ? null : authUser ? (
+            {!authResolved ? null : authUser ? (
               <Link className={buttonVariants({ variant: 'secondary' })} href="/account">
                 <Icon name="Plus" size="md" />
                 <span>{t('invite.create_own')}</span>
@@ -446,13 +458,23 @@ function InviteSession({
             </Link>
             {ownInvite ? renderRefresh() : null}
           </InviteShell>
-          {!authLoading && authUser ? <InviteLinkCard /> : null}
+          {authUser ? <InviteLinkCard /> : null}
         </div>
       )
     }
 
     if (body.kind === 'auth-loading') {
       return <StatePanel description={t('invite.preview_loading')} status="loading" />
+    }
+
+    if (body.kind === 'auth-error') {
+      return (
+        <StatePanel
+          description={toAppError(authError).message}
+          onRetry={retryAuth}
+          status="error"
+        />
+      )
     }
 
     if (body.kind === 'guest') {

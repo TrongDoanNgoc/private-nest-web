@@ -19,13 +19,24 @@ const valid = {
   previewLoading: false,
   previewError: false,
   accepted: false,
-  authLoading: false,
-  signedIn: true,
+  authStatus: 'signed-in',
   relationshipLoading: false,
   relationshipError: false,
   partnered: false,
   roleGate: 'none',
 } as const
+
+test('invite verification failures require a retry and confirmed guests can sign in', () => {
+  assert.deepEqual(resolveInviteBody({ ...valid, authStatus: 'loading' }), {
+    kind: 'auth-loading',
+  })
+  assert.deepEqual(resolveInviteBody({ ...valid, authStatus: 'error', previewError: true }), {
+    kind: 'auth-error',
+  })
+  assert.deepEqual(resolveInviteBody({ ...valid, authStatus: 'error' }), { kind: 'auth-error' })
+  assert.deepEqual(resolveInviteBody({ ...valid, authStatus: 'guest' }), { kind: 'guest' })
+  assert.deepEqual(resolveInviteBody(valid), { kind: 'confirm' })
+})
 
 test('expired invites stay terminal even for a signed-in viewer', () => {
   const preview = { ...valid.preview, status: 'expired' } as const
@@ -43,7 +54,7 @@ test('used invites allow signed-in recovery and show accepted after a successful
     status: 'used',
     canRetryUsed: true,
   })
-  assert.deepEqual(resolveInviteBody({ ...valid, preview, signedIn: false }), {
+  assert.deepEqual(resolveInviteBody({ ...valid, preview, authStatus: 'guest' }), {
     kind: 'terminal',
     status: 'used',
     canRetryUsed: false,
