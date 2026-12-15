@@ -228,6 +228,8 @@ const vi = {
   'support.faq_after': 'trên trang chủ, về Crush, kỷ niệm, tủ đồ và dùng offline.',
   'support.contact_label': 'Liên hệ',
   'support.contact_before': 'Với lỗi kỹ thuật hoặc tài khoản, gửi email tới',
+  'support.copy_email': 'Sao chép email hỗ trợ',
+  'support.copy_manual': 'Chưa sao chép được. Chọn địa chỉ bên dưới để sao chép thủ công nhé.',
   'support.updated': 'Cập nhật lần cuối: 25 tháng 10, 2026',
 
   'auth.login_title': 'Chào bạn quay lại',
