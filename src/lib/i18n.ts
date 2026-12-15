@@ -83,6 +83,11 @@ const vi = {
   'marketing.shot_fund':
     'Màn Quỹ chung: số đã góp, thanh mục tiêu, phần của từng người và nút Góp quỹ.',
 
+  'marketing.preview_crush': 'Đếm ngày yêu, xem lịch check-in',
+  'marketing.preview_home': 'Ghi lại tâm trạng',
+  'marketing.preview_memories': 'Xem lại ảnh chung',
+  'marketing.preview_fund': 'Theo dõi quỹ chung',
+
   'marketing.experience_subtitle': 'Trải nghiệm',
   'marketing.experience_title': 'Một nơi cho hai bạn',
   'marketing.experience_crush_title': 'Không gian Crush',

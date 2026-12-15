@@ -15,8 +15,36 @@ import {
   HERO_PHONE_SCREENSHOTS,
   HIGHLIGHT_ITEMS,
   OUTCOME_KEYS,
+  type ScreenshotKey,
 } from '@/lib/marketing/config'
 import type { FaqItem } from '@/lib/marketing/seo'
+
+const PREVIEW_CAPTION_KEYS = {
+  crush: 'marketing.preview_crush',
+  home: 'marketing.preview_home',
+  memories: 'marketing.preview_memories',
+  fund: 'marketing.preview_fund',
+  dates: 'marketing.highlight_dates_title',
+} as const
+
+function PhonePreview({
+  screenshot,
+  className,
+  priority,
+}: {
+  screenshot: ScreenshotKey
+  className: string
+  priority?: boolean
+}) {
+  return (
+    <figure className={className}>
+      <PhoneMockup priority={priority} screenshot={screenshot} />
+      <figcaption className="mt-3 text-center text-sm font-medium text-balance text-foreground">
+        {t(PREVIEW_CAPTION_KEYS[screenshot])}
+      </figcaption>
+    </figure>
+  )
+}
 
 function SectionFrame({
   id,
@@ -107,9 +135,11 @@ export function LandingContent({ authed, faqItems }: LandingContentProps) {
             <WebCtaRow authed={authed} className="md:justify-start" />
           </div>
 
-          <div className="mx-auto w-[200px] max-w-full sm:w-[220px] md:col-start-2 md:row-span-2 md:row-start-1 md:mx-0 md:w-full md:self-center">
-            <PhoneMockup priority screenshot="crush" />
-          </div>
+          <PhonePreview
+            className="mx-auto w-[200px] max-w-full sm:w-[220px] md:col-start-2 md:row-span-2 md:row-start-1 md:mx-0 md:w-full md:self-center"
+            priority
+            screenshot="crush"
+          />
 
           <div className="flex w-full min-w-0 flex-col items-center gap-6 md:col-start-1 md:row-start-2 md:items-start">
             <p className="max-w-xl text-sm text-muted">{t('marketing.hero_web_note')}</p>
@@ -122,11 +152,13 @@ export function LandingContent({ authed, faqItems }: LandingContentProps) {
           </div>
         </div>
 
-        <div className="mt-12 grid grid-cols-3 items-end gap-4 sm:mt-16 sm:gap-6 lg:gap-8">
+        <div className="mt-12 grid grid-cols-3 items-start gap-4 sm:mt-16 sm:gap-6 lg:gap-8">
           {HERO_PHONE_SCREENSHOTS.map((screenshot, index) => (
-            <div className={index === 1 ? 'min-w-0 sm:-translate-y-3' : 'min-w-0'} key={screenshot}>
-              <PhoneMockup screenshot={screenshot} />
-            </div>
+            <PhonePreview
+              className={index === 1 ? 'min-w-0 sm:-translate-y-3' : 'min-w-0'}
+              key={screenshot}
+              screenshot={screenshot}
+            />
           ))}
         </div>
       </section>
@@ -218,9 +250,7 @@ export function LandingContent({ authed, faqItems }: LandingContentProps) {
             ))}
           </div>
 
-          <div className="flex justify-center">
-            <PhoneMockup className="w-[220px] max-w-full" screenshot="fund" />
-          </div>
+          <PhonePreview className="min-w-0" screenshot="fund" />
         </div>
       </SectionFrame>
 
@@ -248,9 +278,7 @@ export function LandingContent({ authed, faqItems }: LandingContentProps) {
             </ul>
           </div>
 
-          <div className="flex justify-center">
-            <PhoneMockup className="w-[230px] max-w-full" screenshot="home" />
-          </div>
+          <PhonePreview className="min-w-0" screenshot="home" />
         </div>
       </SectionFrame>
 
