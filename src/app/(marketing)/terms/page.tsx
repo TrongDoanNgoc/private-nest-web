@@ -13,7 +13,7 @@ export function generateMetadata(): Metadata {
 }
 
 export default function TermsPage() {
-  return (
+  const terms = (
     <LegalPageShell title={t('terms.title')}>
       <p>{t('terms.intro')}</p>
       <p>
@@ -40,5 +40,11 @@ export default function TermsPage() {
       </p>
       <p className="text-sm">{t('terms.updated')}</p>
     </LegalPageShell>
+  )
+
+  return (
+    <div className="contents print:[&_header]:hidden print:[&_footer]:hidden print:[&_article_a[href='/']]:hidden">
+      {terms}
+    </div>
   )
 }
