@@ -5,6 +5,7 @@ import { t } from '@/lib/i18n'
 import { SITE_CONFIG } from '@/lib/marketing/config'
 import { buildMarketingMetadata } from '@/lib/marketing/seo'
 import { appStoreUrl, playStoreUrl } from '@/lib/marketing/storeLinks'
+import { CopySupportEmail } from './CopySupportEmail'
 
 export function generateMetadata(): Metadata {
   return buildMarketingMetadata({
@@ -62,6 +63,7 @@ export default function SupportPage() {
         </a>
         .
       </p>
+      <CopySupportEmail email={SITE_CONFIG.supportEmail} />
       <p className="text-sm">{t('support.updated')}</p>
     </LegalPageShell>
   )
