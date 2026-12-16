@@ -2,6 +2,7 @@ import Image from 'next/image'
 import Link from 'next/link'
 import type { ReactNode } from 'react'
 import { AppFooter } from '@/components/ui/AppFooter'
+import { PublicSkipLink } from '@/components/ui/PublicSkipLink'
 import { t } from '@/lib/i18n'
 
 type PublicShellProps = {
@@ -19,6 +20,7 @@ export function PublicShell({
 }: PublicShellProps) {
   return (
     <div className="flex min-h-dvh flex-col">
+      <PublicSkipLink />
       <header className="sticky top-0 z-30 border-b border-border/70 bg-background/85 backdrop-blur-xl">
         <div className="app-shell flex h-16 items-center justify-between gap-2">
           <Link
@@ -55,7 +57,15 @@ export function PublicShell({
         </div>
       </header>
 
-      <main className={['flex-1', mainClassName].filter(Boolean).join(' ')}>{children}</main>
+      <main
+        className={['flex-1 scroll-mt-20 focus-visible:-outline-offset-2', mainClassName]
+          .filter(Boolean)
+          .join(' ')}
+        id="public-content"
+        tabIndex={-1}
+      >
+        {children}
+      </main>
 
       <AppFooter />
     </div>
