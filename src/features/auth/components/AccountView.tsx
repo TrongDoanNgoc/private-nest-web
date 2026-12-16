@@ -28,6 +28,37 @@ import { toAppError } from '@/lib/errors'
 import { initials } from '@/lib/format'
 import { t } from '@/lib/i18n'
 
+function getAccountHeaderBottom() {
+  return document.querySelector('header')?.getBoundingClientRect().bottom ?? 0
+}
+
+function SectionJump({ id, label }: { id: string; label: string }) {
+  return (
+    <a
+      className="focus-ring inline-flex min-h-11 items-center rounded-full bg-accent-soft px-3 text-sm font-medium text-accent-soft-foreground hover:underline"
+      href={`#${id}`}
+      onClick={(event) => {
+        if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
+        const heading = document.getElementById(id)
+        if (!heading) return
+        event.preventDefault()
+        heading.focus({ preventScroll: true })
+        window.scrollBy({
+          top: heading.getBoundingClientRect().top - getAccountHeaderBottom() - 16,
+          behavior: 'instant',
+        })
+      }}
+      onFocus={({ currentTarget: link }) => {
+        if (!link.matches(':focus-visible')) return
+        const top = link.getBoundingClientRect().top - getAccountHeaderBottom() - 4
+        if (top < 0) window.scrollBy({ top, behavior: 'instant' })
+      }}
+    >
+      {label}
+    </a>
+  )
+}
+
 export function AccountView() {
   const { userId, email } = useCurrentUser()
   const profile = useProfile(userId)
@@ -90,6 +121,17 @@ export function AccountView() {
         <PageHeader description={t('account.subtitle')} title={t('account.title')} />
       </div>
 
+      <nav aria-label={t('account.title')} className="flex flex-wrap gap-2">
+        <SectionJump id="account-profile" label={t('account.profile_section')} />
+        <SectionJump id="account-password" label={t('common.password')} />
+        {relationshipState.kind === 'unpaired' && (
+          <SectionJump id="account-relationship" label={t('home.stats_invite')} />
+        )}
+        {relationshipState.kind === 'paired' && (
+          <SectionJump id="account-relationship" label={t('home.connected')} />
+        )}
+      </nav>
+
       {relationshipState.kind === 'unpaired' && (
         <section className="flex min-w-0 flex-col gap-4">
           <div className="flex min-w-0 items-start gap-3">
@@ -100,7 +142,11 @@ export function AccountView() {
               <Icon name="Link" size="md" />
             </span>
             <div className="flex min-w-0 flex-col gap-1">
-              <h2 className="text-lg font-semibold text-foreground">
+              <h2
+                className="scroll-mt-20 text-lg font-semibold text-foreground"
+                id="account-relationship"
+                tabIndex={-1}
+              >
                 {t('account.invite_section')}
               </h2>
               <p className="text-sm text-muted">{t('account.invite_body')}</p>
@@ -126,7 +172,11 @@ export function AccountView() {
             <div className="flex min-w-0 flex-col gap-0.5">
               <div className="flex items-center gap-1.5">
                 <Icon className="text-accent-soft-foreground" name="User" size="sm" />
-                <h2 className="text-lg font-semibold text-foreground">
+                <h2
+                  className="scroll-mt-20 text-lg font-semibold text-foreground"
+                  id="account-profile"
+                  tabIndex={-1}
+                >
                   {t('account.profile_section')}
                 </h2>
               </div>
@@ -217,7 +267,11 @@ export function AccountView() {
             >
               <Icon name="Lock" size="md" />
             </span>
-            <h2 className="text-lg font-semibold text-foreground">
+            <h2
+              className="scroll-mt-20 text-lg font-semibold text-foreground"
+              id="account-password"
+              tabIndex={-1}
+            >
               {t('account.security_section')}
             </h2>
           </div>
@@ -316,10 +370,14 @@ export function AccountView() {
       )}
       {relationshipState.kind === 'paired' && (
         <div className="card-soft flex min-w-0 flex-wrap items-center justify-between gap-3 p-4 sm:p-5">
-          <span className="inline-flex items-center gap-2 text-sm font-medium text-foreground">
+          <h2
+            className="inline-flex scroll-mt-20 items-center gap-2 text-sm font-medium text-foreground"
+            id="account-relationship"
+            tabIndex={-1}
+          >
             <Icon className="text-success-soft-foreground" name="CircleCheck" size="sm" />
             <span>{t('home.connected')}</span>
-          </span>
+          </h2>
           <Link
             className={`${buttonVariants({ size: 'sm', variant: 'secondary' })} min-h-11`}
             href="/home"
