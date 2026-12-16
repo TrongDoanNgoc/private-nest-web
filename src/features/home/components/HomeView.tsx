@@ -2,6 +2,7 @@
 
 import { Avatar, Button, buttonVariants, Card } from '@heroui/react'
 import Link from 'next/link'
+import { useSyncExternalStore } from 'react'
 import { Icon } from '@/components/ui/Icon'
 import { InviteLinkCard } from '@/components/ui/InviteLinkCard'
 import { MemoryCard } from '@/components/ui/MemoryCard'
@@ -10,10 +11,30 @@ import { StatePanel } from '@/components/ui/StatePanel'
 import { useCurrentUser } from '@/features/auth/context/CurrentUserContext'
 import { usePartnerProfile, useProfile, useRelationship } from '@/features/auth/hooks/useProfile'
 import { useMemoryCount, useRecentMemories } from '@/features/memories/hooks/useMemories'
-import { initials } from '@/lib/format'
+import { initials, todayIsoDate } from '@/lib/format'
 import { t } from '@/lib/i18n'
 
+function subscribeToDayChange(update: () => void) {
+  let timer: number
+  const refresh = () => {
+    window.clearTimeout(timer)
+    const now = new Date()
+    const midnight = new Date(now).setHours(24, 0, 0, 0)
+    timer = window.setTimeout(refresh, midnight - now.getTime())
+    update()
+  }
+  refresh()
+  document.addEventListener('visibilitychange', refresh)
+  window.addEventListener('focus', refresh)
+  return () => {
+    window.clearTimeout(timer)
+    document.removeEventListener('visibilitychange', refresh)
+    window.removeEventListener('focus', refresh)
+  }
+}
+
 export function HomeView() {
+  const today = useSyncExternalStore(subscribeToDayChange, todayIsoDate, () => null)
   const { userId, email } = useCurrentUser()
   const profile = useProfile(userId)
   const relationship = useRelationship(userId)
@@ -170,6 +191,7 @@ export function HomeView() {
               key={memory.id}
               memory={memory}
               partnerId={relationship.data?.partnerId ?? null}
+              today={today}
             />
           ))}
         </div>
