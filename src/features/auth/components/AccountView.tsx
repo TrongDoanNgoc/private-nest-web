@@ -28,6 +28,10 @@ import { toAppError } from '@/lib/errors'
 import { initials } from '@/lib/format'
 import { t } from '@/lib/i18n'
 
+function getAccountHeaderBottom() {
+  return document.querySelector('header')?.getBoundingClientRect().bottom ?? 0
+}
+
 function SectionJump({ id, label }: { id: string; label: string }) {
   return (
     <a
@@ -39,8 +43,15 @@ function SectionJump({ id, label }: { id: string; label: string }) {
         if (!heading) return
         event.preventDefault()
         heading.focus({ preventScroll: true })
-        const headerBottom = document.querySelector('header')?.getBoundingClientRect().bottom ?? 0
-        window.scrollBy({ top: heading.getBoundingClientRect().top - headerBottom - 16 })
+        window.scrollBy({
+          top: heading.getBoundingClientRect().top - getAccountHeaderBottom() - 16,
+          behavior: 'instant',
+        })
+      }}
+      onFocus={({ currentTarget: link }) => {
+        if (!link.matches(':focus-visible')) return
+        const top = link.getBoundingClientRect().top - getAccountHeaderBottom() - 4
+        if (top < 0) window.scrollBy({ top, behavior: 'instant' })
       }}
     >
       {label}
