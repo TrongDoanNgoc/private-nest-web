@@ -71,8 +71,8 @@ export function AppHeader() {
   }, [menuOpen])
 
   return (
-    <header className="sticky top-0 z-40 border-b border-border/70 bg-background/85 backdrop-blur-xl">
-      <div className="app-shell flex h-16 items-center justify-between gap-2 sm:gap-4">
+    <header className="sticky top-0 z-40 border-b border-border/70 bg-background/85 backdrop-blur-xl max-md:flex max-md:max-h-dvh max-md:flex-col">
+      <div className="app-shell flex h-16 shrink-0 items-center justify-between gap-2 sm:gap-4">
         <Link
           className="focus-ring flex min-h-11 min-w-0 shrink-0 items-center gap-2 rounded-2xl py-1"
           href="/home"
@@ -175,7 +175,7 @@ export function AppHeader() {
       </div>
 
       {signOut.isError ? (
-        <div className="border-t border-border/70 bg-surface py-2">
+        <div className="border-t border-border/70 bg-surface py-2 max-md:overflow-y-auto">
           <div className="app-shell">
             <Alert role="alert" status="danger">
               <Alert.Indicator>
@@ -190,7 +190,7 @@ export function AppHeader() {
       ) : null}
 
       <div
-        className="border-t border-border/70 bg-surface md:hidden"
+        className="scroll-py-1 overflow-y-auto border-t border-border/70 bg-surface md:hidden"
         hidden={!menuOpen}
         id={mobileMenuId}
       >
