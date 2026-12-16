@@ -278,7 +278,8 @@ export function MemoryDetailView({
   const [editRowMissing, setEditRowMissing] = useState(false)
   const [conflictReloadFailed, setConflictReloadFailed] = useState(false)
   const [conflictReloading, setConflictReloading] = useState(false)
-  const [deleteOpen, setDeleteOpen] = useState(false)
+  const [deleteTarget, setDeleteTarget] = useState<{ scopeKey: string } | null>(null)
+  const activeDeleteRef = useRef<typeof deleteTarget>(null)
   const [fullImageOpen, setFullImageOpen] = useState(false)
   const [fullImageOpenCount, setFullImageOpenCount] = useState(0)
   const [mediaFailure, setMediaFailure] = useState<MemoryMediaLoadFailure | null>(null)
@@ -299,6 +300,8 @@ export function MemoryDetailView({
   const memory = memoryQuery.data
   const isOwn = memory?.userId === userId
   const viewerScopeKey = `${userId}:${memoryId}`
+  const canDelete = Boolean(userId && isOwn && memory?.id === memoryId)
+  const deleteOpen = canDelete && deleteTarget?.scopeKey === viewerScopeKey
   const mediaState = memory
     ? withMediaLoadFailure(memory.media, mediaFailure, viewerScopeKey)
     : ({ kind: 'none' } as const)
@@ -313,6 +316,14 @@ export function MemoryDetailView({
   const mountedRef = useRef(true)
   const editSessionRef = useRef(0)
   const editReloadAbortRef = useRef<AbortController | null>(null)
+
+  useLayoutEffect(() => {
+    if (deleteTarget && !deleteOpen) setDeleteTarget(null)
+    activeDeleteRef.current = deleteOpen ? deleteTarget : null
+    return () => {
+      activeDeleteRef.current = null
+    }
+  }, [deleteOpen, deleteTarget])
 
   useEffect(() => {
     mountedRef.current = true
@@ -385,6 +396,7 @@ export function MemoryDetailView({
   }
 
   const currentMemory = memory
+  const dateLabel = formatDate(memory.memoryDate ?? memory.createdAt)
   const partnerId = relationship.data?.partnerId ?? null
   const isPartner = Boolean(partnerId && currentMemory.userId === partnerId)
   const creatorName =
@@ -565,14 +577,16 @@ export function MemoryDetailView({
   }
 
   function openDeleteModal() {
+    if (!canDelete || currentViewerScopeKeyRef.current !== viewerScopeKey) return
     remove.reset()
-    setDeleteOpen(true)
+    setDeleteTarget({ scopeKey: viewerScopeKey })
   }
 
   function handleDeleteOpenChange(nextOpen: boolean) {
     if (!nextOpen) {
       if (remove.isPending) return
-      setDeleteOpen(false)
+      activeDeleteRef.current = null
+      setDeleteTarget(null)
       remove.reset()
       return
     }
@@ -934,7 +948,7 @@ export function MemoryDetailView({
             <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
               <span className="inline-flex items-center gap-1">
                 <Icon name="Calendar" size="sm" />
-                <span>{formatDate(memory.memoryDate ?? memory.createdAt)}</span>
+                <span>{dateLabel}</span>
               </span>
               <span aria-hidden="true">·</span>
               <span>{t('memories.updated_at', { date: formatDateTime(memory.updatedAt) })}</span>
@@ -1028,7 +1042,7 @@ export function MemoryDetailView({
 
       <Modal.Backdrop isOpen={deleteOpen} onOpenChange={handleDeleteOpenChange}>
         <Modal.Container>
-          <Modal.Dialog className="sm:max-w-md">
+          <Modal.Dialog aria-describedby="delete-memory-description" className="sm:max-w-md">
             <Modal.CloseTrigger aria-label={t('memories.delete_close')} className="size-11">
               <Icon name="X" size="md" />
             </Modal.CloseTrigger>
@@ -1036,7 +1050,13 @@ export function MemoryDetailView({
               <Modal.Heading>{t('memories.delete_title')}</Modal.Heading>
             </Modal.Header>
             <Modal.Body>
-              <p className="text-sm text-muted">{t('memories.delete_body')}</p>
+              <div className="space-y-2" id="delete-memory-description">
+                <p className="text-base font-semibold text-foreground [overflow-wrap:anywhere]">
+                  <bdi>{memory.title?.trim() || t('memories.owned_by_you')}</bdi>
+                </p>
+                {dateLabel ? <p className="text-sm text-muted">{dateLabel}</p> : null}
+                <p className="text-sm text-muted">{t('memories.delete_body')}</p>
+              </div>
               {remove.isError ? (
                 <Alert role="alert" status="danger">
                   <Alert.Indicator>
@@ -1063,9 +1083,12 @@ export function MemoryDetailView({
                 className="min-h-11"
                 isPending={remove.isPending}
                 onPress={() => {
-                  if (remove.isPending) return
+                  if (!deleteTarget || deleteTarget !== activeDeleteRef.current || remove.isPending)
+                    return
                   remove.mutate(memoryId, {
-                    onSuccess: () => router.push(backHref),
+                    onSuccess: () => {
+                      if (activeDeleteRef.current === deleteTarget) router.push(backHref)
+                    },
                   })
                 }}
                 variant="danger"
