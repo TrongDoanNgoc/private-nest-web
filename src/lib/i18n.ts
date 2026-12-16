@@ -407,6 +407,8 @@ const vi = {
   'memories.delete_body': 'Ảnh và nội dung sẽ biến mất với cả hai người. Không hoàn tác được.',
   'memories.delete_confirm': 'Xoá kỷ niệm',
   'memories.caption': 'Nội dung',
+  'memories.caption_remaining': 'Còn {count} ký tự',
+  'memories.caption_over': 'Vượt {count} ký tự',
   'memories.caption_placeholder': 'Hôm nay có gì đáng nhớ?',
   'memories.memory_date': 'Ngày của kỷ niệm',
   'memories.title_label': 'Tiêu đề',

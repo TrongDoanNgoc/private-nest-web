@@ -164,6 +164,15 @@ function selectionError(file: File, error: unknown): string {
   return t('memories.image_decode_failed')
 }
 
+function captionHint(caption: string) {
+  const limit = memoryFormSchema.shape.caption.maxLength
+  if (limit === null) return undefined
+  const remaining = limit - caption.length
+  return remaining < 0
+    ? t('memories.caption_over', { count: -remaining })
+    : t('memories.caption_remaining', { count: remaining })
+}
+
 function resolveSubmitLabel(draft: PhotoDraft | null, isRunning: boolean): string {
   if (isRunning) {
     if (draft?.status === 'uploading') return t('memories.status_uploading')
@@ -412,13 +421,20 @@ export function MemoryCreateView() {
                 />
               )}
             />
-            <ControlledField
+            <Watch
               control={form.control}
-              isDisabled={create.isFieldsLocked}
-              label={t('memories.caption')}
-              multiline
               name="caption"
-              placeholder={t('memories.caption_placeholder')}
+              render={(caption) => (
+                <ControlledField
+                  control={form.control}
+                  description={captionHint(caption)}
+                  isDisabled={create.isFieldsLocked}
+                  label={t('memories.caption')}
+                  multiline
+                  name="caption"
+                  placeholder={t('memories.caption_placeholder')}
+                />
+              )}
             />
             <ControlledField
               control={form.control}
