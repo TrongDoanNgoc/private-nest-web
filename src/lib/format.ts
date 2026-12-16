@@ -60,11 +60,24 @@ export function formatDateTime(value: string | null | undefined): string {
   return dateTimeFormatter.format(date)
 }
 
-export function todayIsoDate(): string {
-  const now = new Date()
+export function todayIsoDate(now = new Date()): string {
   const month = `${now.getMonth() + 1}`.padStart(2, '0')
   const day = `${now.getDate()}`.padStart(2, '0')
   return `${now.getFullYear()}-${month}-${day}`
+}
+
+const relativeDay = new Intl.RelativeTimeFormat('vi-VN', { numeric: 'auto' })
+
+export function formatRecentMemoryDate(value: string, today: string | null): string {
+  if (!parseDateOnly(value.slice(0, 10))) return ''
+  const dateOnly = value.length === 10
+  if (!today) return dateOnly ? formatDate(value) : ''
+
+  const isoDay = dateOnly ? value : todayIsoDate(new Date(value))
+  const label = formatDate(isoDay)
+  if (!label) return ''
+  const days = (Date.parse(isoDay) - Date.parse(today)) / 86_400_000
+  return `${label} (${relativeDay.format(days, 'day')})`
 }
 
 export function initials(name: string | null | undefined, fallback: string): string {

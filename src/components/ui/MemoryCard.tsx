@@ -3,18 +3,26 @@ import Link from 'next/link'
 import { Icon } from '@/components/ui/Icon'
 import { MemoryImage } from '@/components/ui/MemoryImage'
 import type { Memory } from '@/features/memories/types'
-import { formatDate } from '@/lib/format'
+import { formatRecentMemoryDate } from '@/lib/format'
 import { t } from '@/lib/i18n'
 
 type MemoryCardProps = {
   memory: Memory
+  today: string | null
   currentUserId: string
   partnerId: string | null
   href?: string
   featured?: boolean
 }
 
-export function MemoryCard({ memory, currentUserId, partnerId, href, featured }: MemoryCardProps) {
+export function MemoryCard({
+  memory,
+  currentUserId,
+  partnerId,
+  href,
+  featured,
+  today,
+}: MemoryCardProps) {
   const isOwn = memory.userId === currentUserId
   const isPartner = Boolean(partnerId && memory.userId === partnerId)
   const creatorName = memory.creatorDisplayName ?? t('memories.creator_unknown')
@@ -23,7 +31,7 @@ export function MemoryCard({ memory, currentUserId, partnerId, href, featured }:
     : isPartner
       ? t('memories.shared_by_partner')
       : t('memories.shared_by', { name: creatorName })
-  const dateLabel = formatDate(memory.memoryDate ?? memory.createdAt)
+  const dateLabel = formatRecentMemoryDate(memory.memoryDate ?? memory.createdAt, today)
   const memoryLabel = [memory.title.trim(), shareLabel, dateLabel].filter(Boolean).join(', ')
   const placeholderLabel =
     memory.photoPath || memory.posterPath
@@ -60,7 +68,7 @@ export function MemoryCard({ memory, currentUserId, partnerId, href, featured }:
             <p className="line-clamp-2 text-sm text-muted">{memory.caption}</p>
           ) : null}
           <div className="mt-auto flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 pt-1 text-xs text-muted">
-            <span className="inline-flex items-center gap-1">
+            <span className="inline-flex min-w-0 items-center gap-1">
               <Icon name="Calendar" size="sm" />
               <span>{dateLabel}</span>
             </span>
