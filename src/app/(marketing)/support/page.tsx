@@ -1,6 +1,7 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import { LegalPageShell } from '@/components/marketing/LegalPageShell'
+import { Icon } from '@/components/ui/Icon'
 import { t } from '@/lib/i18n'
 import { SITE_CONFIG } from '@/lib/marketing/config'
 import { buildMarketingMetadata } from '@/lib/marketing/seo'
@@ -64,6 +65,20 @@ export default function SupportPage() {
         .
       </p>
       <CopySupportEmail email={SITE_CONFIG.supportEmail} />
+      <div className="flex flex-wrap gap-2">
+        {[t('common.account'), t('account.invite_section'), t('memories.title')].map((topic) => (
+          <a
+            key={topic}
+            className="focus-ring inline-flex min-h-11 items-center gap-1.5 rounded-full border border-field-border bg-surface px-3 text-sm font-medium text-link transition-colors hover:bg-surface-secondary"
+            href={`mailto:${SITE_CONFIG.supportEmail}?subject=${encodeURIComponent(`${SITE_CONFIG.name}: ${topic}`)}`}
+          >
+            <Icon name="Mail" size="sm" />
+            <span>
+              {t('common.email')}: {topic}
+            </span>
+          </a>
+        ))}
+      </div>
       <p className="text-sm">{t('support.updated')}</p>
     </LegalPageShell>
   )
