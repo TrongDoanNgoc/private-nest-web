@@ -109,8 +109,14 @@ export function MemoriesView({ initialFilter }: { initialFilter?: string }) {
     albumExistence,
   })
 
+  const showRefresh =
+    memories.isEnabled &&
+    hasLoadedPages &&
+    (shell.kind === 'album' || shell.kind === 'global_empty' || shell.kind === 'filter_empty')
+  const refreshPending =
+    memories.isRefetching || (shouldCheckExistence && albumExistenceQuery.isFetching)
   const paginationBlocked = isMemoriesPaginationActionBlocked({
-    isFetching: memories.isFetching,
+    isFetching: memories.fetchStatus !== 'idle',
     isFetchingNextPage: memories.isFetchingNextPage,
     isRefetching: memories.isRefetching,
   })
@@ -149,10 +155,22 @@ export function MemoriesView({ initialFilter }: { initialFilter?: string }) {
   ]
 
   function fetchNextMemoriesPage() {
+    if (queryClient.getQueryState(listInfiniteKey)?.fetchStatus !== 'idle') return
     return runMemoriesFetchNextPage(queryClient, listInfiniteKey, memories.fetchNextPage, {
       isRefetching: memories.isRefetching,
       isFetchingNextPage: memories.isFetchingNextPage,
     })
+  }
+
+  function refreshAlbum() {
+    if (queryClient.getQueryState(listInfiniteKey)?.fetchStatus !== 'idle') return
+    void memories.refetch({ cancelRefetch: false })
+    if (filter !== 'all') {
+      void queryClient.invalidateQueries(
+        { queryKey: memoryKeys.albumExists(userId), exact: true },
+        { cancelRefetch: false },
+      )
+    }
   }
 
   function retryListAndExistence() {
@@ -167,7 +185,7 @@ export function MemoriesView({ initialFilter }: { initialFilter?: string }) {
     return (
       <StatePanel
         description={t('errors.generic_body')}
-        onRetry={() => void memories.refetch()}
+        onRetry={() => void memories.refetch({ cancelRefetch: false })}
         status="error"
       />
     )
@@ -177,12 +195,36 @@ export function MemoriesView({ initialFilter }: { initialFilter?: string }) {
     <div className="flex flex-col gap-6">
       <PageHeader
         action={
-          shell.kind === 'global_empty' ? undefined : (
-            <Button className="min-h-11" onPress={() => router.push('/memories/new')}>
-              <Icon name="Plus" size="sm" />
-              {t('memories.add')}
-            </Button>
-          )
+          <>
+            {shell.kind === 'global_empty' ? null : (
+              <Button className="min-h-11" onPress={() => router.push('/memories/new')}>
+                <Icon name="Plus" size="sm" />
+                {t('memories.add')}
+              </Button>
+            )}
+            {showRefresh ? (
+              <Button
+                aria-busy={refreshPending || undefined}
+                aria-label={t('memories.refresh')}
+                className="size-11 rounded-full"
+                isDisabled={
+                  memories.isFetchingNextPage ||
+                  memories.isPaused ||
+                  (shouldCheckExistence && albumExistenceQuery.isPaused)
+                }
+                isIconOnly
+                isPending={refreshPending}
+                onPress={refreshAlbum}
+                variant="secondary"
+              >
+                {refreshPending ? (
+                  <Spinner aria-label={t('common.loading')} color="current" size="sm" />
+                ) : (
+                  <Icon name="RefreshCw" />
+                )}
+              </Button>
+            ) : null}
+          </>
         }
         description={t('memories.subtitle')}
         title={t('memories.title')}
