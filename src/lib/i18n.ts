@@ -493,6 +493,7 @@ const vi = {
   'memories.remove_photo': 'Bỏ ảnh',
   'memories.upload_hint': 'Ảnh JPG, PNG, WebP hoặc HEIC, tối đa 20 MB.',
   'memories.filter_label': 'Lọc kỷ niệm theo người tạo',
+  'memories.back_to_filters': 'Quay lại bộ lọc',
   'memories.filter_empty_title': 'Không có kỷ niệm trong mục này',
   'memories.filter_empty_mine_body':
     'Bạn chưa lưu kỷ niệm nào. Xem tất cả hoặc thêm một khoảnh khắc mới.',

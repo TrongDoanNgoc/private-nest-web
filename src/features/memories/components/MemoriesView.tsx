@@ -3,7 +3,7 @@
 import { Button, Spinner, ToggleButton, ToggleButtonGroup } from '@heroui/react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { Icon } from '@/components/ui/Icon'
 import { PageHeader } from '@/components/ui/PageHeader'
 import { StatePanel } from '@/components/ui/StatePanel'
@@ -45,6 +45,7 @@ function filterHref(filter: Filter): string {
 }
 
 export function MemoriesView({ initialFilter }: { initialFilter?: string }) {
+  const selectedFilterRef = useRef<HTMLButtonElement>(null)
   const router = useRouter()
   const searchParams = useSearchParams()
   const { userId } = useCurrentUser()
@@ -141,6 +142,17 @@ export function MemoriesView({ initialFilter }: { initialFilter?: string }) {
       router.replace('/memories', { scroll: false })
     }
   }, [queryFilter, filter, router])
+
+  function jumpToFilters() {
+    const button = selectedFilterRef.current
+    if (!button) return
+    button.focus({ preventScroll: true })
+    const headerBottom = document.querySelector('header')?.getBoundingClientRect().bottom ?? 0
+    window.scrollBy({
+      top: button.getBoundingClientRect().top - headerBottom - 16,
+      behavior: 'instant',
+    })
+  }
 
   function selectFilter(next: Filter) {
     router.replace(filterHref(next), { scroll: false })
@@ -249,6 +261,7 @@ export function MemoriesView({ initialFilter }: { initialFilter?: string }) {
             className="focus-ring min-h-11 gap-1.5 rounded-full border border-field-border bg-surface px-2.5 text-sm font-medium text-muted hover:text-foreground data-[selected=true]:border-accent-soft-foreground/40 data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground sm:px-4"
             id={item.id}
             key={item.id}
+            ref={item.id === filter ? selectedFilterRef : undefined}
           >
             {({ isSelected }) => (
               <>
@@ -391,6 +404,17 @@ export function MemoriesView({ initialFilter }: { initialFilter?: string }) {
                 {paginationBlocked ? t('common.loading') : t('common.see_more')}
               </Button>
             </div>
+          ) : null}
+
+          {visible.length > 0 && hasLoadedPages ? (
+            <Button
+              className="focus-ring min-h-11 self-center"
+              onPress={jumpToFilters}
+              size="sm"
+              variant="tertiary"
+            >
+              {t('memories.back_to_filters')}
+            </Button>
           ) : null}
         </div>
       )}
