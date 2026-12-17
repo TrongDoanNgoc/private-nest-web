@@ -102,6 +102,69 @@ function InviteShell({
   )
 }
 
+function CopyReplacementRequest() {
+  const [state, setState] = useState<'idle' | 'pending' | 'copied' | 'manual'>('idle')
+  const inFlight = useRef(false)
+  const message = t('invite.replacement_request')
+  const pending = state === 'pending'
+
+  async function copy() {
+    if (inFlight.current) return
+    inFlight.current = true
+    setState('pending')
+    try {
+      await navigator.clipboard.writeText(message)
+      setState('copied')
+    } catch {
+      setState('manual')
+    } finally {
+      inFlight.current = false
+    }
+  }
+
+  return (
+    <div className="flex min-w-0 flex-col items-start gap-2">
+      {state !== 'manual' ? <p className="select-all text-sm text-foreground">{message}</p> : null}
+      <Button
+        aria-busy={pending || undefined}
+        className="h-auto min-h-11 max-w-full whitespace-normal py-2"
+        isPending={pending}
+        onPress={copy}
+        variant="secondary"
+      >
+        {pending ? <Spinner color="current" size="sm" /> : <Icon name="Copy" />}
+        <span>{t('invite.copy_request')}</span>
+      </Button>
+      {state === 'copied' || state === 'manual' ? (
+        <Alert
+          role={state === 'copied' ? 'status' : 'alert'}
+          status={state === 'copied' ? 'success' : 'warning'}
+        >
+          <Alert.Indicator>
+            <Icon name={state === 'copied' ? 'CircleCheck' : 'CircleAlert'} size="sm" />
+          </Alert.Indicator>
+          <Alert.Content>
+            <Alert.Title>
+              {t(state === 'copied' ? 'common.copied' : 'invite.request_manual')}
+            </Alert.Title>
+          </Alert.Content>
+        </Alert>
+      ) : null}
+      {state === 'manual' ? (
+        <textarea
+          aria-label={t('invite.copy_request')}
+          className="focus-ring w-full min-w-0 rounded-xl border border-field-border bg-field p-3 text-field-foreground"
+          onClick={(event) => event.currentTarget.select()}
+          onFocus={(event) => event.currentTarget.select()}
+          readOnly
+          rows={3}
+          value={message}
+        />
+      ) : null}
+    </div>
+  )
+}
+
 export function InviteView({ token }: { token: string }) {
   const authQuery = useAuthUser()
   const authUser = authQuery.isSuccess ? authQuery.data : null
@@ -406,6 +469,18 @@ function InviteSession({
               </Link>
             )}
           </div>
+          {body.status === 'expired' &&
+          !ownInvite &&
+          !accept.isPending &&
+          !roleMutation.isPending &&
+          previewQuery.fetchStatus === 'idle' &&
+          (authStatus === 'guest' ||
+            (authStatus === 'signed-in' &&
+              relationship.isSuccess &&
+              relationship.fetchStatus === 'idle' &&
+              relationship.data === null)) ? (
+            <CopyReplacementRequest />
+          ) : null}
           {ownInvite && body.status === 'used' ? renderRefresh() : null}
           {body.canRetryUsed ? (
             <div className="flex min-w-0 flex-col gap-2.5 rounded-2xl border border-border bg-surface-secondary/60 p-3.5">
