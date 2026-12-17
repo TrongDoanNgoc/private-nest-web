@@ -417,6 +417,8 @@ const vi = {
   'memories.caption_over': 'Vượt {count} ký tự',
   'memories.caption_placeholder': 'Hôm nay có gì đáng nhớ?',
   'memories.memory_date': 'Ngày của kỷ niệm',
+  'memories.date_today': 'Hôm nay',
+  'memories.date_yesterday': 'Hôm qua',
   'memories.title_label': 'Tiêu đề',
   'memories.title_placeholder': 'Ví dụ: Chiều mưa đầu tiên',
   'memories.photos_hint': 'Mỗi lần lưu một ảnh. Chọn ảnh, điền nội dung rồi bấm lưu.',
