@@ -70,6 +70,10 @@ const vi = {
   'marketing.store_name': 'App Store',
   'marketing.play_download_label': 'Tải trên',
   'marketing.play_name': 'CH Play',
+  'marketing.copy_download': 'Sao chép link {store}',
+  'marketing.download_copied': 'Đã sao chép link {store}.',
+  'marketing.download_manual':
+    'Chưa sao chép được. Chọn link {store} bên dưới để sao chép thủ công.',
   'marketing.qr_label_ios': 'Quét để tải trên App Store',
   'marketing.qr_label_android': 'Quét để tải trên CH Play',
 
