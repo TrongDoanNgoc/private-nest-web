@@ -3,7 +3,7 @@
 import { Alert, Avatar, Button, buttonVariants, Spinner } from '@heroui/react'
 import { zodResolver } from '@hookform/resolvers/zod'
 import Link from 'next/link'
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { ControlledField } from '@/components/ui/ControlledField'
 import { Icon } from '@/components/ui/Icon'
@@ -59,6 +59,40 @@ function SectionJump({ id, label }: { id: string; label: string }) {
   )
 }
 
+function AccountEmail({ email }: { email: string }) {
+  const [visible, setVisible] = useState(false)
+
+  return (
+    <div className="flex min-w-0 flex-col gap-1">
+      <div className="flex flex-wrap items-center justify-between gap-1">
+        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted">
+          <Icon name="Mail" size="sm" />
+          <span>{t('account.email_label')}</span>
+        </span>
+        {email ? (
+          <Button
+            aria-controls="account-email"
+            aria-expanded={visible}
+            className="min-h-11"
+            onPress={() => setVisible((value) => !value)}
+            size="sm"
+            type="button"
+            variant="tertiary"
+          >
+            {visible ? t('account.hide_email') : t('account.show_email')}
+          </Button>
+        ) : null}
+      </div>
+      <span
+        className="min-w-0 rounded-xl border border-border bg-surface-secondary/60 px-3 py-2 text-sm text-foreground [overflow-wrap:anywhere]"
+        id="account-email"
+      >
+        {email && !visible ? t('account.email_hidden') : email || '—'}
+      </span>
+    </div>
+  )
+}
+
 export function AccountView() {
   const { userId, email } = useCurrentUser()
   const profile = useProfile(userId)
@@ -89,11 +123,13 @@ export function AccountView() {
     defaultValues: { currentPassword: '', newPassword: '', confirmPassword: '' },
   })
 
-  const displayName = profile.data?.fullName ?? email ?? t('common.you')
   const accountEmail = profile.data?.email ?? email ?? ''
   const profileName = profile.data?.fullName?.trim() ?? ''
   const profileNameEchoesEmail =
-    profileName !== '' && profileName.toLowerCase() === accountEmail.toLowerCase()
+    profileName !== '' &&
+    [accountEmail, email].some(
+      (address) => address?.trim().toLowerCase() === profileName.toLowerCase(),
+    )
   const profileSubtitle = profileNameEchoesEmail ? '' : profileName
 
   useEffect(() => {
@@ -163,10 +199,13 @@ export function AccountView() {
           <div className="flex min-w-0 items-center gap-3">
             <Avatar className="size-12 shrink-0 sm:size-14">
               {profile.data?.avatarUrl ? (
-                <Avatar.Image alt={displayName} src={profile.data.avatarUrl} />
+                <Avatar.Image
+                  alt={profileSubtitle || t('common.you')}
+                  src={profile.data.avatarUrl}
+                />
               ) : null}
               <Avatar.Fallback className="text-sm">
-                {initials(profile.data?.fullName, accountEmail || 'PN')}
+                {initials(profileSubtitle, 'PN')}
               </Avatar.Fallback>
             </Avatar>
             <div className="flex min-w-0 flex-col gap-0.5">
@@ -188,15 +227,7 @@ export function AccountView() {
             </div>
           </div>
 
-          <div className="flex min-w-0 flex-col gap-1">
-            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted">
-              <Icon name="Mail" size="sm" />
-              <span>{t('account.email_label')}</span>
-            </span>
-            <span className="min-w-0 rounded-xl border border-border bg-surface-secondary/60 px-3 py-2 text-sm text-foreground [overflow-wrap:anywhere]">
-              {accountEmail || '—'}
-            </span>
-          </div>
+          <AccountEmail email={accountEmail} key={`${userId}:${accountEmail}`} />
 
           <form
             aria-busy={updateName.isPending || undefined}
