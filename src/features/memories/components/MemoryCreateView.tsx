@@ -360,6 +360,11 @@ export function MemoryCreateView() {
   })
   const pickerDisabled =
     create.isRunning || create.isClearing || create.saved || !create.canReplace || isSelecting
+  const dateShortcutsDisabled =
+    pickerDisabled ||
+    create.hasRecoverySnapshot ||
+    Boolean(create.pendingDraft) ||
+    form.formState.isSubmitting
   const canSave = formActions.canSave
   const canCheckSaveStatus = formActions.canCheckSaveStatus || create.isCheckingStatus
   const isRetryState =
@@ -370,6 +375,12 @@ export function MemoryCreateView() {
     : draft
       ? STATUS_LABEL[draft.status]
       : t('memories.no_photo_selected')
+
+  function setQuickDate(offset: 0 | -1) {
+    const date = new Date()
+    date.setDate(date.getDate() + offset)
+    form.setValue('memoryDate', todayIsoDate(date), { shouldDirty: true, shouldValidate: true })
+  }
 
   function onDragOver(event: DragEvent<HTMLElement>) {
     event.preventDefault()
@@ -443,6 +454,21 @@ export function MemoryCreateView() {
               name="memoryDate"
               type="date"
             />
+            <div className="flex flex-wrap gap-2">
+              {([0, -1] as const).map((offset) => (
+                <Button
+                  className="min-h-11"
+                  isDisabled={dateShortcutsDisabled}
+                  key={offset}
+                  onPress={() => setQuickDate(offset)}
+                  size="sm"
+                  type="button"
+                  variant="secondary"
+                >
+                  {offset === 0 ? t('memories.date_today') : t('memories.date_yesterday')}
+                </Button>
+              ))}
+            </div>
           </div>
 
           <fieldset
