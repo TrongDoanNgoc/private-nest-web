@@ -415,6 +415,8 @@ const vi = {
   'memories.shared_with_partner': 'Bạn và người ấy có thể xem',
   'memories.private_only': 'Chỉ bạn có thể xem',
   'memories.detail_title': 'Chi tiết kỷ niệm',
+  'memories.copy_text': 'Sao chép nội dung',
+  'memories.copy_text_manual': 'Chưa sao chép được. Bạn có thể chọn và sao chép nội dung bên dưới.',
   'memories.edit_title': 'Sửa kỷ niệm',
   'memories.delete_title': 'Xoá kỷ niệm?',
   'memories.delete_body': 'Ảnh và nội dung sẽ biến mất với cả hai người. Không hoàn tác được.',
