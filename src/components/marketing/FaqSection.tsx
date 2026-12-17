@@ -2,7 +2,9 @@
 
 import { ChevronDown } from '@gravity-ui/icons'
 import { Accordion, Button } from '@heroui/react'
-import { useId, useState } from 'react'
+import Link from 'next/link'
+import { useEffect, useId, useState } from 'react'
+import { Icon } from '@/components/ui/Icon'
 import { t } from '@/lib/i18n'
 import type { FaqItem } from '@/lib/marketing/seo'
 
@@ -16,6 +18,22 @@ export function FaqSection({ items }: FaqSectionProps) {
     () => new Set<string | number>(items.slice(0, 1).map((item) => item.id)),
   )
   const allExpanded = items.every((item) => expandedKeys.has(item.id))
+
+  useEffect(() => {
+    function revealAnswer() {
+      const item = items.find(({ id }) => window.location.hash === `#${id}`)
+      if (!item) return
+      setExpandedKeys((keys) => (keys.has(item.id) ? keys : new Set(keys).add(item.id)))
+      document.getElementById(item.id)?.scrollIntoView({ block: 'start' })
+    }
+
+    const frame = requestAnimationFrame(revealAnswer)
+    window.addEventListener('hashchange', revealAnswer)
+    return () => {
+      cancelAnimationFrame(frame)
+      window.removeEventListener('hashchange', revealAnswer)
+    }
+  }, [items])
 
   return (
     <>
@@ -45,14 +63,25 @@ export function FaqSection({ items }: FaqSectionProps) {
       >
         {items.map((item) => (
           <Accordion.Item id={item.id} key={item.id}>
-            <Accordion.Heading>
-              <Accordion.Trigger className="focus-ring gap-4 py-4 text-left text-base font-medium text-foreground">
-                <span className="min-w-0 flex-1">{item.question}</span>
-                <Accordion.Indicator className="text-muted">
-                  <ChevronDown aria-hidden="true" className="size-4" focusable="false" />
-                </Accordion.Indicator>
-              </Accordion.Trigger>
-            </Accordion.Heading>
+            <div className="flex scroll-mt-20 items-center pr-1" id={item.id}>
+              <Accordion.Heading className="min-w-0 flex-1">
+                <Accordion.Trigger className="focus-ring gap-4 py-4 text-left text-base font-medium text-foreground">
+                  <span className="min-w-0 flex-1">{item.question}</span>
+                  <Accordion.Indicator className="text-muted">
+                    <ChevronDown aria-hidden="true" className="size-4" focusable="false" />
+                  </Accordion.Indicator>
+                </Accordion.Trigger>
+              </Accordion.Heading>
+              <Link
+                aria-label={item.question}
+                className="focus-ring flex size-11 shrink-0 items-center justify-center rounded-full text-link hover:bg-surface-secondary"
+                href={`/#${item.id}`}
+                onNavigate={() => setExpandedKeys((keys) => new Set(keys).add(item.id))}
+                prefetch={false}
+              >
+                <Icon name="Link" size="sm" />
+              </Link>
+            </div>
             <Accordion.Panel>
               <Accordion.Body className="pb-5 text-sm leading-relaxed text-muted">
                 {item.answer}
