@@ -727,6 +727,15 @@ export function MemoryCreateView() {
               <Alert.Content>
                 <Alert.Title>{t('memories.created_success')}</Alert.Title>
                 <Alert.Description>{t('memories.saved_one_body')}</Alert.Description>
+                {create.savedMemoryId ? (
+                  <Link
+                    className="focus-ring inline-flex min-h-11 w-fit items-center rounded-lg px-2 text-sm font-medium underline"
+                    href={`/memories/${encodeURIComponent(create.savedMemoryId)}`}
+                    prefetch={false}
+                  >
+                    {t('memories.open')}
+                  </Link>
+                ) : null}
               </Alert.Content>
             </Alert>
           ) : null}
