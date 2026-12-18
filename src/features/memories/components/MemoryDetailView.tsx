@@ -15,6 +15,7 @@ import {
   useSyncExternalStore,
 } from 'react'
 import { useForm } from 'react-hook-form'
+import { z } from 'zod'
 import { ControlledField } from '@/components/ui/ControlledField'
 import { Icon } from '@/components/ui/Icon'
 import { MemoryImage } from '@/components/ui/MemoryImage'
@@ -62,6 +63,9 @@ import type { Memory } from '@/features/memories/types'
 import { toAppError } from '@/lib/errors'
 import { formatDate, formatDateTime, initials } from '@/lib/format'
 import { t } from '@/lib/i18n'
+
+const eventDay = z.iso.date()
+const savedInstant = z.iso.datetime({ offset: true })
 
 const VIEWER_IMAGE_TRANSITION = {
   duration: 0.18,
@@ -450,6 +454,14 @@ export function MemoryDetailView({
 
   const currentMemory = memory
   const dateLabel = formatDate(memory.memoryDate ?? memory.createdAt)
+  const savedDateLabel = formatDate(memory.createdAt)
+  const showBothDates = Boolean(
+    dateLabel &&
+      savedDateLabel &&
+      dateLabel !== savedDateLabel &&
+      eventDay.safeParse(memory.memoryDate).success &&
+      savedInstant.safeParse(memory.createdAt).success,
+  )
   const partnerId = relationship.data?.partnerId ?? null
   const isPartner = Boolean(partnerId && currentMemory.userId === partnerId)
   const canCopy = Boolean(
@@ -1015,8 +1027,16 @@ export function MemoryDetailView({
             <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
               <span className="inline-flex items-center gap-1">
                 <Icon name="Calendar" size="sm" />
-                <span>{dateLabel}</span>
+                <span>
+                  {showBothDates ? `${t('memories.memory_date')}: ` : ''}
+                  {dateLabel}
+                </span>
               </span>
+              {showBothDates ? (
+                <span>
+                  {t('memories.status_saved')}: {savedDateLabel}
+                </span>
+              ) : null}
               <span aria-hidden="true">·</span>
               <span>{t('memories.updated_at', { date: formatDateTime(memory.updatedAt) })}</span>
             </div>
