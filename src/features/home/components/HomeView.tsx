@@ -10,6 +10,7 @@ import { PageHeader } from '@/components/ui/PageHeader'
 import { StatePanel } from '@/components/ui/StatePanel'
 import { useCurrentUser } from '@/features/auth/context/CurrentUserContext'
 import { usePartnerProfile, useProfile, useRelationship } from '@/features/auth/hooks/useProfile'
+import { resolveRelationshipState } from '@/features/auth/relationship.logic'
 import { useMemoryCount, useRecentMemories } from '@/features/memories/hooks/useMemories'
 import { initials, todayIsoDate } from '@/lib/format'
 import { t } from '@/lib/i18n'
@@ -63,6 +64,15 @@ export function HomeView() {
   }
 
   const hasPartner = Boolean(relationship.data)
+  const pair = resolveRelationshipState(relationship)
+  const showPartnerAlbum =
+    pair.kind === 'paired' &&
+    relationship.isEnabled &&
+    relationship.fetchStatus === 'idle' &&
+    !relationship.isPlaceholderData &&
+    relationship.data?.userId === userId &&
+    Boolean(pair.partnerId?.trim()) &&
+    pair.partnerId !== userId
   const countBusy = count.fetchStatus !== 'idle'
 
   const statsSection = (
@@ -141,11 +151,12 @@ export function HomeView() {
       </div>
       <div className="mt-auto flex flex-wrap gap-2 sm:shrink-0">
         <Link
-          className={`${buttonVariants({ size: 'sm', variant: 'secondary' })} min-h-11`}
-          href="/memories"
+          className={`${buttonVariants({ size: 'sm', variant: 'secondary' })} focus-ring min-h-11`}
+          href={showPartnerAlbum ? '/memories?filter=partner' : '/memories'}
+          prefetch={showPartnerAlbum ? false : undefined}
         >
           <Icon name="Image" size="sm" />
-          <span>{t('home.view_memories')}</span>
+          <span>{t(showPartnerAlbum ? 'home.view_partner_memories' : 'home.view_memories')}</span>
         </Link>
         <Link
           className={`${buttonVariants({ size: 'sm', variant: 'tertiary' })} min-h-11`}

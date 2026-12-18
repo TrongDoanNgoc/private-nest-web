@@ -391,6 +391,7 @@ const vi = {
   'home.first_memory_body': 'Lưu một kỷ niệm ảnh để người ấy thấy ngay trên app.',
   'home.add_memory': 'Thêm kỷ niệm',
   'home.view_memories': 'Xem tất cả kỷ niệm',
+  'home.view_partner_memories': 'Kỷ niệm của người ấy',
   'home.recent_title': 'Kỷ niệm gần đây',
   'home.no_recent': 'Chưa có kỷ niệm nào. Bắt đầu bằng một tấm ảnh nhé.',
   'home.stats_memories': 'Kỷ niệm',
