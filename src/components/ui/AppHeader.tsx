@@ -55,7 +55,14 @@ export function AppHeader() {
   const menuOpen = openPath === pathname
   if (openPath !== null && !menuOpen) setOpenPath(null)
 
-  const displayName = profile?.fullName ?? email ?? t('common.you')
+  const name = profile?.fullName
+  const maskEmail =
+    isActive(pathname, '/account') &&
+    (!name ||
+      [email, profile.email].some(
+        (address) => address?.trim().toLowerCase() === name.toLowerCase(),
+      ))
+  const displayName = maskEmail ? t('common.you') : (name ?? email ?? t('common.you'))
   const currentItem = NAV_ITEMS.find((item) => isActive(pathname, item.href))
 
   useEffect(() => {
@@ -133,7 +140,7 @@ export function AppHeader() {
                 <Avatar.Image alt={displayName} src={profile.avatarUrl} />
               ) : null}
               <Avatar.Fallback className="text-[11px]">
-                {initials(profile?.fullName, email ?? 'PN')}
+                {maskEmail ? 'PN' : initials(name, email ?? 'PN')}
               </Avatar.Fallback>
             </Avatar>
             <span className="min-w-0 flex-1 truncate pe-2 text-xs font-medium text-foreground">
