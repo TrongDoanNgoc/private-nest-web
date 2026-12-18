@@ -22,8 +22,15 @@ const EXTENSION_BY_TYPE: Record<string, string> = {
 
 const ALLOWED_TYPES = new Set(Object.keys(EXTENSION_BY_TYPE))
 
+export function getPhotoSelectionIssue(file: File) {
+  if (!ALLOWED_TYPES.has(file.type)) return 'unsupported_photo'
+  if (file.size === 0) return 'empty_photo'
+  if (file.size > MAX_PHOTO_BYTES) return 'original_photo_too_large'
+  return null
+}
+
 export function isSupportedImage(file: File): boolean {
-  return ALLOWED_TYPES.has(file.type) && file.size > 0 && file.size <= MAX_PHOTO_BYTES
+  return getPhotoSelectionIssue(file) === null
 }
 
 export async function prepareStaticImage(file: File): Promise<File> {
