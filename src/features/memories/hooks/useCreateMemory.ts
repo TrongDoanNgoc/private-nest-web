@@ -159,7 +159,11 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
   const [journalReady, setJournalReady] = useState(false)
   const [journalMountIssue, setJournalMountIssue] = useState<JournalMountIssue>(null)
   const [isClearing, setIsClearing] = useState(false)
-  const [saved, setSaved] = useState(false)
+  const [confirmation, setConfirmation] = useState<{ ownerId: string; memoryId: string } | null>(
+    null,
+  )
+  const savedMemoryId = confirmation?.ownerId === userId ? confirmation.memoryId : null
+  const saved = savedMemoryId !== null
   const operationLock = useRef(createOperationLock())
   const journalReadyRef = useRef(false)
   const previewUrlRef = useRef<string | null>(null)
@@ -238,7 +242,7 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
     memoryIdRef.current = null
     setDraft(null)
     setFormSeed(null)
-    setSaved(false)
+    setConfirmation(null)
     setIsRunning(false)
     setIsReconciling(false)
     setIsCheckingStatus(false)
@@ -302,7 +306,7 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
             owner: { memoryId: pending.memoryId, attemptId: pending.attemptId },
           }
           setDraft(resumedDraft(pending, 'saved'))
-          setSaved(true)
+          setConfirmation({ ownerId: userId, memoryId: pending.memoryId })
           return
         }
         if (outcome === 'conflict') {
@@ -469,7 +473,7 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
     previewUrlRef.current = next.previewUrl
     storeAttempt(null)
     setDraft(next)
-    setSaved(false)
+    setConfirmation(null)
     setCleanupFailed(false)
     return true
   }
@@ -482,7 +486,8 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
     const clearToken = activityRef.current + 1
     activityRef.current = clearToken
     const startedMemoryId = memoryIdRef.current
-    const stillOwner = () => mountedRef.current && userIdRef.current === ownerId
+    const stillOwner = () =>
+      mountedRef.current && userIdRef.current === ownerId && operationLock.current === lock
 
     setIsClearing(true)
     try {
@@ -500,7 +505,7 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
         memoryIdRef.current = null
         setFormSeed(null)
         setDraft(null)
-        setSaved(false)
+        setConfirmation(null)
         return true
       }
 
@@ -520,6 +525,7 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
         getRow: (memoryId) => getAccessibleMemory(memoryId, { viewerId: ownerId }),
         isStale,
       })
+      if (!stillOwner()) return false
       const patch = removePhotoUiPatch(result)
       if (patch.journalReadFailed !== null) setJournalReadFailed(patch.journalReadFailed)
       if (patch.setReadFailedIssue) {
@@ -539,7 +545,7 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
         storeAttempt(null)
         memoryIdRef.current = null
         setFormSeed(null)
-        setSaved(true)
+        setConfirmation({ ownerId, memoryId: result.target.memoryId })
         return false
       }
       if (isStale()) return false
@@ -551,7 +557,7 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
       memoryIdRef.current = null
       setFormSeed(null)
       setDraft(null)
-      setSaved(false)
+      setConfirmation(null)
       return true
     } finally {
       lock.release()
@@ -569,11 +575,12 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
     const ownerId = userId
     let memoryId = memoryIdRef.current ?? draft.memoryId
     const selectionEpoch = currentPhotoSelectionEpoch(ownerId)
-    const stillOwner = () => mountedRef.current && userIdRef.current === ownerId
+    const stillOwner = () =>
+      mountedRef.current && userIdRef.current === ownerId && operationLock.current === lock
 
     activityRef.current += 1
     setIsRunning(true)
-    setSaved(false)
+    setConfirmation(null)
     setCleanupFailed(false)
 
     try {
@@ -734,7 +741,7 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
               lookupFailedWithStoredPath: false,
             }
           })
-          setSaved(true)
+          setConfirmation({ ownerId, memoryId: result.memoryId })
           await queryClient.invalidateQueries({ queryKey: memoryKeys.all(ownerId) }).catch(() => {
             return
           })
@@ -805,7 +812,7 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
             lookupFailedWithStoredPath: false,
           }
         })
-        setSaved(true)
+        setConfirmation({ ownerId, memoryId: result.memoryId })
         trackEvent('memory_created', { surface: 'memories', memory_type: 'photo' })
         if (result.firstMemory && markFirstMemorySaved(ownerId)) {
           trackEvent('first_memory_saved', { surface: 'memories', memory_type: 'photo' })
@@ -856,7 +863,8 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
 
     activityRef.current += 1
     const ownerId = userId
-    const stillOwner = () => mountedRef.current && userIdRef.current === ownerId
+    const stillOwner = () =>
+      mountedRef.current && userIdRef.current === ownerId && operationLock.current === lock
     const interpretation = interpretPendingJournalRead(readPendingMemoryDraft(ownerId))
     const attempt = attemptRef.current ?? (formSeed ? snapshotFromPending(formSeed) : null)
     const decision = decideJournalRecovery({
@@ -924,7 +932,7 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
               needsStatusCheck: false,
             }
           })
-          setSaved(true)
+          setConfirmation({ ownerId, memoryId: reconcileTarget.memoryId })
           await queryClient.invalidateQueries({ queryKey: memoryKeys.all(ownerId) }).catch(() => {
             return
           })
@@ -1011,6 +1019,7 @@ export function useCreateMemory(userId: string, creator: CreatorSnapshot) {
     journalReady,
     journalMountIssue,
     saved,
+    savedMemoryId,
     isFieldsLocked:
       isRunning ||
       isReconciling ||
