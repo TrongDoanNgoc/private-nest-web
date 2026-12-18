@@ -277,7 +277,8 @@ const vi = {
   'auth.facebook': 'Facebook',
   'auth.terms': 'Khi tiếp tục, bạn đồng ý giữ không gian này riêng tư cho hai người.',
   'auth.invite_pending': 'Lời mời đang chờ bạn',
-  'auth.invite_pending_body': 'Hoàn tất đăng nhập để quay lại bước xác nhận ghép đôi.',
+  'auth.invite_pending_body':
+    'Đăng nhập hoặc tạo tài khoản, rồi chọn “Xác nhận ghép đôi”. Khi ghép đôi thành công, chọn “Mở Kỷ niệm” để xem album chung.',
   'auth.email_invalid': 'Email chưa đúng định dạng.',
   'auth.password_short': 'Mật khẩu cần ít nhất 8 ký tự.',
   'auth.password_mismatch': 'Hai lần nhập mật khẩu chưa khớp.',
