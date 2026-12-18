@@ -256,6 +256,59 @@ function editFieldLabel(field: MemoryEditField): string {
   return t('memories.memory_date')
 }
 
+function CopyMemoryText({ text }: { text: string }) {
+  const buttonRef = useRef<HTMLButtonElement>(null)
+  const writing = useRef(false)
+  const [status, setStatus] = useState<'idle' | 'pending' | 'copied' | 'manual'>('idle')
+
+  async function copy() {
+    if (!buttonRef.current || writing.current) return
+    writing.current = true
+    setStatus('pending')
+    try {
+      await navigator.clipboard.writeText(text)
+      if (buttonRef.current) setStatus('copied')
+    } catch {
+      if (buttonRef.current) setStatus('manual')
+    } finally {
+      writing.current = false
+    }
+  }
+
+  return (
+    <div className="flex min-w-0 flex-col items-start gap-2">
+      <Button
+        aria-busy={status === 'pending' || undefined}
+        className="min-h-11"
+        isPending={status === 'pending'}
+        onPress={() => void copy()}
+        ref={buttonRef}
+        size="sm"
+        variant="secondary"
+      >
+        <Icon name="Copy" size="sm" />
+        {t('memories.copy_text')}
+      </Button>
+      {status === 'copied' ? (
+        <span className="text-sm text-muted" role="status">
+          {t('common.copied')}
+        </span>
+      ) : status === 'manual' ? (
+        <label className="flex w-full min-w-0 flex-col gap-2 text-sm">
+          <span role="alert">{t('memories.copy_text_manual')}</span>
+          <textarea
+            className="focus-ring w-full rounded-xl border border-field-border bg-field p-2 text-field-foreground"
+            onFocus={(event) => event.currentTarget.select()}
+            readOnly
+            rows={3}
+            value={text}
+          />
+        </label>
+      ) : null}
+    </div>
+  )
+}
+
 export function MemoryDetailView({
   memoryId,
   initialFilter,
@@ -399,6 +452,20 @@ export function MemoryDetailView({
   const dateLabel = formatDate(memory.memoryDate ?? memory.createdAt)
   const partnerId = relationship.data?.partnerId ?? null
   const isPartner = Boolean(partnerId && currentMemory.userId === partnerId)
+  const canCopy = Boolean(
+    userId &&
+      memoryId === currentMemory.id &&
+      memoryQuery.isEnabled &&
+      memoryQuery.isSuccess &&
+      !memoryQuery.isPlaceholderData &&
+      (isOwn ||
+        (isPartner &&
+          relationship.isEnabled &&
+          relationship.isSuccess &&
+          !relationship.isPlaceholderData &&
+          relationship.data?.userId === userId)),
+  )
+  const copyText = memory.caption ? `${memory.title}\n\n${memory.caption}` : memory.title
   const creatorName =
     currentMemory.creatorDisplayName ?? (isOwn ? t('common.you') : t('memories.creator_unknown'))
   const shareLabel = isOwn
@@ -964,6 +1031,10 @@ export function MemoryDetailView({
             <p className="text-sm leading-relaxed whitespace-pre-wrap text-foreground [overflow-wrap:anywhere]">
               {memory.caption}
             </p>
+          ) : null}
+
+          {canCopy && copyText ? (
+            <CopyMemoryText key={JSON.stringify([viewerScopeKey, copyText])} text={copyText} />
           ) : null}
 
           <div className="mt-auto flex min-w-0 items-center gap-3 border-t border-border pt-4">
