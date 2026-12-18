@@ -169,6 +169,9 @@ const vi = {
   'marketing.faq_5_q': 'App có trên Android không? Dùng được khi offline không?',
   'marketing.faq_5_a':
     'Có trên App Store và CH Play. Dữ liệu đã lưu vẫn xem được khi máy không có mạng.',
+  'marketing.faq_6_q': 'Khi nào nên dùng bản web, khi nào nên mở ứng dụng?',
+  'marketing.faq_6_a':
+    'Trên web, bạn có thể đăng nhập để xem album và thêm kỷ niệm bằng ảnh. Để đếm ngày yêu hoặc theo dõi quỹ chung của hai bạn, hãy mở ứng dụng Private Nest trên iOS hoặc Android.',
 
   'marketing.cta_title': 'Mời người ấy vào Private Nest',
   'marketing.cta_description': 'Tải miễn phí trên App Store và CH Play.',
