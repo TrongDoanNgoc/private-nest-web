@@ -522,6 +522,7 @@ const vi = {
   'account.hide_email': 'Ẩn email',
   'account.name_label': 'Tên hiển thị',
   'account.save_profile': 'Lưu hồ sơ',
+  'account.discard_name': 'Bỏ thay đổi tên',
   'account.profile_saved': 'Đã cập nhật hồ sơ.',
   'account.security_section': 'Bảo mật',
   'account.current_password': 'Mật khẩu hiện tại',
