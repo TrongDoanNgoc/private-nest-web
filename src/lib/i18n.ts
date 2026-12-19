@@ -71,6 +71,8 @@ const vi = {
   'marketing.play_download_label': 'Tải trên',
   'marketing.play_name': 'CH Play',
   'marketing.copy_download': 'Sao chép link {store}',
+  'marketing.share_landing': 'Chia sẻ trang giới thiệu',
+  'marketing.share_landing_manual': 'Chọn liên kết trang giới thiệu bên dưới để sao chép thủ công.',
   'marketing.download_copied': 'Đã sao chép link {store}.',
   'marketing.download_manual':
     'Chưa sao chép được. Chọn link {store} bên dưới để sao chép thủ công.',
