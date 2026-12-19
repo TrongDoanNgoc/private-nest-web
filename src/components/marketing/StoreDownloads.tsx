@@ -5,6 +5,7 @@ import { useRef, useState, useSyncExternalStore } from 'react'
 import QRCode from 'react-qr-code'
 import { PlayStoreGlyph } from '@/components/marketing/MarketingIcon'
 import { Icon, ProviderMark } from '@/components/ui/Icon'
+import { getSiteOrigin } from '@/lib/env'
 import { t } from '@/lib/i18n'
 import { SITE_CONFIG } from '@/lib/marketing/config'
 import { QR_PALETTE } from '@/lib/marketing/ogPalette'
@@ -59,29 +60,40 @@ function StoreQrCard({ store, size }: { store: 'ios' | 'android'; size: number }
   )
 }
 
-const downloadLinks = [
+const landingLink = { label: SITE_CONFIG.name, url: '/' }
+
+const publicLinks = [
   { label: t('marketing.store_name'), url: SITE_CONFIG.appStoreUrl },
   { label: t('marketing.play_name'), url: SITE_CONFIG.playStoreUrl },
+  landingLink,
 ]
 
-type DownloadLink = (typeof downloadLinks)[number]
+type PublicLink = (typeof publicLinks)[number]
 
-function CopyStoreLinks() {
+function SharePublicLinks() {
   const [result, setResult] = useState<{
-    store: DownloadLink
+    store: PublicLink
     status: 'pending' | 'copied' | 'manual'
   } | null>(null)
   const writing = useRef(false)
 
-  async function copy(store: DownloadLink) {
+  async function activate(store: PublicLink) {
     if (writing.current) return
     writing.current = true
     setResult({ store, status: 'pending' })
+    const sharing = store === landingLink && typeof navigator.share === 'function'
     try {
-      await navigator.clipboard.writeText(store.url)
-      setResult({ store, status: 'copied' })
-    } catch {
-      setResult({ store, status: 'manual' })
+      const url = store === landingLink ? getSiteOrigin() : store.url
+      if (sharing) {
+        await navigator.share({ url })
+        setResult(null)
+      } else {
+        await navigator.clipboard.writeText(url)
+        setResult({ store, status: 'copied' })
+      }
+    } catch (error) {
+      const cancelled = sharing && error instanceof Error && error.name === 'AbortError'
+      setResult(cancelled ? null : { store, status: 'manual' })
     } finally {
       writing.current = false
     }
@@ -90,7 +102,7 @@ function CopyStoreLinks() {
   return (
     <div className="flex w-full min-w-0 max-w-sm flex-col items-center gap-2">
       <div className="flex flex-wrap justify-center gap-2">
-        {downloadLinks.map((store) => {
+        {publicLinks.map((store) => {
           const pending = result?.status === 'pending'
           const busy = pending && result.store === store
           return (
@@ -100,12 +112,20 @@ function CopyStoreLinks() {
               isDisabled={pending && !busy}
               isPending={busy}
               key={store.url}
-              onPress={() => void copy(store)}
+              onPress={() => void activate(store)}
               size="sm"
               variant="tertiary"
             >
-              {busy ? <Spinner color="current" size="sm" /> : <Icon name="Copy" size="sm" />}
-              <span>{t('marketing.copy_download', { store: store.label })}</span>
+              {busy ? (
+                <Spinner color="current" size="sm" />
+              ) : (
+                <Icon name={store === landingLink ? 'Link' : 'Copy'} size="sm" />
+              )}
+              <span>
+                {store === landingLink
+                  ? t('marketing.share_landing')
+                  : t('marketing.copy_download', { store: store.label })}
+              </span>
             </Button>
           )
         })}
@@ -117,13 +137,17 @@ function CopyStoreLinks() {
       ) : null}
       {result?.status === 'manual' ? (
         <label className="flex w-full min-w-0 flex-col gap-2 text-sm text-foreground">
-          <span role="alert">{t('marketing.download_manual', { store: result.store.label })}</span>
+          <span role="alert">
+            {result.store === landingLink
+              ? t('marketing.share_landing_manual')
+              : t('marketing.download_manual', { store: result.store.label })}
+          </span>
           <input
             className="focus-ring min-h-11 min-w-0 rounded-xl border border-field-border bg-field px-3 text-field-foreground"
             onClick={(event) => event.currentTarget.select()}
             onFocus={(event) => event.currentTarget.select()}
             readOnly
-            value={result.store.url}
+            value={result.store === landingLink ? getSiteOrigin() : result.store.url}
           />
         </label>
       ) : null}
@@ -191,7 +215,7 @@ export function StoreDownloads({ medium, qrSize = 104, id }: StoreDownloadsProps
         <StoreQrCard size={qrSize} store="ios" />
         <StoreQrCard size={qrSize} store="android" />
       </div>
-      {!isCta ? <CopyStoreLinks /> : null}
+      {!isCta ? <SharePublicLinks /> : null}
     </div>
   )
 }
