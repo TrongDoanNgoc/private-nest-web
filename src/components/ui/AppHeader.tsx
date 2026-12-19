@@ -40,6 +40,7 @@ export function AppHeader() {
   const [openPath, setOpenPath] = useState<string | null>(null)
   const mobileMenuId = useId()
   const menuToggleRef = useRef<HTMLButtonElement>(null)
+  const mobileMenuRef = useRef<HTMLDivElement>(null)
   const signOutInFlightRef = useRef(false)
 
   function handleSignOut() {
@@ -73,8 +74,18 @@ export function AppHeader() {
       setOpenPath(null)
       menuToggleRef.current?.focus()
     }
+    function handleOutsideClick(event: MouseEvent) {
+      const target = event.target
+      if (!(target instanceof Node)) return
+      if (menuToggleRef.current?.contains(target) || mobileMenuRef.current?.contains(target)) return
+      setOpenPath(null)
+    }
     document.addEventListener('keydown', handleKeyDown)
-    return () => document.removeEventListener('keydown', handleKeyDown)
+    document.addEventListener('click', handleOutsideClick, true)
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown)
+      document.removeEventListener('click', handleOutsideClick, true)
+    }
   }, [menuOpen])
 
   return (
@@ -200,6 +211,7 @@ export function AppHeader() {
         className="scroll-py-1 overflow-y-auto border-t border-border/70 bg-surface md:hidden"
         hidden={!menuOpen}
         id={mobileMenuId}
+        ref={mobileMenuRef}
       >
         {menuOpen ? (
           <nav aria-label={t('nav.mobile_label')} className="app-shell flex flex-col gap-2 py-3">
