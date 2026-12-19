@@ -14,7 +14,7 @@ export function generateMetadata(): Metadata {
 
 export default function TermsPage() {
   const terms = (
-    <LegalPageShell title={t('terms.title')}>
+    <LegalPageShell page="terms">
       <p>{t('terms.intro')}</p>
       <p>
         <strong className="text-foreground">{t('terms.use_label')}: </strong>

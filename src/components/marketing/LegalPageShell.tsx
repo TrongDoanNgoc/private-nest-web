@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { Icon } from '@/components/ui/Icon'
 import { PublicShell } from '@/components/ui/PublicShell'
 import { t } from '@/lib/i18n'
+import { SITE_CONFIG } from '@/lib/marketing/config'
 import { getVerifiedClaims } from '@/lib/supabase/server'
 
 export function PublicHeaderActions({ authed }: { authed: boolean }) {
@@ -38,11 +39,11 @@ export function PublicHeaderActions({ authed }: { authed: boolean }) {
 }
 
 type LegalPageShellProps = {
-  title: string
+  page: (typeof SITE_CONFIG.footerLinks)[number]['id']
   children: ReactNode
 }
 
-export async function LegalPageShell({ title, children }: LegalPageShellProps) {
+export async function LegalPageShell({ page, children }: LegalPageShellProps) {
   const claims = await getVerifiedClaims()
   const authed = typeof claims?.sub === 'string'
 
@@ -59,8 +60,34 @@ export async function LegalPageShell({ title, children }: LegalPageShellProps) {
           </Link>
 
           <h1 className="mt-6 text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
-            {title}
+            {t(`${page}.title`)}
           </h1>
+
+          <nav
+            aria-label={t('marketing.footer_legal_nav')}
+            className="mt-2 flex flex-wrap items-center gap-x-4 print:hidden"
+          >
+            {SITE_CONFIG.footerLinks.map(({ id, href, labelKey }) =>
+              id === page ? (
+                <span
+                  aria-current="page"
+                  className="inline-flex min-h-11 items-center text-sm font-semibold text-foreground"
+                  key={id}
+                >
+                  {t(labelKey)}
+                </span>
+              ) : (
+                <Link
+                  className="focus-ring inline-flex min-h-11 items-center rounded-sm text-sm font-medium text-link underline underline-offset-4"
+                  href={href}
+                  key={id}
+                  prefetch={false}
+                >
+                  {t(labelKey)}
+                </Link>
+              ),
+            )}
+          </nav>
 
           <div className="mt-6 space-y-4 text-base leading-relaxed text-muted">{children}</div>
         </div>
