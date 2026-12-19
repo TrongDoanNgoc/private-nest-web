@@ -114,10 +114,17 @@ export function AccountView() {
     })
   }
 
+  const savedName =
+    profile.isSuccess && !profile.isPlaceholderData && profile.data?.id === userId
+      ? (profile.data.fullName ?? '')
+      : undefined
+  const previousName = useRef({ userId, name: savedName })
   const profileForm = useForm<ProfileFormValues>({
     resolver: zodResolver(profileSchema),
-    defaultValues: { fullName: '' },
+    defaultValues: { fullName: savedName ?? '' },
   })
+  const nameDraft = profileForm.watch('fullName')
+  const nameBusy = profileForm.formState.isSubmitting || updateName.isPending
   const passwordForm = useForm<ChangePasswordFormValues>({
     resolver: zodResolver(changePasswordSchema),
     defaultValues: { currentPassword: '', newPassword: '', confirmPassword: '' },
@@ -133,9 +140,19 @@ export function AccountView() {
   const profileSubtitle = profileNameEchoesEmail ? '' : profileName
 
   useEffect(() => {
-    if (!profile.data) return
-    profileForm.reset({ fullName: profile.data.fullName ?? '' })
-  }, [profile.data, profileForm])
+    const previous = previousName.current
+    if (previous.userId === userId && savedName === undefined) return
+    previousName.current = { userId, name: savedName }
+    const currentName = profileForm.getValues('fullName')
+    if (
+      previous.userId !== userId ||
+      previous.name === undefined ||
+      currentName === previous.name ||
+      currentName.trim() === savedName
+    ) {
+      profileForm.reset({ fullName: savedName ?? '' })
+    }
+  }, [profileForm, savedName, userId])
 
   if (profile.isLoading) return <StatePanel status="loading" />
 
@@ -287,6 +304,22 @@ export function AccountView() {
               )}
               <span>{updateName.isPending ? t('common.saving') : t('account.save_profile')}</span>
             </Button>
+            {savedName !== undefined && nameDraft !== savedName && (
+              <Button
+                className="min-h-11 w-full sm:w-fit"
+                isDisabled={nameBusy}
+                onPress={() => {
+                  if (nameBusy || profileSubmittingRef.current) return
+                  profileForm.setFocus('fullName')
+                  profileForm.reset({ fullName: savedName })
+                  updateName.reset()
+                }}
+                type="button"
+                variant="tertiary"
+              >
+                {t('account.discard_name')}
+              </Button>
+            )}
           </form>
         </section>
 
