@@ -328,6 +328,15 @@ export function LandingContent({ authed, faqItems }: LandingContentProps) {
           <WebCtaRow authed={authed} />
 
           <StoreDownloads medium="cta_button" qrSize={96} />
+          <details className="hidden max-w-xl text-left text-sm [@media(display-mode:browser)]:block">
+            <summary className="focus-ring min-h-11 cursor-pointer content-center rounded-lg px-3 font-medium text-link">
+              {t('marketing.add_web_shortcut')}
+            </summary>
+            <ul className="mt-2 list-disc space-y-2 pl-6 text-muted">
+              <li>{t('marketing.add_web_ios')}</li>
+              <li>{t('marketing.add_web_android')}</li>
+            </ul>
+          </details>
         </div>
       </SectionFrame>
     </>
