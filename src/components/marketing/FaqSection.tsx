@@ -1,9 +1,10 @@
 'use client'
 
 import { ChevronDown } from '@gravity-ui/icons'
-import { Accordion, Button } from '@heroui/react'
+import { Accordion, Button, Input, Label } from '@heroui/react'
 import Link from 'next/link'
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { Icon } from '@/components/ui/Icon'
 import { t } from '@/lib/i18n'
 import type { FaqItem } from '@/lib/marketing/seo'
@@ -12,17 +13,33 @@ type FaqSectionProps = {
   items: readonly FaqItem[]
 }
 
+function foldSearch(value: string) {
+  return value.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/đ/g, 'd').trim()
+}
+
 export function FaqSection({ items }: FaqSectionProps) {
   const groupId = useId()
+  const searchId = useId()
+  const searchRef = useRef<HTMLInputElement>(null)
+  const [query, setQuery] = useState('')
+  const needle = foldSearch(query)
+  const visibleItems = needle
+    ? items.filter(({ question, answer }) =>
+        [question, answer].some((text) => foldSearch(text).includes(needle)),
+      )
+    : items
   const [expandedKeys, setExpandedKeys] = useState(
     () => new Set<string | number>(items.slice(0, 1).map((item) => item.id)),
   )
-  const allExpanded = items.every((item) => expandedKeys.has(item.id))
+  const allExpanded = visibleItems.every((item) => expandedKeys.has(item.id))
 
   useEffect(() => {
     function revealAnswer() {
       const item = items.find(({ id }) => window.location.hash === `#${id}`)
       if (!item) return
+      if (!document.getElementById(item.id)) {
+        flushSync(() => setQuery(''))
+      }
       setExpandedKeys((keys) => (keys.has(item.id) ? keys : new Set(keys).add(item.id)))
       document.getElementById(item.id)?.scrollIntoView({ block: 'start' })
     }
@@ -37,14 +54,52 @@ export function FaqSection({ items }: FaqSectionProps) {
 
   return (
     <>
-      {items.length > 1 ? (
+      <div className="mb-4 grid gap-2">
+        <Label htmlFor={searchId}>{t('marketing.faq_search')}</Label>
+        <div className="flex flex-wrap items-center gap-2">
+          <Input
+            className="min-h-11 min-w-0 flex-1"
+            id={searchId}
+            onChange={(event) => setQuery(event.target.value)}
+            ref={searchRef}
+            type="search"
+            value={query}
+          />
+          {query ? (
+            <Button
+              className="min-h-11"
+              onPress={() => {
+                setQuery('')
+                searchRef.current?.focus()
+              }}
+              type="button"
+              variant="secondary"
+            >
+              {t('marketing.faq_clear_search')}
+            </Button>
+          ) : null}
+        </div>
+      </div>
+      {visibleItems.length === 0 ? (
+        <p className="text-sm text-muted" role="status">
+          {t('marketing.faq_no_matches')}
+        </p>
+      ) : null}
+      {visibleItems.length > 1 ? (
         <div className="mb-3 flex justify-end">
           <Button
             aria-controls={groupId}
             aria-expanded={allExpanded}
             className="min-h-11"
             onPress={() =>
-              setExpandedKeys(new Set(allExpanded ? [] : items.map((item) => item.id)))
+              setExpandedKeys((keys) => {
+                const next = new Set(keys)
+                for (const { id } of visibleItems) {
+                  if (allExpanded) next.delete(id)
+                  else next.add(id)
+                }
+                return next
+              })
             }
             type="button"
             variant="secondary"
@@ -61,7 +116,7 @@ export function FaqSection({ items }: FaqSectionProps) {
         onExpandedChange={setExpandedKeys}
         variant="surface"
       >
-        {items.map((item) => (
+        {visibleItems.map((item) => (
           <Accordion.Item id={item.id} key={item.id}>
             <div className="flex scroll-mt-20 items-center pr-1" id={item.id}>
               <Accordion.Heading className="min-w-0 flex-1">
