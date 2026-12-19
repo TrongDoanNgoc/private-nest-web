@@ -65,7 +65,7 @@ function NativeDisclosurePanel({ children }: { children: ReactNode }) {
 
   return (
     <Disclosure.Body className="flex min-w-0 flex-col gap-3 pt-3" inert={!isExpanded}>
-      {children}
+      {isExpanded ? children : null}
     </Disclosure.Body>
   )
 }
@@ -513,42 +513,25 @@ function InviteLinkCardRoot({ showTitle = true }: InviteLinkCardProps) {
           ) : null}
         </div>
 
-        {isEmphasized ? (
-          <>
-            {copyAlerts}
-            <div className="flex flex-wrap gap-2">{webOpenAction}</div>
-            <Disclosure>
-              <Disclosure.Heading>
-                <Button
-                  className="min-h-11 w-full justify-between"
-                  slot="trigger"
-                  variant="tertiary"
-                >
-                  <span className="inline-flex items-center gap-2">
-                    <Icon name="ExternalLink" size="sm" />
-                    <span>{t('invite.open_app_link')}</span>
-                  </span>
-                  <NativeDisclosureChevron />
-                </Button>
-              </Disclosure.Heading>
-              <Disclosure.Content>
-                <NativeDisclosurePanel>
-                  {appLinkField}
-                  {appOpenAction}
-                </NativeDisclosurePanel>
-              </Disclosure.Content>
-            </Disclosure>
-          </>
-        ) : (
-          <>
-            {appLinkField}
-            {copyAlerts}
-            <div className="flex flex-wrap gap-2">
-              {webOpenAction}
+        {copyAlerts}
+        <div className="flex flex-wrap gap-2">{webOpenAction}</div>
+        <Disclosure key={payload.token}>
+          <Disclosure.Heading>
+            <Button className="min-h-11 w-full justify-between" slot="trigger" variant="tertiary">
+              <span className="inline-flex items-center gap-2">
+                <Icon name="ExternalLink" size="sm" />
+                <span>{t('invite.open_app_link')}</span>
+              </span>
+              <NativeDisclosureChevron />
+            </Button>
+          </Disclosure.Heading>
+          <Disclosure.Content>
+            <NativeDisclosurePanel>
+              {appLinkField}
               {appOpenAction}
-            </div>
-          </>
-        )}
+            </NativeDisclosurePanel>
+          </Disclosure.Content>
+        </Disclosure>
 
         <p className="text-xs text-muted">{t('invite.share_hint')}</p>
       </div>
