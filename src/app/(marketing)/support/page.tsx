@@ -18,7 +18,7 @@ export function generateMetadata(): Metadata {
 
 export default function SupportPage() {
   return (
-    <LegalPageShell title={t('support.title')}>
+    <LegalPageShell page="support">
       <p>{t('support.intro')}</p>
       <p>
         <strong className="text-foreground">{t('support.download_label')}: </strong>

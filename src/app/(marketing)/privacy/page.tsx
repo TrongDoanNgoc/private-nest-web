@@ -18,7 +18,7 @@ const topics = ['collect', 'location', 'ai', 'media', 'biometric', 'storage'] as
 
 export default function PrivacyPage() {
   return (
-    <LegalPageShell title={t('privacy.title')}>
+    <LegalPageShell page="privacy">
       <p>{t('privacy.intro')}</p>
       <PrivacyTopicLinks label={t('privacy.title')}>
         {topics.map((topic) => (
