@@ -1,5 +1,6 @@
 import Image from 'next/image'
 import { useId } from 'react'
+import { ScreenshotPreviewAction } from '@/components/marketing/ScreenshotPreviewAction'
 import { t } from '@/lib/i18n'
 import {
   APP_SCREENSHOTS,
@@ -177,25 +178,30 @@ export function PhoneMockup({
   const src = APP_SCREENSHOTS[screenshot]
   const alt = t(SCREENSHOT_ALT_KEYS[screenshot])
 
-  if (crop === 'full' && !fade) {
-    return <PhoneFrame alt={alt} className={className} priority={priority} src={src} />
-  }
-
-  const factor = CROP_FACTOR[crop]
+  const frame = <PhoneFrame alt={alt} priority={priority} src={src} />
 
   return (
     <div className={['relative max-w-full', className].filter(Boolean).join(' ')}>
-      <div
-        className="overflow-hidden"
-        style={{ aspectRatio: `${PHONE_WIDTH} / ${Math.round(PHONE_HEIGHT * factor)}` }}
-      >
-        <PhoneFrame alt={alt} className="w-full" priority={priority} src={src} />
-      </div>
+      {crop === 'full' && !fade ? (
+        frame
+      ) : (
+        <div
+          className="overflow-hidden"
+          style={{
+            aspectRatio: `${PHONE_WIDTH} / ${Math.round(PHONE_HEIGHT * CROP_FACTOR[crop])}`,
+          }}
+        >
+          {frame}
+        </div>
+      )}
       {fade ? (
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-x-0 bottom-0 h-1/4 bg-gradient-to-t from-background to-transparent"
         />
+      ) : null}
+      {screenshot !== 'dates' ? (
+        <ScreenshotPreviewAction alt={alt} screenshot={screenshot} />
       ) : null}
     </div>
   )
