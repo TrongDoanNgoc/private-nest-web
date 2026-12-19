@@ -36,7 +36,7 @@ import {
 } from '@/features/memories/schema'
 import { countOwnMemories } from '@/features/memories/services/memory.service'
 import {
-  isSupportedImage,
+  getPhotoSelectionIssue,
   prepareStaticImage,
 } from '@/features/memories/services/memoryPhoto.service'
 import { createSelectionGate, resolveFirstMemoryFlag } from '@/features/memories/utils/writeGuards'
@@ -278,9 +278,10 @@ export function MemoryCreateView() {
     }
 
     const file = files[0]
-    if (!isSupportedImage(file)) {
+    const issue = getPhotoSelectionIssue(file)
+    if (issue) {
       if (selectionGate.isCurrent(token)) {
-        setDropNotice(t('memories.unsupported_photo'))
+        setDropNotice(t(`memories.${issue}`))
         setIsSelecting(false)
       }
       return
