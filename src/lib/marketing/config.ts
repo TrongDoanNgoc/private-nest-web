@@ -211,6 +211,7 @@ export const FAQ_KEYS = [
   { id: 'faq-2', questionKey: 'marketing.faq_3_q', answerKey: 'marketing.faq_3_a' },
   { id: 'faq-3', questionKey: 'marketing.faq_4_q', answerKey: 'marketing.faq_4_a' },
   { id: 'faq-4', questionKey: 'marketing.faq_5_q', answerKey: 'marketing.faq_5_a' },
+  { id: 'faq-5', questionKey: 'marketing.faq_6_q', answerKey: 'marketing.faq_6_a' },
 ] as const satisfies readonly {
   id: string
   questionKey: MessageKey
