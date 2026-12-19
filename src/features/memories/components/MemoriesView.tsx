@@ -7,6 +7,7 @@ import { useEffect, useRef } from 'react'
 import { Icon } from '@/components/ui/Icon'
 import { PageHeader } from '@/components/ui/PageHeader'
 import { StatePanel } from '@/components/ui/StatePanel'
+import { authKeys } from '@/features/auth/api/authKeys'
 import { useCurrentUser } from '@/features/auth/context/CurrentUserContext'
 import { useRelationship } from '@/features/auth/hooks/useProfile'
 import { resolveRelationshipState } from '@/features/auth/relationship.logic'
@@ -32,6 +33,7 @@ import {
   useScopedAlbumExistence,
 } from '@/features/memories/hooks/useMemories'
 import { t } from '@/lib/i18n'
+import { getVerifiedMediaViewer } from '@/lib/media'
 
 type Filter = 'all' | 'mine' | 'partner'
 
@@ -42,6 +44,10 @@ function parseFilter(value: string | null | undefined): Filter {
 
 function filterHref(filter: Filter): string {
   return filter === 'all' ? '/memories' : `/memories?filter=${filter}`
+}
+
+function memoryHref(id: string, filter: Filter): string {
+  return filter === 'all' ? `/memories/${id}` : `/memories/${id}?filter=${filter}`
 }
 
 export function MemoriesView({ initialFilter }: { initialFilter?: string }) {
@@ -109,6 +115,33 @@ export function MemoriesView({ initialFilter }: { initialFilter?: string }) {
     hasLoadedPages,
     albumExistence,
   })
+
+  const randomPool =
+    shell.kind === 'album' && memories.isEnabled && hasLoadedPages
+      ? visible.filter(
+          (memory) =>
+            (filter !== 'partner' && memory.userId === userId) ||
+            (filter !== 'mine' &&
+              !relationship.isPlaceholderData &&
+              partnerId !== null &&
+              memory.userId === partnerId),
+        )
+      : []
+
+  function openRandomMemory() {
+    if (
+      !randomPool.length ||
+      getVerifiedMediaViewer() !== userId ||
+      queryClient.getQueryData(listInfiniteKey) !== memories.data ||
+      (filter !== 'mine' &&
+        queryClient.getQueryData(authKeys.relationship(userId)) !== relationship.data)
+    ) {
+      return
+    }
+
+    const memory = randomPool[Math.floor(Math.random() * randomPool.length)]
+    if (memory) router.push(memoryHref(memory.id, filter))
+  }
 
   const showRefresh =
     memories.isEnabled &&
@@ -348,19 +381,27 @@ export function MemoriesView({ initialFilter }: { initialFilter?: string }) {
       ) : (
         <div className="flex flex-col gap-6">
           {visible.length > 0 ? (
-            <output className="text-sm text-muted">
-              {t('memories.loaded_count', { count: visible.length })}
-            </output>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <output className="text-sm text-muted">
+                {t('memories.loaded_count', { count: visible.length })}
+              </output>
+              {randomPool.length > 0 ? (
+                <Button
+                  className="focus-ring min-h-11"
+                  onPress={openRandomMemory}
+                  size="sm"
+                  variant="tertiary"
+                >
+                  {t('memories.open_random')}
+                </Button>
+              ) : null}
+            </div>
           ) : null}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {visible.map((memory) => (
               <MemoryListCard
                 currentUserId={userId}
-                href={
-                  filter === 'all'
-                    ? `/memories/${memory.id}`
-                    : `/memories/${memory.id}?filter=${filter}`
-                }
+                href={memoryHref(memory.id, filter)}
                 key={memory.id}
                 memory={memory}
                 partnerId={partnerId}
