@@ -4,7 +4,7 @@ import { Alert, Avatar, Button, Spinner } from '@heroui/react'
 import Image from 'next/image'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import { Icon, type IconName } from '@/components/ui/Icon'
 import { useCurrentUser } from '@/features/auth/context/CurrentUserContext'
 import { useSignOut } from '@/features/auth/hooks/useAuthMutations'
@@ -32,10 +32,25 @@ function isActive(pathname: string, href: string): boolean {
   return pathname === href || pathname.startsWith(`${href}/`)
 }
 
+function subscribeToConnectivity(notify: () => void) {
+  window.addEventListener('online', notify)
+  window.addEventListener('offline', notify)
+  return () => {
+    window.removeEventListener('online', notify)
+    window.removeEventListener('offline', notify)
+  }
+}
+
 export function AppHeader() {
   const pathname = usePathname()
   const { userId, email } = useCurrentUser()
   const { data: profile } = useProfile(userId)
+  const browserOffline = useSyncExternalStore(
+    subscribeToConnectivity,
+    () => navigator.onLine === false,
+    () => false,
+  )
+  const showOffline = Boolean(userId) && browserOffline
   const signOut = useSignOut()
   const [openPath, setOpenPath] = useState<string | null>(null)
   const mobileMenuId = useId()
@@ -112,7 +127,10 @@ export function AppHeader() {
           </span>
         </Link>
 
-        <nav aria-label={t('nav.primary_label')} className="hidden items-center gap-3 md:flex">
+        <nav
+          aria-label={t('nav.primary_label')}
+          className={`hidden items-center gap-3 md:flex ${showOffline ? 'md:max-lg:gap-1' : ''}`}
+        >
           {NAV_ITEMS.map((item) => {
             const active = isActive(pathname, item.href)
             return (
@@ -137,13 +155,25 @@ export function AppHeader() {
         </nav>
 
         <div className="flex min-w-0 items-center gap-2">
-          {currentItem ? (
-            <span className="inline-flex min-w-0 items-center gap-1.5 rounded-full bg-accent-soft px-2.5 py-1 text-xs font-medium text-accent-soft-foreground md:hidden">
-              <Icon name={currentItem.icon} size="sm" />
-              <span className="sr-only">{t('nav.current_section')}: </span>
-              <span className="truncate">{t(currentItem.labelKey)}</span>
+          <div className={showOffline ? 'flex min-w-0 flex-col items-end gap-0.5' : 'contents'}>
+            {currentItem ? (
+              <span className="inline-flex min-w-0 items-center gap-1.5 rounded-full bg-accent-soft px-2.5 py-1 text-xs font-medium text-accent-soft-foreground md:hidden">
+                <Icon name={currentItem.icon} size="sm" />
+                <span className="sr-only">{t('nav.current_section')}: </span>
+                <span className="truncate">{t(currentItem.labelKey)}</span>
+              </span>
+            ) : null}
+            <span
+              className={
+                showOffline
+                  ? 'whitespace-nowrap rounded-full border border-border bg-surface-secondary px-2 text-xs font-medium text-foreground'
+                  : 'sr-only'
+              }
+              role="status"
+            >
+              {showOffline ? t('nav.offline') : null}
             </span>
-          ) : null}
+          </div>
 
           <span className="hidden w-44 shrink-0 items-center gap-2 rounded-full border border-border bg-surface px-2 py-1 lg:inline-flex">
             <Avatar className="size-7 shrink-0">
