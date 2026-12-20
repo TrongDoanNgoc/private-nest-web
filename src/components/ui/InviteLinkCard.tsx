@@ -4,9 +4,11 @@ import { Alert, Button, Disclosure, Spinner } from '@heroui/react'
 import {
   createContext,
   type ReactNode,
+  useCallback,
   useContext,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
 } from 'react'
@@ -20,6 +22,7 @@ import { useProfileBootstrap } from '@/features/auth/hooks/useProfileBootstrap'
 import type { CrushRole } from '@/features/auth/types'
 import { useCreateInvite } from '@/features/invite/hooks/useInvite'
 import { trackEvent } from '@/lib/analytics'
+import { inviteContinuation } from '@/lib/continuation'
 import { getSiteOrigin, isSupabaseConfigured } from '@/lib/env'
 import { toAppError } from '@/lib/errors'
 import { t } from '@/lib/i18n'
@@ -70,14 +73,128 @@ function NativeDisclosurePanel({ children }: { children: ReactNode }) {
   )
 }
 
-function InviteLinkCardRoot({ showTitle = true }: InviteLinkCardProps) {
+function InviteMessageCopy({
+  link,
+  expiresAt,
+  busy,
+  reserve,
+}: {
+  link: string
+  expiresAt: number
+  busy: boolean
+  reserve: (hold: boolean) => boolean
+}) {
+  const [state, setState] = useState<'idle' | 'pending' | 'copied' | 'manual' | 'expired'>('idle')
+  const active = useRef(false)
+  const holding = useRef(false)
+  const field = useRef<HTMLTextAreaElement>(null)
+  const message = t('invite.sender_message', { link })
+
+  useLayoutEffect(() => {
+    active.current = true
+    let timer: number
+    function release() {
+      active.current = false
+      if (holding.current) {
+        holding.current = false
+        reserve(false)
+      }
+    }
+    function checkExpiry() {
+      const remaining = expiresAt - Date.now()
+      if (remaining <= 0) {
+        release()
+        setState('expired')
+      } else {
+        timer = window.setTimeout(checkExpiry, Math.min(remaining, 2_147_483_647))
+      }
+    }
+    checkExpiry()
+    return () => {
+      window.clearTimeout(timer)
+      release()
+    }
+  }, [expiresAt, reserve])
+
+  useLayoutEffect(() => {
+    if (state === 'manual') {
+      field.current?.focus()
+      field.current?.select()
+    }
+  }, [state])
+
+  async function copy() {
+    if (!active.current || Date.now() >= expiresAt || !reserve(true)) return
+    holding.current = true
+    setState('pending')
+    try {
+      await navigator.clipboard.writeText(message)
+      if (active.current && Date.now() < expiresAt) setState('copied')
+    } catch {
+      if (active.current && Date.now() < expiresAt) setState('manual')
+    } finally {
+      if (holding.current) {
+        holding.current = false
+        reserve(false)
+      }
+    }
+  }
+
+  if (state === 'expired' || Date.now() >= expiresAt) return null
+  return (
+    <div className="flex min-w-0 flex-col items-start gap-2">
+      <Button
+        aria-busy={state === 'pending' || undefined}
+        className="h-auto min-h-11 max-w-full whitespace-normal py-2"
+        isDisabled={busy && state !== 'pending'}
+        isPending={state === 'pending'}
+        onPress={copy}
+        variant="secondary"
+      >
+        {state === 'pending' ? (
+          <Spinner color="current" size="sm" />
+        ) : (
+          <Icon name="Copy" size="sm" />
+        )}
+        <span>{t('invite.copy_sender_message')}</span>
+      </Button>
+      {state === 'copied' ? <p role="status">{t('common.copied')}</p> : null}
+      {state === 'manual' ? (
+        <>
+          <p className="text-sm text-muted" role="alert">
+            {t('invite.request_manual')}
+          </p>
+          <textarea
+            aria-label={t('invite.copy_sender_message')}
+            className="focus-ring w-full min-w-0 rounded-xl border border-field-border bg-field p-3 text-field-foreground"
+            onFocus={(event) => event.currentTarget.select()}
+            readOnly
+            ref={field}
+            rows={3}
+            value={message}
+          />
+        </>
+      ) : null}
+    </div>
+  )
+}
+
+function InviteLinkCardRoot(props: InviteLinkCardProps) {
+  const authUser = useAuthUser()
+  const viewer = authUser.isSuccess && !authUser.isPlaceholderData ? authUser.data?.userId : null
+  return <ViewerInviteLinkCard {...props} authUser={authUser} key={viewer ?? ''} />
+}
+
+function ViewerInviteLinkCard({
+  authUser,
+  showTitle = true,
+}: InviteLinkCardProps & { authUser: ReturnType<typeof useAuthUser> }) {
   const emphasis = useContext(InviteLinkEmphasisContext)
   const isEmphasized = emphasis === 'primary'
   const targetClass = isEmphasized ? 'min-h-11' : ''
   const pickerTargetClass = isEmphasized ? '[&_button]:min-h-11' : ''
   const openLinkBorder = isEmphasized ? 'border-field-border' : 'border-border'
   const appCopyVariant = isEmphasized ? 'tertiary' : 'secondary'
-  const authUser = useAuthUser()
   const {
     profile,
     bootstrapError,
@@ -88,7 +205,9 @@ function InviteLinkCardRoot({ showTitle = true }: InviteLinkCardProps) {
   const createInvite = useCreateInvite()
   const [origin, setOrigin] = useState('')
   const [copyFeedback, setCopyFeedback] = useState<CopyFeedback>(null)
-  const [pendingAction, setPendingAction] = useState<'web' | 'app' | 'share' | null>(null)
+  const [pendingAction, setPendingAction] = useState<'web' | 'app' | 'share' | 'message' | null>(
+    null,
+  )
   const webInputId = useId()
   const appInputId = useId()
   const webInputRef = useRef<HTMLInputElement>(null)
@@ -97,6 +216,13 @@ function InviteLinkCardRoot({ showTitle = true }: InviteLinkCardProps) {
   const copyTimerRef = useRef<number | null>(null)
   const linkActionInFlightRef = useRef(false)
   const copySeqRef = useRef(0)
+  const reserveMessageCopy = useCallback((hold: boolean) => {
+    if (hold && linkActionInFlightRef.current) return false
+    linkActionInFlightRef.current = hold
+    setPendingAction(hold ? 'message' : null)
+    if (hold) setCopyFeedback(null)
+    return true
+  }, [])
   const createInFlightRef = useRef(false)
   const roleInFlightRef = useRef(false)
 
@@ -364,7 +490,7 @@ function InviteLinkCardRoot({ showTitle = true }: InviteLinkCardProps) {
           <Button
             aria-busy={pendingAction === 'app' || undefined}
             className={`w-full shrink-0 sm:w-auto ${targetClass}`}
-            isDisabled={pendingAction === 'web' || pendingAction === 'share'}
+            isDisabled={pendingAction !== null && pendingAction !== 'app'}
             isPending={pendingAction === 'app'}
             onPress={() => void copy(appLink, 'app')}
             size="sm"
@@ -485,7 +611,7 @@ function InviteLinkCardRoot({ showTitle = true }: InviteLinkCardProps) {
             <Button
               aria-busy={pendingAction === 'web' || undefined}
               className={`w-full shrink-0 sm:w-auto ${targetClass}`}
-              isDisabled={!webLink || pendingAction === 'app' || pendingAction === 'share'}
+              isDisabled={!webLink || (pendingAction !== null && pendingAction !== 'web')}
               isPending={pendingAction === 'web'}
               onPress={() => void copy(webLink, 'web')}
               variant={webShareCapable ? 'secondary' : 'primary'}
@@ -502,7 +628,7 @@ function InviteLinkCardRoot({ showTitle = true }: InviteLinkCardProps) {
             <Button
               aria-busy={pendingAction === 'share' || undefined}
               className={`w-full sm:w-auto sm:self-end ${targetClass}`}
-              isDisabled={pendingAction === 'web' || pendingAction === 'app'}
+              isDisabled={pendingAction !== null && pendingAction !== 'share'}
               isPending={pendingAction === 'share'}
               onPress={() => void shareWebLink()}
               variant="primary"
@@ -513,6 +639,21 @@ function InviteLinkCardRoot({ showTitle = true }: InviteLinkCardProps) {
           ) : null}
         </div>
 
+        {authUser.isSuccess &&
+        !authUser.isPlaceholderData &&
+        authUser.data?.userId &&
+        createInvite.isSuccess &&
+        webLink &&
+        expiry &&
+        inviteContinuation(payload.token) ? (
+          <InviteMessageCopy
+            busy={pendingAction !== null}
+            expiresAt={expiry.getTime()}
+            key={JSON.stringify([webLink, payload.expiresAt])}
+            link={webLink}
+            reserve={reserveMessageCopy}
+          />
+        ) : null}
         {copyAlerts}
         <div className="flex flex-wrap gap-2">{webOpenAction}</div>
         <Disclosure key={payload.token}>
