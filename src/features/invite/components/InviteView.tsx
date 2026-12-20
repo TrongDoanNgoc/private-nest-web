@@ -410,6 +410,16 @@ function InviteSession({
               <Icon name="Image" size="md" />
               <span>{t('invite.go_memories')}</span>
             </Link>
+            {viewerId && accept.variables === viewerId && accept.data?.status === 'accepted' ? (
+              <Link
+                className={`${buttonVariants({ variant: 'secondary' })} min-h-11`}
+                href="/memories/new"
+                prefetch={false}
+              >
+                <Icon name="Plus" size="md" />
+                <span>{t('memories.add')}</span>
+              </Link>
+            ) : null}
             <Link className={`${buttonVariants({ variant: 'secondary' })} min-h-11`} href="/home">
               <Icon name="Home" size="md" />
               <span>{t('invite.go_home')}</span>
