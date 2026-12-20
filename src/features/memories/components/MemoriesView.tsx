@@ -3,7 +3,7 @@
 import { Button, Spinner, ToggleButton, ToggleButtonGroup } from '@heroui/react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useSyncExternalStore } from 'react'
 import { Icon } from '@/components/ui/Icon'
 import { PageHeader } from '@/components/ui/PageHeader'
 import { StatePanel } from '@/components/ui/StatePanel'
@@ -36,6 +36,15 @@ import { t } from '@/lib/i18n'
 import { getVerifiedMediaViewer } from '@/lib/media'
 
 type Filter = 'all' | 'mine' | 'partner'
+
+function subscribeToNetworkChange(notify: () => void) {
+  window.addEventListener('online', notify)
+  window.addEventListener('offline', notify)
+  return () => {
+    window.removeEventListener('online', notify)
+    window.removeEventListener('offline', notify)
+  }
+}
 
 function parseFilter(value: string | null | undefined): Filter {
   if (value === 'mine' || value === 'partner') return value
@@ -115,6 +124,19 @@ export function MemoriesView({ initialFilter }: { initialFilter?: string }) {
     hasLoadedPages,
     albumExistence,
   })
+
+  const browserOffline = useSyncExternalStore(
+    subscribeToNetworkChange,
+    () => navigator.onLine === false,
+    () => false,
+  )
+  const waitingForConnection =
+    browserOffline &&
+    (shell.kind === 'loading' || shell.kind === 'album') &&
+    visible.length === 0 &&
+    ((memories.isEnabled && !hasLoadedPages) ||
+      (partnerFilterState === 'pending' && relationship.isEnabled) ||
+      (shouldCheckExistence && albumExistence.kind === 'pending'))
 
   const randomPool =
     shell.kind === 'album' && memories.isEnabled && hasLoadedPages
@@ -319,6 +341,10 @@ export function MemoriesView({ initialFilter }: { initialFilter?: string }) {
         />
       ) : shell.kind === 'partner_unpaired' ? (
         <StatePanel status="empty" title={t('home.partner_empty')} />
+      ) : waitingForConnection ? (
+        <p className="card-soft px-6 py-8 text-center text-foreground" role="status">
+          {t('memories.offline_album')}
+        </p>
       ) : shell.kind === 'loading' ? (
         <StatePanel status="loading" />
       ) : shell.kind === 'initial_error' ? (
