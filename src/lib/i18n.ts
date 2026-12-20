@@ -485,6 +485,7 @@ const vi = {
     'Có một lần lưu trước chưa hoàn tất. Mình giữ nguyên mã kỷ niệm để thử lại, tránh tạo trùng.',
   'memories.resumed_photo': 'Ảnh đã tải lên trước đó',
   'memories.uploaded_photo': 'Ảnh đã tải lên',
+  'memories.prepared_photo_size': 'Dung lượng ảnh đã chuẩn bị: {bytes} byte',
   'memories.validating_photo': 'Đang kiểm tra ảnh…',
   'memories.save_in_progress':
     'Đang lưu hoặc đang xác nhận kết quả. Bạn thử lưu lại trước khi đổi ảnh.',

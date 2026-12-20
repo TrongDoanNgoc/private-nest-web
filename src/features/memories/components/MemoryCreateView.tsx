@@ -524,6 +524,14 @@ export function MemoryCreateView() {
                     (draft.path ? t('memories.uploaded_photo') : t('memories.no_photo_selected'))}
                 </span>
 
+                {draft.prepared && draft.file ? (
+                  <span className="text-xs text-muted">
+                    {t('memories.prepared_photo_size', {
+                      bytes: draft.file.size.toLocaleString('vi-VN'),
+                    })}
+                  </span>
+                ) : null}
+
                 <div className="flex flex-wrap items-center gap-2">
                   <Button
                     className="min-h-11"
