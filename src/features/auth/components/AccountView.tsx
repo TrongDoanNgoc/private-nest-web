@@ -264,6 +264,7 @@ export function AccountView() {
           >
             <ControlledField
               control={profileForm.control}
+              description={`${[...nameDraft.trim()].length}/${profileSchema.shape.fullName.maxLength}`}
               isRequired
               label={t('account.name_label')}
               name="fullName"
