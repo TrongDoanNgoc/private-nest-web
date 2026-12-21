@@ -184,6 +184,7 @@ const vi = {
 
   'marketing.cta_title': 'Mời người ấy vào Private Nest',
   'marketing.cta_description': 'Tải miễn phí trên App Store và CH Play.',
+  'marketing.install_web': 'Cài bản web Private Nest',
   'marketing.add_web_shortcut': 'Cách thêm bản web vào màn hình chính',
   'marketing.add_web_ios':
     'iPhone (Safari): chọn Chia sẻ → Thêm vào Màn hình chính → Thêm. Nếu có mục Mở dưới dạng ứng dụng web, bạn có thể bật mục đó.',
