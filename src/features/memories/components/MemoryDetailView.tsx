@@ -7,6 +7,7 @@ import { animate } from 'motion/react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import {
+  type CSSProperties,
   type ReactNode,
   useEffect,
   useLayoutEffect,
@@ -111,6 +112,8 @@ function ViewerImageBody({
   shouldReduceMotion: boolean
 }) {
   const bodyRef = useRef<HTMLDivElement>(null)
+  const [zoom, setZoom] = useState(1)
+  const [size, setSize] = useState<{ width: number; height: number } | null>(null)
   const pendingCleanupRef = useRef<(() => void) | null>(null)
   const shouldReduceMotionRef = useRef(shouldReduceMotion)
   shouldReduceMotionRef.current = shouldReduceMotion
@@ -125,11 +128,14 @@ function ViewerImageBody({
     pendingCleanupRef.current?.()
     pendingCleanupRef.current = null
 
+    const image = bodyRef.current?.querySelector<HTMLImageElement>('img')
+    if (isOpen && image?.complete && image.naturalWidth && image.naturalHeight) {
+      setSize({ width: image.naturalWidth, height: image.naturalHeight })
+    }
     if (!isOpen || openCount === 0 || shouldReduceMotionRef.current) {
       return
     }
 
-    const image = bodyRef.current?.querySelector<HTMLImageElement>(':scope > img')
     if (!image) return
 
     const targetImage = image
@@ -209,7 +215,64 @@ function ViewerImageBody({
 
   return (
     <Modal.Body className={className} ref={bodyRef}>
-      {children}
+      <section
+        aria-label={t('memories.zoom_area')}
+        className="focus-ring min-h-0 w-full flex-1 overflow-auto overscroll-contain [container-type:size]"
+        onLoadCapture={(event) => {
+          const img = event.target
+          if (img instanceof HTMLImageElement && img.naturalWidth && img.naturalHeight) {
+            setSize({ width: img.naturalWidth, height: img.naturalHeight })
+          }
+        }}
+        onErrorCapture={() => {
+          setSize(null)
+          setZoom(1)
+        }}
+        tabIndex={zoom > 1 ? 0 : undefined}
+      >
+        <div
+          className="flex min-h-full w-max min-w-full items-center justify-center"
+          style={
+            size
+              ? ({
+                  '--viewer-width': `min(${size.width * zoom}px, ${zoom * 100}cqw, ${(zoom * 100 * size.width) / size.height}cqh)`,
+                } as CSSProperties)
+              : undefined
+          }
+        >
+          {children}
+        </div>
+      </section>
+      {isOpen && size ? (
+        <div className="flex shrink-0 items-center justify-center gap-2">
+          <Button
+            aria-label={t('memories.zoom_out')}
+            className="min-h-11 min-w-11"
+            isDisabled={zoom <= 1}
+            onPress={() => setZoom((z) => Math.max(1, z - 0.5))}
+            variant="secondary"
+          >
+            −
+          </Button>
+          <Button
+            aria-label={t('memories.zoom_reset', { percent: zoom * 100 })}
+            className="min-h-11 min-w-11"
+            onPress={() => setZoom(1)}
+            variant="secondary"
+          >
+            {zoom * 100}%
+          </Button>
+          <Button
+            aria-label={t('memories.zoom_in')}
+            className="min-h-11 min-w-11"
+            isDisabled={zoom >= 3}
+            onPress={() => setZoom((z) => Math.min(3, z + 0.5))}
+            variant="secondary"
+          >
+            +
+          </Button>
+        </div>
+      ) : null}
     </Modal.Body>
   )
 }
@@ -1107,16 +1170,21 @@ export function MemoryDetailView({
             </Modal.Header>
             <ViewerImageBody
               className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 overflow-hidden p-0"
+              key={JSON.stringify([
+                viewerScopeKey,
+                fullImageOpenCount,
+                mediaState.kind === 'ready' && mediaState.media === 'photo' ? mediaState.url : null,
+              ])}
               isOpen={fullImageOpen}
               openCount={fullImageOpenCount}
               shouldReduceMotion={shouldReduceMotion}
             >
               <MemoryImage
                 alt={currentMemory.title}
-                className="block h-auto max-h-full w-auto max-w-full rounded-xl object-contain"
+                className="block h-auto w-[var(--viewer-width,auto)] max-w-none rounded-xl object-contain"
                 isRetrying={retryMediaPending}
                 onRetry={() => retryMedia(currentMemory)}
-                placeholderClassName="w-full max-w-md rounded-2xl border border-border [&_button]:min-h-11"
+                placeholderClassName="w-[min(100cqw,28rem)] rounded-2xl border border-border [&_button]:min-h-11"
                 placeholderLabel={t('memories.image_locked')}
                 src={
                   mediaState.kind === 'ready' && mediaState.media === 'photo'
