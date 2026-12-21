@@ -39,6 +39,7 @@ const vi = {
   'nav.primary_label': 'Điều hướng chính',
   'nav.mobile_label': 'Menu điều hướng',
   'nav.current_section': 'Mục hiện tại',
+  'nav.offline': 'Ngoại tuyến',
 
   'landing.eyebrow': 'Không gian riêng cho hai người',
   'landing.cta_login': 'Đăng nhập',
