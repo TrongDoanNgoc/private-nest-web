@@ -3,6 +3,7 @@ import { redirect } from 'next/navigation'
 import type { ReactNode } from 'react'
 import { AppFooter } from '@/components/ui/AppFooter'
 import { AppHeader } from '@/components/ui/AppHeader'
+import { NavigationShortcuts } from '@/components/ui/NavigationShortcuts'
 import { AuthVerificationRetry } from '@/features/auth/components/AuthVerificationRetry'
 import { ProfileBootstrap } from '@/features/auth/components/ProfileBootstrap'
 import { CurrentUserProvider } from '@/features/auth/context/CurrentUserContext'
@@ -40,6 +41,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
         >
           <div className="app-shell">{children}</div>
         </main>
+        <NavigationShortcuts key={userId} />
         <AppFooter />
       </div>
     </CurrentUserProvider>

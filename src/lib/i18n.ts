@@ -37,6 +37,9 @@ const vi = {
   'nav.close_menu': 'Đóng menu',
   'nav.public_label': 'Điều hướng chính',
   'nav.primary_label': 'Điều hướng chính',
+  'nav.shortcuts_toggle': 'Bật phím tắt điều hướng',
+  'nav.shortcuts_hint':
+    'Khi không nhập liệu, giữ Alt + Shift rồi nhấn 1 để về Trang chủ, 2 để mở Kỷ niệm hoặc 3 để mở Tài khoản.',
   'nav.mobile_label': 'Menu điều hướng',
   'nav.current_section': 'Mục hiện tại',
   'nav.offline': 'Ngoại tuyến',
