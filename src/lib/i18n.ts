@@ -423,6 +423,7 @@ const vi = {
   'memories.subtitle': 'Ảnh và khoảnh khắc hai bạn đã lưu.',
   'memories.add': 'Thêm kỷ niệm',
   'memories.empty_title': 'Chưa có kỷ niệm nào',
+  'memories.offline_album': 'Bạn đang ngoại tuyến. Kết nối lại để tải album kỷ niệm.',
   'memories.empty_body': 'Chọn một ảnh để lưu khoảnh khắc đầu tiên.',
   'memories.refresh': 'Làm mới album',
   'memories.loaded_count': 'Đã tải {count} kỷ niệm',
