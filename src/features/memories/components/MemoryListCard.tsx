@@ -62,6 +62,17 @@ export function MemoryListCard({ memory, currentUserId, partnerId, href }: Memor
   const mountedRef = useRef(true)
   const failureId = useId()
   const preview = resolveMemoryListPreview(memory, previewFailure)
+  const photoKey =
+    currentUserId && preview.kind === 'ready' && !preview.posterOnly
+      ? JSON.stringify([currentUserId, memory.id, memory.photoPath, preview.url, retryVersion])
+      : null
+  const [photo, setPhoto] = useState<{ key: string | null; mode: 'loading' | 'crop' | 'fit' }>({
+    key: photoKey,
+    mode: 'loading',
+  })
+  if (photo.key !== photoKey) {
+    setPhoto({ key: photoKey, mode: 'loading' })
+  }
 
   useEffect(() => {
     mountedRef.current = true
@@ -142,12 +153,31 @@ export function MemoryListCard({ memory, currentUserId, partnerId, href }: Memor
         href={href}
       >
         <Card className="h-full gap-0 overflow-hidden p-0 transition-transform duration-200 motion-safe:group-hover:-translate-y-0.5">
-          <div className="relative aspect-4/3 w-full overflow-hidden bg-surface-secondary">
+          <div
+            className="relative aspect-4/3 w-full overflow-hidden bg-surface-secondary"
+            onLoadCapture={(event) => {
+              if (
+                photoKey &&
+                event.target instanceof HTMLImageElement &&
+                event.target.naturalWidth
+              ) {
+                setPhoto((current) =>
+                  current.key === photoKey && current.mode === 'loading'
+                    ? { key: photoKey, mode: 'crop' }
+                    : current,
+                )
+              }
+            }}
+          >
             {preview.kind === 'ready' ? (
               <MemoryImage
                 alt={memory.title}
-                className="size-full object-cover transition-transform duration-300 motion-safe:group-hover:scale-[1.02]"
-                key={`${preview.url}:${retryVersion}`}
+                className={
+                  photo.mode === 'fit'
+                    ? 'size-full object-contain'
+                    : 'size-full object-cover transition-transform duration-300 motion-safe:group-hover:scale-[1.02]'
+                }
+                key={photoKey ?? `${preview.url}:${retryVersion}`}
                 onLoadStatusChange={(failed) => {
                   if (failed) {
                     recordPreviewFailure(preview.url)
@@ -196,6 +226,24 @@ export function MemoryListCard({ memory, currentUserId, partnerId, href }: Memor
           </div>
         </Card>
       </Link>
+      {photoKey && photo.mode !== 'loading' ? (
+        <Button
+          aria-label={`${t('memories.show_full_photo')}: ${memory.title}`}
+          aria-pressed={photo.mode === 'fit'}
+          className="focus-ring min-h-11 min-w-11 self-start"
+          onPress={() =>
+            setPhoto((current) =>
+              current.key === photoKey && current.mode !== 'loading'
+                ? { key: photoKey, mode: current.mode === 'fit' ? 'crop' : 'fit' }
+                : current,
+            )
+          }
+          size="sm"
+          variant={photo.mode === 'fit' ? 'primary' : 'secondary'}
+        >
+          {t('memories.show_full_photo')}
+        </Button>
+      ) : null}
       {preview.kind === 'failed' ? (
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 px-1">
           <span

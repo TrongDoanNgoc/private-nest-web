@@ -476,6 +476,7 @@ const vi = {
   'memories.image_locked': 'Không tải được ảnh',
   'memories.image_retrying': 'Đang tải lại ảnh…',
   'memories.image_retry': 'Thử tải lại ảnh',
+  'memories.show_full_photo': 'Xem trọn ảnh',
   'memories.image_decode_failed': 'Không đọc được ảnh này. Bạn chọn JPG, PNG, WebP hoặc HEIC nhé.',
   'memories.heic_decode_failed':
     'Trình duyệt này không đọc được HEIC/HEIF. Bạn chọn JPG, PNG hoặc WebP nhé.',
