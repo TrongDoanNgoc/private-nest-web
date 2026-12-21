@@ -1,7 +1,7 @@
 'use client'
 
 import { Button, Spinner } from '@heroui/react'
-import { useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import QRCode from 'react-qr-code'
 import { PlayStoreGlyph } from '@/components/marketing/MarketingIcon'
 import { Icon, ProviderMark } from '@/components/ui/Icon'
@@ -155,6 +155,64 @@ function SharePublicLinks() {
   )
 }
 
+function InstallWebAction() {
+  const offer = useRef<(Event & { prompt: () => Promise<unknown> }) | null>(null)
+  const [available, setAvailable] = useState(false)
+  const inFlight = useRef<Event | null>(null)
+
+  useEffect(() => {
+    const browser = window.matchMedia('(display-mode: browser)')
+    function clear() {
+      offer.current = null
+      setAvailable(false)
+    }
+    function receive(event: Event) {
+      if (!browser.matches || !('prompt' in event) || typeof event.prompt !== 'function') return
+      event.preventDefault()
+      offer.current = event as Event & { prompt: () => Promise<unknown> }
+      setAvailable(!inFlight.current)
+    }
+    function installed() {
+      window.removeEventListener('beforeinstallprompt', receive)
+      clear()
+    }
+    window.addEventListener('beforeinstallprompt', receive)
+    window.addEventListener('appinstalled', installed)
+    browser.addEventListener('change', clear)
+    return () => {
+      window.removeEventListener('beforeinstallprompt', receive)
+      window.removeEventListener('appinstalled', installed)
+      browser.removeEventListener('change', clear)
+      offer.current = null
+      inFlight.current = null
+    }
+  }, [])
+
+  async function install() {
+    const event = offer.current
+    if (!event || inFlight.current) return
+    offer.current = null
+    inFlight.current = event
+    setAvailable(false)
+    try {
+      await event.prompt()
+    } catch {
+      // An expired browser offer cannot be reused.
+    } finally {
+      if (inFlight.current === event) {
+        inFlight.current = null
+        setAvailable(Boolean(offer.current))
+      }
+    }
+  }
+
+  return available ? (
+    <Button className="min-h-11" onPress={install} variant="secondary">
+      {t('marketing.install_web')}
+    </Button>
+  ) : null
+}
+
 type StoreDownloadsProps = {
   medium: Extract<StoreMedium, 'hero_button' | 'cta_button'>
   qrSize?: number
@@ -215,7 +273,7 @@ export function StoreDownloads({ medium, qrSize = 104, id }: StoreDownloadsProps
         <StoreQrCard size={qrSize} store="ios" />
         <StoreQrCard size={qrSize} store="android" />
       </div>
-      {!isCta ? <SharePublicLinks /> : null}
+      {isCta ? <InstallWebAction /> : <SharePublicLinks />}
     </div>
   )
 }
