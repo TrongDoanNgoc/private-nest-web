@@ -315,6 +315,8 @@ const vi = {
   'invite.expired_body': 'Lời mời chỉ sống 14 ngày. Nhờ người ấy tạo link mới là xong.',
   'invite.replacement_request': 'Gửi mình link mời ghép đôi mới trên Private Nest nhé.',
   'invite.copy_request': 'Sao chép tin nhắn',
+  'invite.copy_sender_message': 'Sao chép lời mời kèm link',
+  'invite.sender_message': 'Vào Private Nest ghép đôi với mình nhé! {link}',
   'invite.request_manual': 'Chưa sao chép được. Chọn tin nhắn bên dưới để sao chép thủ công.',
   'invite.used_title': 'Lời mời đã được dùng',
   'invite.used_body':
