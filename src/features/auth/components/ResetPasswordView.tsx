@@ -4,7 +4,7 @@ import { Alert, Button, Spinner } from '@heroui/react'
 import { zodResolver } from '@hookform/resolvers/zod'
 import Link from 'next/link'
 import { useRef, useState } from 'react'
-import { useForm } from 'react-hook-form'
+import { useForm, useWatch } from 'react-hook-form'
 import { ControlledField } from '@/components/ui/ControlledField'
 import { Icon } from '@/components/ui/Icon'
 import { AuthCard } from '@/features/auth/components/AuthCard'
@@ -26,6 +26,15 @@ export function ResetPasswordView({ next, recovery }: { next: string; recovery: 
     resolver: zodResolver(resetPasswordSchema),
     defaultValues: { password: '', confirmPassword: '' },
   })
+
+  const [password, confirmation] = useWatch({
+    control: form.control,
+    name: ['password', 'confirmPassword'],
+  })
+  const matchHint =
+    password && confirmation && !form.formState.errors.confirmPassword
+      ? t(password === confirmation ? 'auth.password_match' : 'auth.password_mismatch')
+      : ''
 
   if (!recovery) {
     return (
@@ -130,14 +139,19 @@ export function ResetPasswordView({ next, recovery }: { next: string; recovery: 
           name="password"
           type="password"
         />
-        <ControlledField
-          autoComplete="new-password"
-          control={form.control}
-          isRequired
-          label={t('auth.confirm_password_label')}
-          name="confirmPassword"
-          type="password"
-        />
+        <div className="flex min-w-0 flex-col gap-1">
+          <ControlledField
+            autoComplete="new-password"
+            control={form.control}
+            isRequired
+            label={t('auth.confirm_password_label')}
+            name="confirmPassword"
+            type="password"
+          />
+          <output aria-atomic="true" className={matchHint ? 'text-sm text-muted' : 'sr-only'}>
+            {matchHint}
+          </output>
+        </div>
         {serverError ? (
           <Alert role="alert" status="danger">
             <Alert.Indicator>

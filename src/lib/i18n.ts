@@ -295,6 +295,7 @@ const vi = {
     'Đăng nhập hoặc tạo tài khoản, rồi chọn “Xác nhận ghép đôi”. Khi ghép đôi thành công, chọn “Mở Kỷ niệm” để xem album chung.',
   'auth.email_invalid': 'Email chưa đúng định dạng.',
   'auth.password_short': 'Mật khẩu cần ít nhất 8 ký tự.',
+  'auth.password_match': 'Hai lần nhập mật khẩu đã khớp.',
   'auth.password_mismatch': 'Hai lần nhập mật khẩu chưa khớp.',
   'auth.name_required': 'Bạn nhập tên hiển thị giúp mình nhé.',
   'auth.oauth_error': 'Đăng nhập bằng nhà cung cấp chưa hoàn tất. Bạn thử lại nhé.',
