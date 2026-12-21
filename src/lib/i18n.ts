@@ -478,6 +478,7 @@ const vi = {
   'memories.not_found_title': 'Không tìm thấy kỷ niệm',
   'memories.not_found_body': 'Kỷ niệm này không còn hoặc bạn không có quyền xem.',
   'memories.back_to_list': 'Về danh sách',
+  'memories.playback_speed': 'Tốc độ phát',
   'memories.video_label': 'Video',
   'memories.permission_denied_title': 'Ảnh không còn quyền truy cập',
   'memories.permission_denied_body':
