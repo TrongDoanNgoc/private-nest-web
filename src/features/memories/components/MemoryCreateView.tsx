@@ -6,6 +6,7 @@ import { animate } from 'motion/react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import {
+  type ClipboardEvent,
   type DragEvent,
   useEffect,
   useLayoutEffect,
@@ -214,7 +215,14 @@ export function MemoryCreateView() {
     defaultValues: { ...emptyMemoryForm, memoryDate: todayIsoDate() },
   })
 
-  useEffect(() => {
+  useLayoutEffect(
+    () => () => {
+      selectionGate.begin()
+    },
+    [selectionGate],
+  )
+
+  useLayoutEffect(() => {
     if (previousUserIdRef.current === userId) return
     previousUserIdRef.current = userId
     selectionGate.begin()
@@ -259,7 +267,7 @@ export function MemoryCreateView() {
     })
   }
 
-  async function selectFirstFile(files: FileList | null) {
+  async function selectFirstFile(files: FileList | File[] | null) {
     if (!files || files.length === 0) return
     const expectedActivity = create.beginPhotoSelection()
     if (expectedActivity === null) {
@@ -383,6 +391,25 @@ export function MemoryCreateView() {
     form.setValue('memoryDate', todayIsoDate(date), { shouldDirty: true, shouldValidate: true })
   }
 
+  function onPickerPaste(event: ClipboardEvent<HTMLFieldSetElement>) {
+    const area = event.currentTarget
+    const target = event.target
+    if (
+      pickerDisabled ||
+      target !== area.ownerDocument.activeElement ||
+      (target !== area &&
+        !(target instanceof HTMLButtonElement && target.hasAttribute('data-photo-picker')))
+    )
+      return
+    const images = Array.from(event.clipboardData.files).filter((file) =>
+      file.type.startsWith('image/'),
+    )
+    if (!images.length) return
+    event.preventDefault()
+    area.focus({ preventScroll: true })
+    void selectFirstFile(images)
+  }
+
   function onDragOver(event: DragEvent<HTMLElement>) {
     event.preventDefault()
     if (pickerDisabled) return
@@ -473,8 +500,9 @@ export function MemoryCreateView() {
           </div>
 
           <fieldset
+            aria-describedby="memory-photo-paste-hint"
             aria-label={t('memories.photo_section_label')}
-            className={`m-0 flex min-w-0 flex-col gap-3 rounded-2xl border p-4 transition-colors ${
+            className={`focus-ring m-0 flex min-w-0 flex-col gap-3 rounded-2xl border p-4 transition-colors ${
               dragActive
                 ? 'border-accent bg-accent-soft/60'
                 : 'border-border bg-surface-secondary/50'
@@ -482,6 +510,8 @@ export function MemoryCreateView() {
             onDragLeave={() => setDragActive(false)}
             onDragOver={onDragOver}
             onDrop={onDrop}
+            onPaste={onPickerPaste}
+            tabIndex={-1}
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-sm font-semibold text-foreground">
@@ -534,7 +564,9 @@ export function MemoryCreateView() {
 
                 <div className="flex flex-wrap items-center gap-2">
                   <Button
+                    aria-describedby="memory-photo-paste-hint"
                     className="min-h-11"
+                    data-photo-picker=""
                     isDisabled={pickerDisabled}
                     onPress={() => inputRef.current?.click()}
                     size="sm"
@@ -565,7 +597,9 @@ export function MemoryCreateView() {
               </div>
             ) : (
               <button
+                aria-describedby="memory-photo-paste-hint"
                 className="focus-ring flex w-full flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-field-border bg-surface px-5 py-8 text-center transition-colors hover:border-accent-soft-foreground/70 disabled:opacity-60"
+                data-photo-picker=""
                 disabled={pickerDisabled}
                 onClick={() => inputRef.current?.click()}
                 type="button"
@@ -599,6 +633,9 @@ export function MemoryCreateView() {
               type="file"
             />
 
+            <p className="text-xs text-muted" id="memory-photo-paste-hint">
+              {t('memories.paste_photo_hint')}
+            </p>
             <p className="text-xs text-muted">{t('memories.single_photo_rule')}</p>
             <p className="text-xs text-muted">{t('memories.storage_retention_note')}</p>
           </fieldset>

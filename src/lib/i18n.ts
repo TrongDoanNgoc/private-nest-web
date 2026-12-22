@@ -455,6 +455,7 @@ const vi = {
   'memories.title_label': 'Tiêu đề',
   'memories.title_placeholder': 'Ví dụ: Chiều mưa đầu tiên',
   'memories.photos_hint': 'Mỗi lần lưu một ảnh. Chọn ảnh, điền nội dung rồi bấm lưu.',
+  'memories.paste_photo_hint': 'Nhấn Tab đến nút chọn hoặc đổi ảnh, rồi dán bằng Ctrl+V hoặc ⌘V.',
   'memories.drop_hint': 'Kéo một ảnh vào đây hoặc bấm để chọn',
   'memories.choose_photos': 'Chọn ảnh',
   'memories.choose_another': 'Chọn ảnh khác',
