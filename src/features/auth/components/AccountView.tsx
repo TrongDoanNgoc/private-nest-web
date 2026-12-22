@@ -94,7 +94,11 @@ function AccountEmail({ email }: { email: string }) {
 }
 
 export function AccountView() {
-  const { userId, email } = useCurrentUser()
+  const user = useCurrentUser()
+  return <AccountForViewer key={user.userId} {...user} />
+}
+
+function AccountForViewer({ userId, email }: ReturnType<typeof useCurrentUser>) {
   const profile = useProfile(userId)
   const relationship = useRelationship(userId)
   const updateName = useUpdateDisplayName()
@@ -132,12 +136,18 @@ export function AccountView() {
 
   const accountEmail = profile.data?.email ?? email ?? ''
   const profileName = profile.data?.fullName?.trim() ?? ''
-  const profileNameEchoesEmail =
-    profileName !== '' &&
-    [accountEmail, email].some(
-      (address) => address?.trim().toLowerCase() === profileName.toLowerCase(),
+  function nameWithoutEmail(name: string) {
+    return [accountEmail, email].some(
+      (address) => address?.trim().toLowerCase() === name.toLowerCase(),
     )
-  const profileSubtitle = profileNameEchoesEmail ? '' : profileName
+      ? ''
+      : name
+  }
+  const profileSubtitle = nameWithoutEmail(profileName)
+  const avatarName =
+    !profile.data?.avatarUrl && savedName !== undefined
+      ? nameWithoutEmail(nameDraft.trim())
+      : profileSubtitle
 
   useEffect(() => {
     const previous = previousName.current
@@ -221,9 +231,7 @@ export function AccountView() {
                   src={profile.data.avatarUrl}
                 />
               ) : null}
-              <Avatar.Fallback className="text-sm">
-                {initials(profileSubtitle, 'PN')}
-              </Avatar.Fallback>
+              <Avatar.Fallback className="text-sm">{initials(avatarName, 'PN')}</Avatar.Fallback>
             </Avatar>
             <div className="flex min-w-0 flex-col gap-0.5">
               <div className="flex items-center gap-1.5">
