@@ -15,6 +15,7 @@ import { memoryKeys } from '@/features/memories/api/memoryKeys'
 import { MemoryListCard } from '@/features/memories/components/MemoryListCard'
 import {
   flattenMemoryPages,
+  groupLoadedMemoryMonths,
   hasConfirmedMemoriesPages,
   isMemoriesListEmptySettled,
   isMemoriesPaginationActionBlocked,
@@ -183,6 +184,10 @@ export function MemoriesView({ initialFilter }: { initialFilter?: string }) {
           (caption !== null && searchText(caption).includes(needle)),
       )
     : visible
+  const groupByMonth = Boolean(needle) || (canSearch && eligible.length === visible.length)
+  const monthGroups: [string, typeof results][] = groupByMonth
+    ? groupLoadedMemoryMonths(results)
+    : [['', results]]
   const randomPool = needle ? results : eligible
 
   function openRandomMemory() {
@@ -493,15 +498,29 @@ export function MemoriesView({ initialFilter }: { initialFilter?: string }) {
             </div>
           ) : null}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {results.map((memory) => (
-              <MemoryListCard
-                currentUserId={userId}
-                href={memoryHref(memory.id, filter)}
-                key={memory.id}
-                memory={memory}
-                partnerId={partnerId}
-              />
-            ))}
+            {monthGroups.flatMap(([month, items]) => [
+              ...(groupByMonth
+                ? [
+                    <h2 className="col-span-full text-lg font-semibold" key={`month:${month}`}>
+                      {month
+                        ? t('memories.album_month', {
+                            month: Number(month.slice(-2)),
+                            year: month.slice(0, -3),
+                          })
+                        : t('memories.album_undated')}
+                    </h2>,
+                  ]
+                : []),
+              ...items.map((memory) => (
+                <MemoryListCard
+                  currentUserId={userId}
+                  href={memoryHref(memory.id, filter)}
+                  key={memory.id}
+                  memory={memory}
+                  partnerId={partnerId}
+                />
+              )),
+            ])}
           </div>
 
           {refetchState === 'refreshing' ? (

@@ -6,6 +6,7 @@ import {
   buildMemoriesKeysetOrFilter,
   cursorFromMemoryRow,
   flattenMemoryPages,
+  groupLoadedMemoryMonths,
   hasConfirmedMemoriesPages,
   isMemoriesPaginationActionBlocked,
   type MemoriesListPage,
@@ -876,4 +877,20 @@ test('a stale completion for another memory leaves the current pages untouched',
     }),
     undefined,
   )
+})
+
+test('month headings regroup loaded results without changing order inside each month', () => {
+  const rows = [
+    memory({ id: 'a', memoryDate: '2024-02-29' }),
+    memory({ id: 'b', memoryDate: '2023-12-31' }),
+    memory({ id: 'c', memoryDate: null, createdAt: '2024-02-13T12:00:00Z' }),
+    memory({ id: 'd', memoryDate: '2023-02-29' }),
+    memory({ id: 'e', memoryDate: null, createdAt: 'bad' }),
+  ]
+  assert.deepEqual(groupLoadedMemoryMonths(rows), [
+    ['2024-02', [rows[0], rows[2]]],
+    ['2023-12', [rows[1]]],
+    ['', [rows[3], rows[4]]],
+  ])
+  assert.deepEqual(groupLoadedMemoryMonths([]), [])
 })
