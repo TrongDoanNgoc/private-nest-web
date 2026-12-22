@@ -559,6 +559,8 @@ const vi = {
   'account.email_hidden': 'Đang ẩn',
   'account.show_email': 'Hiện email',
   'account.hide_email': 'Ẩn email',
+  'account.copy_email': 'Sao chép email đăng nhập',
+  'account.copy_email_manual': 'Chưa sao chép được. Chọn địa chỉ email để sao chép thủ công.',
   'account.name_label': 'Tên hiển thị',
   'account.save_profile': 'Lưu hồ sơ',
   'account.discard_name': 'Bỏ thay đổi tên',
