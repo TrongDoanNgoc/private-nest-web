@@ -1,9 +1,9 @@
 'use client'
 
-import { Button, Spinner, ToggleButton, ToggleButtonGroup } from '@heroui/react'
+import { Button, Input, Label, Spinner, ToggleButton, ToggleButtonGroup } from '@heroui/react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { useEffect, useRef, useSyncExternalStore } from 'react'
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import { Icon } from '@/components/ui/Icon'
 import { PageHeader } from '@/components/ui/PageHeader'
 import { StatePanel } from '@/components/ui/StatePanel'
@@ -36,6 +36,16 @@ import { t } from '@/lib/i18n'
 import { getVerifiedMediaViewer } from '@/lib/media'
 
 type Filter = 'all' | 'mine' | 'partner'
+
+function searchText(value: string) {
+  return value
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .replace(/đ/g, 'd')
+    .trim()
+    .replace(/\s+/g, ' ')
+}
 
 function subscribeToNetworkChange(notify: () => void) {
   window.addEventListener('online', notify)
@@ -138,17 +148,42 @@ export function MemoriesView({ initialFilter }: { initialFilter?: string }) {
       (partnerFilterState === 'pending' && relationship.isEnabled) ||
       (shouldCheckExistence && albumExistence.kind === 'pending'))
 
-  const randomPool =
+  const searchId = useId()
+  const searchRef = useRef<HTMLInputElement>(null)
+  const searchScope = JSON.stringify([
+    userId,
+    filter,
+    partnerId,
+    relationship.data?.id,
+    relationship.isPlaceholderData,
+  ])
+  const [search, setSearch] = useState({ scope: searchScope, value: '' })
+  if (search.scope !== searchScope) setSearch({ scope: searchScope, value: '' })
+
+  const eligible =
     shell.kind === 'album' && memories.isEnabled && hasLoadedPages
       ? visible.filter(
           (memory) =>
             (filter !== 'partner' && memory.userId === userId) ||
             (filter !== 'mine' &&
               !relationship.isPlaceholderData &&
+              relationship.data?.userId === userId &&
               partnerId !== null &&
               memory.userId === partnerId),
         )
       : []
+
+  const canSearch = eligible.length > 0
+  const query = canSearch && search.scope === searchScope ? search.value : ''
+  const needle = searchText(query)
+  const results = needle
+    ? eligible.filter(
+        ({ title, caption }) =>
+          searchText(title).includes(needle) ||
+          (caption !== null && searchText(caption).includes(needle)),
+      )
+    : visible
+  const randomPool = needle ? results : eligible
 
   function openRandomMemory() {
     if (
@@ -406,10 +441,44 @@ export function MemoriesView({ initialFilter }: { initialFilter?: string }) {
         </>
       ) : (
         <div className="flex flex-col gap-6">
+          {canSearch ? (
+            <div className="grid gap-2">
+              <Label htmlFor={searchId}>{t('memories.search_loaded')}</Label>
+              <div className="flex flex-wrap items-center gap-2">
+                <Input
+                  autoComplete="off"
+                  className="focus-ring min-h-11 min-w-0 flex-1"
+                  id={searchId}
+                  onChange={(event) => setSearch({ scope: searchScope, value: event.target.value })}
+                  ref={searchRef}
+                  type="search"
+                  value={query}
+                />
+                {query ? (
+                  <Button
+                    className="focus-ring min-h-11"
+                    onPress={() => {
+                      setSearch({ scope: searchScope, value: '' })
+                      searchRef.current?.focus()
+                    }}
+                    size="sm"
+                    type="button"
+                    variant="secondary"
+                  >
+                    {t('memories.clear_search')}
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
           {visible.length > 0 ? (
             <div className="flex flex-wrap items-center justify-between gap-2">
               <output className="text-sm text-muted">
-                {t('memories.loaded_count', { count: visible.length })}
+                {needle
+                  ? results.length
+                    ? t('memories.search_count', { count: results.length })
+                    : t('memories.search_empty')
+                  : t('memories.loaded_count', { count: visible.length })}
               </output>
               {randomPool.length > 0 ? (
                 <Button
@@ -424,7 +493,7 @@ export function MemoriesView({ initialFilter }: { initialFilter?: string }) {
             </div>
           ) : null}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {visible.map((memory) => (
+            {results.map((memory) => (
               <MemoryListCard
                 currentUserId={userId}
                 href={memoryHref(memory.id, filter)}
