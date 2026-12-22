@@ -376,6 +376,53 @@ function CopyMemoryText({ text }: { text: string }) {
   )
 }
 
+function MemoryVideo({
+  url,
+  posterUrl,
+  onError,
+}: {
+  url: string
+  posterUrl?: string | null
+  onError: () => void
+}) {
+  const video = useRef<HTMLVideoElement>(null)
+  const [rate, setRate] = useState(1)
+
+  return (
+    <>
+      <video
+        className="w-full rounded-3xl bg-black shadow-sm"
+        controls
+        onError={onError}
+        onRateChange={(event) => setRate(event.currentTarget.playbackRate)}
+        playsInline
+        poster={posterUrl ?? undefined}
+        preload="metadata"
+        ref={video}
+        src={url}
+      />
+      <fieldset className="flex flex-wrap gap-2">
+        <legend className="mb-1 text-sm text-muted">{t('memories.playback_speed')}</legend>
+        {[0.75, 1, 1.5, 2].map((speed) => (
+          <Button
+            aria-pressed={rate === speed}
+            className="min-h-11 min-w-11"
+            key={speed}
+            onPress={() => {
+              if (video.current) video.current.playbackRate = speed
+            }}
+            size="sm"
+            type="button"
+            variant={rate === speed ? 'primary' : 'secondary'}
+          >
+            {speed}×
+          </Button>
+        ))}
+      </fieldset>
+    </>
+  )
+}
+
 export function MemoryDetailView({
   memoryId,
   initialFilter,
@@ -998,15 +1045,11 @@ export function MemoryDetailView({
       <div className="grid gap-6 lg:grid-cols-[1.15fr_0.85fr]">
         <div className="flex min-w-0 flex-col gap-3">
           {mediaState.kind === 'ready' && mediaState.media === 'video' ? (
-            <video
-              className="w-full rounded-3xl bg-black shadow-sm"
-              controls
-              key={`${mediaState.url}:${mediaRetryVersion}`}
+            <MemoryVideo
+              key={`${viewerScopeKey}:${mediaState.url}:${mediaRetryVersion}`}
               onError={() => recordMediaLoadFailure('video', mediaState.url)}
-              playsInline
-              poster={mediaState.posterUrl ?? undefined}
-              preload="metadata"
-              src={mediaState.url}
+              posterUrl={mediaState.posterUrl}
+              url={mediaState.url}
             />
           ) : mediaState.kind === 'ready' ? (
             <div className="flex flex-col gap-3">
