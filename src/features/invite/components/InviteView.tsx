@@ -3,6 +3,7 @@
 import { Alert, Button, buttonVariants, Spinner } from '@heroui/react'
 import Link from 'next/link'
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { z } from 'zod'
 import { ConfigBanner } from '@/components/ui/ConfigBanner'
 import { CrushRolePicker } from '@/components/ui/CrushRolePicker'
 import { Icon, type IconName } from '@/components/ui/Icon'
@@ -102,14 +103,30 @@ function InviteShell({
   )
 }
 
-function CopyReplacementRequest() {
+const inviteExpiry = z.iso.datetime({ offset: true })
+
+function CopyInviteMessage({ message, expiresAt }: { message: string; expiresAt?: number }) {
   const [state, setState] = useState<'idle' | 'pending' | 'copied' | 'manual'>('idle')
   const inFlight = useRef(false)
-  const message = t('invite.replacement_request')
+  const [expired, setExpired] = useState(false)
+
+  useEffect(() => {
+    if (expiresAt === undefined) return
+    const deadline = expiresAt
+    let timer: ReturnType<typeof setTimeout>
+    function check() {
+      const remaining = deadline - Date.now()
+      if (remaining <= 0) setExpired(true)
+      else timer = setTimeout(check, Math.min(remaining, 2_147_483_647))
+    }
+    check()
+    return () => clearTimeout(timer)
+  }, [expiresAt])
+
   const pending = state === 'pending'
 
   async function copy() {
-    if (inFlight.current) return
+    if (inFlight.current || (expiresAt !== undefined && Date.now() >= expiresAt)) return
     inFlight.current = true
     setState('pending')
     try {
@@ -121,6 +138,8 @@ function CopyReplacementRequest() {
       inFlight.current = false
     }
   }
+
+  if (expired || (expiresAt !== undefined && Date.now() >= expiresAt)) return null
 
   return (
     <div className="flex min-w-0 flex-col items-start gap-2">
@@ -179,6 +198,7 @@ export function InviteView({ token }: { token: string }) {
     <InviteSession
       authError={authQuery.error}
       authStatus={authStatus}
+      verifiedViewer={authQuery.fetchStatus === 'idle' && !authQuery.isPlaceholderData}
       authUser={authUser}
       key={JSON.stringify([token, authUser?.userId ?? null])}
       retryAuth={() => void authQuery.refetch({ cancelRefetch: false })}
@@ -190,12 +210,14 @@ export function InviteView({ token }: { token: string }) {
 function InviteSession({
   token,
   authUser,
+  verifiedViewer,
   authStatus,
   authError,
   retryAuth,
 }: {
   token: string
   authUser: AuthUser | null
+  verifiedViewer: boolean
   authStatus: InviteAuthStatus
   authError: Error | null
   retryAuth: () => void
@@ -489,7 +511,7 @@ function InviteSession({
               relationship.isSuccess &&
               relationship.fetchStatus === 'idle' &&
               relationship.data === null)) ? (
-            <CopyReplacementRequest />
+            <CopyInviteMessage message={t('invite.replacement_request')} />
           ) : null}
           {ownInvite && body.status === 'used' ? renderRefresh() : null}
           {body.canRetryUsed ? (
@@ -655,6 +677,30 @@ function InviteSession({
     }
 
     if (body.kind === 'partner-role') {
+      const expiresAt = inviteExpiry.safeParse(preview?.expiresAt)
+      const canRemind =
+        viewerId &&
+        verifiedViewer &&
+        validContinuation &&
+        !ownInvite &&
+        !isBootstrapping &&
+        !bootstrapError &&
+        !accept.isPending &&
+        !roleMutation.isPending &&
+        relationship.isSuccess &&
+        !relationship.isPlaceholderData &&
+        relationship.fetchStatus === 'idle' &&
+        relationship.data === null &&
+        previewQuery.isSuccess &&
+        !previewQuery.isPlaceholderData &&
+        previewQuery.fetchStatus === 'idle' &&
+        preview?.status === 'valid' &&
+        (preview.inviterRoleReady === false ||
+          (roleGate === 'partner' &&
+            accept.isError &&
+            accept.variables === viewerId &&
+            accept.submittedAt >= previewQuery.dataUpdatedAt))
+
       return (
         <InviteShell
           description={t('invite.valid_subtitle')}
@@ -672,6 +718,13 @@ function InviteSession({
               <Alert.Description>{t('invite.partner_role_required_body')}</Alert.Description>
             </Alert.Content>
           </Alert>
+          {canRemind && expiresAt.success ? (
+            <CopyInviteMessage
+              expiresAt={Date.parse(expiresAt.data)}
+              key={expiresAt.data}
+              message={t('invite.partner_role_reminder')}
+            />
+          ) : null}
           <div className="flex flex-wrap items-center gap-2">
             <Button
               aria-busy={previewQuery.isFetching || undefined}
