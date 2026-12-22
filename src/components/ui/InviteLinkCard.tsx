@@ -84,7 +84,7 @@ function InviteMessageCopy({
   busy: boolean
   reserve: (hold: boolean) => boolean
 }) {
-  const [state, setState] = useState<'idle' | 'pending' | 'copied' | 'manual' | 'expired'>('idle')
+  const [state, setState] = useState<'idle' | 'pending' | 'copied' | 'manual'>('idle')
   const active = useRef(false)
   const holding = useRef(false)
   const field = useRef<HTMLTextAreaElement>(null)
@@ -92,29 +92,14 @@ function InviteMessageCopy({
 
   useLayoutEffect(() => {
     active.current = true
-    let timer: number
-    function release() {
+    return () => {
       active.current = false
       if (holding.current) {
         holding.current = false
         reserve(false)
       }
     }
-    function checkExpiry() {
-      const remaining = expiresAt - Date.now()
-      if (remaining <= 0) {
-        release()
-        setState('expired')
-      } else {
-        timer = window.setTimeout(checkExpiry, Math.min(remaining, 2_147_483_647))
-      }
-    }
-    checkExpiry()
-    return () => {
-      window.clearTimeout(timer)
-      release()
-    }
-  }, [expiresAt, reserve])
+  }, [reserve])
 
   useLayoutEffect(() => {
     if (state === 'manual') {
@@ -140,7 +125,7 @@ function InviteMessageCopy({
     }
   }
 
-  if (state === 'expired' || Date.now() >= expiresAt) return null
+  if (Date.now() >= expiresAt) return null
   return (
     <div className="flex min-w-0 flex-col items-start gap-2">
       <Button
@@ -239,6 +224,54 @@ function ViewerInviteLinkCard({
   }, [])
 
   const payload = createInvite.data
+  const [retired, setRetired] = useState<typeof payload>()
+  const activePayload = useRef<typeof payload>(undefined)
+  const deadline =
+    payload && inviteInstant.safeParse(payload.expiresAt).success
+      ? Date.parse(payload.expiresAt)
+      : Number.NaN
+
+  useLayoutEffect(() => {
+    activePayload.current = payload
+    let timer: number | undefined
+    function retire() {
+      activePayload.current = undefined
+      copySeqRef.current++
+      linkActionInFlightRef.current = false
+    }
+    function check() {
+      if (timer !== undefined) window.clearTimeout(timer)
+      if (!payload || !Number.isFinite(deadline) || activePayload.current !== payload) return
+      const remaining = deadline - Date.now()
+      if (remaining > 0) {
+        timer = window.setTimeout(check, Math.min(remaining, 2_147_483_647))
+      } else {
+        retire()
+        setRetired(payload)
+        setPendingAction(null)
+        setCopyFeedback(null)
+      }
+    }
+    setPendingAction(null)
+    setCopyFeedback(null)
+    check()
+    document.addEventListener('visibilitychange', check)
+    return () => {
+      retire()
+      if (timer !== undefined) window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange', check)
+    }
+  }, [payload, deadline])
+
+  function canUseLink() {
+    return Boolean(
+      payload &&
+        activePayload.current === payload &&
+        (!Number.isFinite(deadline) || Date.now() < deadline),
+    )
+  }
+
+  const expired = Boolean(payload && (retired === payload || Date.now() >= deadline))
   const webLink = payload && origin ? `${origin}/invite/${payload.token}` : ''
   const appLink = payload ? `homemind://crush/join?token=${encodeURIComponent(payload.token)}` : ''
   const webSharePayload = { url: webLink }
@@ -255,7 +288,7 @@ function ViewerInviteLinkCard({
   const roleReady = Boolean(role)
 
   async function copy(value: string, kind: 'web' | 'app') {
-    if (!value || linkActionInFlightRef.current) return
+    if (!canUseLink() || !value || linkActionInFlightRef.current) return
     linkActionInFlightRef.current = true
     const seq = ++copySeqRef.current
     setPendingAction(kind)
@@ -268,14 +301,14 @@ function ViewerInviteLinkCard({
         throw new Error('clipboard_unavailable')
       }
       await navigator.clipboard.writeText(value)
-      if (!mountedRef.current || copySeqRef.current !== seq) return
+      if (!canUseLink() || !mountedRef.current || copySeqRef.current !== seq) return
       setCopyFeedback({ kind, status: 'copied' })
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current)
       }
       copyTimerRef.current = window.setTimeout(() => {
         copyTimerRef.current = null
-        if (!mountedRef.current || copySeqRef.current !== seq) return
+        if (!canUseLink() || !mountedRef.current || copySeqRef.current !== seq) return
         setCopyFeedback((current) =>
           current?.status === 'copied' && current.kind === kind ? null : current,
         )
@@ -286,7 +319,7 @@ function ViewerInviteLinkCard({
         format: kind === 'web' ? 'web_link' : 'deep_link',
       })
     } catch {
-      if (!mountedRef.current || copySeqRef.current !== seq) return
+      if (!canUseLink() || !mountedRef.current || copySeqRef.current !== seq) return
       setCopyFeedback({ kind, status: 'failed' })
       const input = kind === 'web' ? webInputRef.current : appInputRef.current
       input?.focus()
@@ -302,7 +335,7 @@ function ViewerInviteLinkCard({
   }
 
   async function shareWebLink() {
-    if (!webLink || linkActionInFlightRef.current) return
+    if (!canUseLink() || !webLink || linkActionInFlightRef.current) return
     if (
       getInviteShareAction(navigator.share, webLink) === 'copy' ||
       navigator.canShare?.(webSharePayload) === false
@@ -320,11 +353,13 @@ function ViewerInviteLinkCard({
     } catch (reason) {
       outcome = classifyInviteShareResult({ status: 'rejected', reason })
     } finally {
-      linkActionInFlightRef.current = false
-      if (mountedRef.current) setPendingAction(null)
+      if (canUseLink()) {
+        linkActionInFlightRef.current = false
+        if (mountedRef.current) setPendingAction(null)
+      }
     }
 
-    if (!mountedRef.current) return
+    if (!canUseLink() || !mountedRef.current) return
     if (outcome === 'copy') {
       await copy(webLink, 'web')
     } else if (outcome === 'shared') {
@@ -429,10 +464,12 @@ function ViewerInviteLinkCard({
       )
     }
 
-    if (!payload) {
+    if (!payload || expired) {
       return (
         <div className="flex min-w-0 flex-col gap-3">
-          <p className="text-sm text-muted">{t('invite.keep_note')}</p>
+          <p className="text-sm text-muted" role={expired ? 'status' : undefined}>
+            {t(expired ? 'invite.expired_title' : 'invite.keep_note')}
+          </p>
           <Button
             aria-busy={createInvite.isPending || undefined}
             className={targetClass || undefined}
@@ -463,10 +500,10 @@ function ViewerInviteLinkCard({
       )
     }
 
-    const expiry =
-      origin && inviteInstant.safeParse(payload.expiresAt).success
-        ? new Date(payload.expiresAt)
-        : null
+    const expiry = origin && Number.isFinite(deadline) ? new Date(deadline) : null
+    function guardOpen(event: React.MouseEvent<HTMLAnchorElement>) {
+      if (!canUseLink()) event.preventDefault()
+    }
 
     const appLinkField = (
       <div className="flex min-w-0 flex-col gap-2">
@@ -511,6 +548,8 @@ function ViewerInviteLinkCard({
       <a
         className={`focus-ring inline-flex items-center gap-1.5 rounded-full border ${openLinkBorder} bg-surface px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-surface-secondary ${targetClass}`}
         href={webLink}
+        onAuxClick={guardOpen}
+        onClick={guardOpen}
         rel="noreferrer"
         target="_blank"
       >
@@ -523,6 +562,8 @@ function ViewerInviteLinkCard({
       <a
         className={`focus-ring inline-flex items-center gap-1.5 rounded-full border ${openLinkBorder} bg-surface px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-surface-secondary ${targetClass}`}
         href={appLink}
+        onAuxClick={guardOpen}
+        onClick={guardOpen}
       >
         <Icon name="Link" size="sm" />
         <span>{t('invite.open_app_link')}</span>
