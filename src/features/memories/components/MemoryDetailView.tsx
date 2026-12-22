@@ -440,7 +440,10 @@ export function MemoryDetailView({
   const remove = useDeleteMemory()
   const [editOpen, setEditOpen] = useState(false)
   const [editRevision, setEditRevision] = useState<MemoryEditRevision | null>(null)
-  const [editScopeKey, setEditScopeKey] = useState<string | null>(null)
+  const [editOpening, setEditOpening] = useState<{
+    scopeKey: string
+    revision: MemoryEditRevision
+  } | null>(null)
   const [editDivergences, setEditDivergences] = useState<MemoryEditDivergence[]>([])
   const [editRowMissing, setEditRowMissing] = useState(false)
   const [conflictReloadFailed, setConflictReloadFailed] = useState(false)
@@ -507,7 +510,7 @@ export function MemoryDetailView({
     editSessionRef.current += 1
     setEditOpen(false)
     setEditRevision(null)
-    setEditScopeKey(null)
+    setEditOpening(null)
     setEditDivergences([])
     setEditRowMissing(false)
     setConflictReloadFailed(false)
@@ -663,9 +666,10 @@ export function MemoryDetailView({
     setConflictReloadFailed(false)
     setEditDivergences([])
     setEditRowMissing(false)
-    setEditScopeKey(viewerScopeKey)
-    form.reset(savedFormValues(memory))
-    setEditRevision(revisionFromMemory(memory))
+    const revision = revisionFromMemory(memory)
+    setEditOpening({ scopeKey: viewerScopeKey, revision })
+    form.reset(savedFormValues(revision))
+    setEditRevision(revision)
     setEditOpen(true)
   }
 
@@ -675,7 +679,7 @@ export function MemoryDetailView({
       editSessionRef.current += 1
       setEditOpen(false)
       setEditRevision(null)
-      setEditScopeKey(null)
+      setEditOpening(null)
       setEditDivergences([])
       setEditRowMissing(false)
       setConflictReloadFailed(false)
@@ -690,7 +694,7 @@ export function MemoryDetailView({
     editSessionRef.current += 1
     setEditOpen(false)
     setEditRevision(null)
-    setEditScopeKey(null)
+    setEditOpening(null)
     setEditDivergences([])
     setEditRowMissing(false)
     setConflictReloadFailed(false)
@@ -799,11 +803,12 @@ export function MemoryDetailView({
     const divergencePending = editDivergences.length > 0
     const editLocked = update.isPending || conflictReloading || divergencePending
     const fieldsDisabled = editLocked && !rowMissing
+    const editSession = editSessionRef.current
     const showConflict = update.isError && isMemoryUpdateConflict(update.error)
 
     return (
       <Modal.Backdrop
-        isOpen={editOpen && editScopeKey === viewerScopeKey}
+        isOpen={editOpen && editOpening?.scopeKey === viewerScopeKey}
         onOpenChange={handleEditOpenChange}
       >
         <Modal.Container>
@@ -977,6 +982,32 @@ export function MemoryDetailView({
                   </Alert>
                 ) : null}
                 <div className="flex flex-wrap justify-end gap-2 pt-2">
+                  <Button
+                    className="min-h-11"
+                    isDisabled={editLocked || rowMissing || showConflict || !canDelete}
+                    onPress={() => {
+                      if (
+                        !editOpening ||
+                        editLocked ||
+                        rowMissing ||
+                        showConflict ||
+                        !canDelete ||
+                        !mountedRef.current ||
+                        editSessionRef.current !== editSession ||
+                        currentViewerScopeKeyRef.current !== editOpening.scopeKey ||
+                        currentMemoryRef.current?.userId !== userId ||
+                        currentMemoryRef.current?.id !== memoryId
+                      ) {
+                        return
+                      }
+                      form.reset(savedFormValues(editOpening.revision))
+                      setEditRevision(editOpening.revision)
+                    }}
+                    type="button"
+                    variant="tertiary"
+                  >
+                    {t('memories.restore_edit')}
+                  </Button>
                   <Button
                     className="min-h-11"
                     isDisabled={update.isPending || conflictReloading}
