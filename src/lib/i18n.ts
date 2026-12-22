@@ -477,6 +477,7 @@ const vi = {
   'memories.single_photo_notice': 'Mỗi lần chỉ lưu một ảnh. Mình dùng ảnh đầu tiên bạn chọn.',
   'memories.single_photo_rule':
     'Mỗi lần lưu một ảnh tĩnh. Ảnh chỉ được báo đã lưu khi bản ghi kỷ niệm trỏ tới ảnh đã tải thành công.',
+  'memories.save_offline_hint': 'Bạn đang ngoại tuyến. Giữ tab này mở, rồi kết nối lại và bấm lưu.',
   'memories.save_memory': 'Lưu kỷ niệm',
   'memories.saving_memory': 'Đang lưu…',
   'memories.created_success': 'Đã lưu kỷ niệm.',
