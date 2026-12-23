@@ -1,10 +1,35 @@
 import type { InfiniteData } from '@tanstack/react-query'
+import { z } from 'zod'
 import {
   acceptMediaRetry,
   type MemoryMediaRetryRequest,
   mergeRefreshedMemoryMedia,
 } from '@/features/memories/media.logic'
 import type { Memory, MemoryRow } from '@/features/memories/types'
+import { todayIsoDate } from '@/lib/format'
+
+const eventDay = z.iso.date()
+const savedInstant = z.iso.datetime({ offset: true })
+
+export function groupLoadedMemoryMonths(memories: readonly Memory[]): [string, Memory[]][] {
+  const months = new Map<string, Memory[]>()
+  for (const memory of memories) {
+    let month = ''
+    if (memory.memoryDate !== null) {
+      if (eventDay.safeParse(memory.memoryDate).success && !memory.memoryDate.startsWith('0000')) {
+        month = memory.memoryDate.slice(0, 7)
+      }
+    } else if (savedInstant.safeParse(memory.createdAt).success) {
+      const date = new Date(memory.createdAt)
+      const year = date.getFullYear()
+      if (year >= 1 && year <= 9999) month = todayIsoDate(date).slice(0, -3).padStart(7, '0')
+    }
+    const existing = months.get(month)
+    if (existing) existing.push(memory)
+    else months.set(month, [memory])
+  }
+  return [...months].sort(([a], [b]) => b.localeCompare(a))
+}
 
 export type MemoriesListPage = {
   items: Memory[]
