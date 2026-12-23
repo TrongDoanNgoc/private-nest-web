@@ -49,6 +49,15 @@ const PREVIEW_IMAGE_TRANSITION = {
   ease: [0.22, 1, 0.36, 1] as [number, number, number, number],
 }
 
+function subscribeToConnectivity(notify: () => void) {
+  window.addEventListener('online', notify)
+  window.addEventListener('offline', notify)
+  return () => {
+    window.removeEventListener('online', notify)
+    window.removeEventListener('offline', notify)
+  }
+}
+
 function subscribeReducedMotion(onStoreChange: () => void) {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
     return () => undefined
@@ -205,6 +214,11 @@ export function MemoryCreateView() {
   const [dropNotice, setDropNotice] = useState('')
   const [isSelecting, setIsSelecting] = useState(false)
   const [acceptedPreviewCount, setAcceptedPreviewCount] = useState(0)
+  const browserOffline = useSyncExternalStore(
+    subscribeToConnectivity,
+    () => navigator.onLine === false,
+    () => false,
+  )
   const shouldReduceMotion = useSyncExternalStore(
     subscribeReducedMotion,
     getReducedMotionSnapshot,
@@ -243,6 +257,7 @@ export function MemoryCreateView() {
   }, [create.pendingDraft, form])
 
   async function submit(values: MemoryFormValues) {
+    if (navigator.onLine === false) return
     if (!create.draft) {
       setFormError(t('memories.no_photo_selected'))
       return
@@ -441,7 +456,13 @@ export function MemoryCreateView() {
 
       <form
         className="card-soft flex flex-col gap-5 p-5 sm:p-6"
-        onSubmit={form.handleSubmit(submit)}
+        onSubmit={(event) => {
+          if (navigator.onLine === false) {
+            event.preventDefault()
+            return
+          }
+          return form.handleSubmit(submit)(event)
+        }}
       >
         <div className="grid gap-6 lg:grid-cols-[1fr_1.05fr] lg:items-start">
           <div className="flex min-w-0 flex-col gap-4">
@@ -798,11 +819,16 @@ export function MemoryCreateView() {
             </Alert>
           ) : null}
 
+          {browserOffline && canSave ? (
+            <p className="text-sm text-muted" role="status">
+              {t('memories.save_offline_hint')}
+            </p>
+          ) : null}
           <div className="flex flex-wrap items-center gap-2">
             <Button
               aria-busy={create.isRunning || create.isReconciling || undefined}
               className="min-h-11"
-              isDisabled={!canSave}
+              isDisabled={!canSave || browserOffline}
               isPending={create.isRunning}
               type="submit"
             >
