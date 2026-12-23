@@ -59,6 +59,58 @@ function SectionJump({ id, label }: { id: string; label: string }) {
   )
 }
 
+function RevealedAccountEmail({ email }: { email: string }) {
+  const [state, setState] = useState<'idle' | 'pending' | 'copied' | 'manual'>('idle')
+  const copying = useRef(false)
+
+  async function copyEmail() {
+    if (copying.current) return
+    copying.current = true
+    setState('pending')
+    try {
+      await navigator.clipboard.writeText(email)
+      setState('copied')
+    } catch {
+      setState('manual')
+    } finally {
+      copying.current = false
+    }
+  }
+
+  return (
+    <>
+      <input
+        aria-label={t('account.email_label')}
+        className="focus-ring min-h-11 w-full min-w-0 rounded-xl border border-border bg-surface-secondary/60 px-3 text-sm text-foreground"
+        id="account-email"
+        onClick={(event) => event.currentTarget.select()}
+        onFocus={(event) => event.currentTarget.select()}
+        readOnly
+        value={email}
+      />
+      <Button
+        aria-busy={state === 'pending' || undefined}
+        className="min-h-11 w-fit"
+        isPending={state === 'pending'}
+        onPress={copyEmail}
+        size="sm"
+        type="button"
+        variant="secondary"
+      >
+        <Icon name="Copy" size="sm" />
+        {t('account.copy_email')}
+      </Button>
+      <span aria-live="polite" className="text-xs text-muted">
+        {state === 'copied'
+          ? t('common.copied')
+          : state === 'manual'
+            ? t('account.copy_email_manual')
+            : null}
+      </span>
+    </>
+  )
+}
+
 function AccountEmail({ email }: { email: string }) {
   const [visible, setVisible] = useState(false)
 
@@ -83,12 +135,16 @@ function AccountEmail({ email }: { email: string }) {
           </Button>
         ) : null}
       </div>
-      <span
-        className="min-w-0 rounded-xl border border-border bg-surface-secondary/60 px-3 py-2 text-sm text-foreground [overflow-wrap:anywhere]"
-        id="account-email"
-      >
-        {email && !visible ? t('account.email_hidden') : email || '—'}
-      </span>
+      {visible && email ? (
+        <RevealedAccountEmail email={email} />
+      ) : (
+        <span
+          className="min-w-0 rounded-xl border border-border bg-surface-secondary/60 px-3 py-2 text-sm text-foreground [overflow-wrap:anywhere]"
+          id="account-email"
+        >
+          {email ? t('account.email_hidden') : '—'}
+        </span>
+      )}
     </div>
   )
 }
@@ -135,6 +191,7 @@ function AccountForViewer({ userId, email }: ReturnType<typeof useCurrentUser>) 
   })
 
   const accountEmail = profile.data?.email ?? email ?? ''
+  const displayEmail = savedName === undefined ? (email ?? '') : accountEmail
   const profileName = profile.data?.fullName?.trim() ?? ''
   function nameWithoutEmail(name: string) {
     return [accountEmail, email].some(
@@ -252,7 +309,7 @@ function AccountForViewer({ userId, email }: ReturnType<typeof useCurrentUser>) 
             </div>
           </div>
 
-          <AccountEmail email={accountEmail} key={`${userId}:${accountEmail}`} />
+          <AccountEmail email={displayEmail} key={`${userId}:${displayEmail}`} />
 
           <form
             aria-busy={updateName.isPending || undefined}
