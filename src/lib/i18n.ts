@@ -447,6 +447,7 @@ const vi = {
   'memories.detail_title': 'Chi tiết kỷ niệm',
   'memories.copy_text': 'Sao chép nội dung',
   'memories.copy_text_manual': 'Chưa sao chép được. Bạn có thể chọn và sao chép nội dung bên dưới.',
+  'memories.restore_edit': 'Khôi phục bản lúc mở',
   'memories.edit_title': 'Sửa kỷ niệm',
   'memories.delete_title': 'Xoá kỷ niệm?',
   'memories.delete_body': 'Ảnh và nội dung sẽ biến mất với cả hai người. Không hoàn tác được.',
