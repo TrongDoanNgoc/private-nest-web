@@ -60,6 +60,8 @@ export function AppHeader() {
 
   function handleSignOut() {
     if (signOutInFlightRef.current || signOut.isPending) return
+    if (!window.confirm(t('common.confirm_logout'))) return
+    setOpenPath(null)
     signOutInFlightRef.current = true
     signOut.mutate(undefined, {
       onSettled: () => {
@@ -270,10 +272,7 @@ export function AppHeader() {
               fullWidth
               isDisabled={signOut.isPending}
               isPending={signOut.isPending}
-              onPress={() => {
-                setOpenPath(null)
-                handleSignOut()
-              }}
+              onPress={handleSignOut}
               size="sm"
               variant="ghost"
             >

@@ -15,6 +15,7 @@ const vi = {
   'common.account': 'Tài khoản',
   'common.login': 'Đăng nhập',
   'common.logout': 'Đăng xuất',
+  'common.confirm_logout': 'Bạn muốn đăng xuất khỏi Private Nest?',
   'common.register': 'Tạo tài khoản',
   'common.copy': 'Sao chép',
   'common.copied': 'Đã sao chép',
