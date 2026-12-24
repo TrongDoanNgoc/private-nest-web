@@ -434,6 +434,7 @@ const vi = {
   'memories.offline_album': 'Bạn đang ngoại tuyến. Kết nối lại để tải album kỷ niệm.',
   'memories.empty_body': 'Chọn một ảnh để lưu khoảnh khắc đầu tiên.',
   'memories.refresh': 'Làm mới album',
+  'memories.compact_layout': 'Danh sách thu gọn',
   'memories.album_month': 'Tháng {month}/{year}',
   'memories.album_undated': 'Chưa rõ tháng',
   'memories.loaded_count': 'Đã tải {count} kỷ niệm',
