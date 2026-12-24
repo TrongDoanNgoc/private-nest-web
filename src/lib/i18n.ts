@@ -490,6 +490,7 @@ const vi = {
   'memories.created_success': 'Đã lưu kỷ niệm.',
   'memories.updated_success': 'Đã cập nhật kỷ niệm.',
   'memories.deleted_success': 'Đã xoá kỷ niệm.',
+  'memories.offline_detail': 'Kết nối lại để tải kỷ niệm này.',
   'memories.not_found_title': 'Không tìm thấy kỷ niệm',
   'memories.not_found_body': 'Kỷ niệm này không còn hoặc bạn không có quyền xem.',
   'memories.back_to_list': 'Về danh sách',

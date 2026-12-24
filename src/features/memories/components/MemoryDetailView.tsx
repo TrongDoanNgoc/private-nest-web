@@ -74,6 +74,15 @@ const VIEWER_IMAGE_TRANSITION = {
   ease: [0.22, 1, 0.36, 1] as [number, number, number, number],
 }
 
+function subscribeToConnectivity(notify: () => void) {
+  window.addEventListener('online', notify)
+  window.addEventListener('offline', notify)
+  return () => {
+    window.removeEventListener('online', notify)
+    window.removeEventListener('offline', notify)
+  }
+}
+
 function subscribeReducedMotion(onStoreChange: () => void) {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
     return () => undefined
@@ -437,6 +446,11 @@ export function MemoryDetailView({
   const { userId } = useCurrentUser()
   const relationship = useRelationship(userId)
   const memoryQuery = useMemory(memoryId)
+  const browserOffline = useSyncExternalStore(
+    subscribeToConnectivity,
+    () => navigator.onLine === false,
+    () => false,
+  )
   const update = useUpdateMemory()
   const remove = useDeleteMemory()
   const editShortcutHintId = useId()
@@ -470,6 +484,15 @@ export function MemoryDetailView({
 
   const backHref = resolveBackHref(searchParams.get('filter') ?? initialFilter)
   const memory = memoryQuery.data
+  const waitingForConnection =
+    memoryQuery.isEnabled && (browserOffline || memoryQuery.fetchStatus === 'paused')
+  const confirmedMissing =
+    memoryQuery.isEnabled &&
+    !waitingForConnection &&
+    memoryQuery.fetchStatus === 'idle' &&
+    memoryQuery.isSuccess &&
+    !memoryQuery.isPlaceholderData &&
+    memory === null
   const isOwn = memory?.userId === userId
   const viewerScopeKey = `${userId}:${memoryId}`
   const canDelete = Boolean(userId && isOwn && memory?.id === memoryId)
@@ -522,8 +545,8 @@ export function MemoryDetailView({
   }, [viewerScopeKey])
 
   useEffect(() => {
-    if (editOpen && !memory) setEditRowMissing(true)
-  }, [editOpen, memory])
+    if (editOpen && confirmedMissing) setEditRowMissing(true)
+  }, [editOpen, confirmedMissing])
 
   useEffect(() => {
     if (fullImageOpen && mediaState.kind !== 'ready') {
@@ -531,19 +554,8 @@ export function MemoryDetailView({
     }
   }, [fullImageOpen, mediaState.kind])
 
-  if (memoryQuery.isLoading) return <StatePanel status="loading" />
-
-  if (memoryQuery.isError && !memory) {
-    return (
-      <StatePanel
-        description={t('errors.generic_body')}
-        onRetry={() => void memoryQuery.refetch()}
-        status="error"
-      />
-    )
-  }
-
   if (!memory) {
+    if (!waitingForConnection && memoryQuery.isFetching) return <StatePanel status="loading" />
     return (
       <>
         <StatePanel
@@ -558,11 +570,28 @@ export function MemoryDetailView({
               {t('memories.back_to_list')}
             </Button>
           }
-          description={t('memories.not_found_body')}
+          description={
+            waitingForConnection
+              ? t('memories.offline_detail')
+              : confirmedMissing
+                ? t('memories.not_found_body')
+                : t('errors.generic_body')
+          }
+          onRetry={
+            memoryQuery.isEnabled && !waitingForConnection && !confirmedMissing
+              ? () => void memoryQuery.refetch()
+              : undefined
+          }
           status="error"
-          title={t('memories.not_found_title')}
+          title={
+            waitingForConnection
+              ? t('nav.offline')
+              : confirmedMissing
+                ? t('memories.not_found_title')
+                : undefined
+          }
         />
-        {renderEditDialog()}
+        {confirmedMissing ? renderEditDialog() : null}
       </>
     )
   }
