@@ -33,10 +33,23 @@ import {
   useMemories,
   useScopedAlbumExistence,
 } from '@/features/memories/hooks/useMemories'
+import type { Memory } from '@/features/memories/types'
 import { t } from '@/lib/i18n'
 import { getVerifiedMediaViewer } from '@/lib/media'
 
 type Filter = 'all' | 'mine' | 'partner'
+type MediaFilter = 'all' | 'photo' | 'video' | 'text'
+
+function matchesMedia(memory: Memory, filter: MediaFilter) {
+  if (filter === 'all') return true
+  const paths = [memory.videoPath, memory.photoPath, memory.posterPath]
+  if (paths.some((path) => path !== null && (typeof path !== 'string' || !path.trim()))) {
+    return false
+  }
+  return memory.media.kind === 'none'
+    ? filter === 'text' && paths.every((path) => path === null)
+    : memory.media.media === filter
+}
 
 function searchText(value: string) {
   return value
@@ -158,8 +171,9 @@ export function MemoriesView({ initialFilter }: { initialFilter?: string }) {
     relationship.data?.id,
     relationship.isPlaceholderData,
   ])
-  const [search, setSearch] = useState({ scope: searchScope, value: '' })
-  if (search.scope !== searchScope) setSearch({ scope: searchScope, value: '' })
+  const emptySearch = { scope: searchScope, value: '', media: 'all' as MediaFilter }
+  const [search, setSearch] = useState(emptySearch)
+  if (search.scope !== searchScope) setSearch(emptySearch)
 
   const eligible =
     shell.kind === 'album' && memories.isEnabled && hasLoadedPages
@@ -177,18 +191,22 @@ export function MemoriesView({ initialFilter }: { initialFilter?: string }) {
   const canSearch = eligible.length > 0
   const query = canSearch && search.scope === searchScope ? search.value : ''
   const needle = searchText(query)
-  const results = needle
+  const media = search.scope === searchScope ? search.media : 'all'
+  const filtering = Boolean(needle) || media !== 'all'
+  const results = filtering
     ? eligible.filter(
-        ({ title, caption }) =>
-          searchText(title).includes(needle) ||
-          (caption !== null && searchText(caption).includes(needle)),
+        (memory) =>
+          matchesMedia(memory, media) &&
+          (!needle ||
+            searchText(memory.title).includes(needle) ||
+            (memory.caption !== null && searchText(memory.caption).includes(needle))),
       )
     : visible
-  const groupByMonth = Boolean(needle) || (canSearch && eligible.length === visible.length)
+  const groupByMonth = filtering || (canSearch && eligible.length === visible.length)
   const monthGroups: [string, typeof results][] = groupByMonth
     ? groupLoadedMemoryMonths(results)
     : [['', results]]
-  const randomPool = needle ? results : eligible
+  const randomPool = filtering ? results : eligible
 
   function openRandomMemory() {
     if (
@@ -454,7 +472,7 @@ export function MemoriesView({ initialFilter }: { initialFilter?: string }) {
                   autoComplete="off"
                   className="focus-ring min-h-11 min-w-0 flex-1"
                   id={searchId}
-                  onChange={(event) => setSearch({ scope: searchScope, value: event.target.value })}
+                  onChange={(event) => setSearch({ ...search, value: event.target.value })}
                   ref={searchRef}
                   type="search"
                   value={query}
@@ -463,7 +481,7 @@ export function MemoriesView({ initialFilter }: { initialFilter?: string }) {
                   <Button
                     className="focus-ring min-h-11"
                     onPress={() => {
-                      setSearch({ scope: searchScope, value: '' })
+                      setSearch({ ...search, value: '' })
                       searchRef.current?.focus()
                     }}
                     size="sm"
@@ -474,12 +492,30 @@ export function MemoriesView({ initialFilter }: { initialFilter?: string }) {
                   </Button>
                 ) : null}
               </div>
+              <label className="flex flex-wrap items-center gap-2 text-sm font-medium">
+                {t('memories.media_filter')}
+                <select
+                  className="focus-ring min-h-11 rounded-field border border-field-border bg-field px-3 text-field-foreground"
+                  onChange={(event) => {
+                    const next = event.target.value
+                    if (next === 'all' || next === 'photo' || next === 'video' || next === 'text') {
+                      setSearch({ ...search, media: next })
+                    }
+                  }}
+                  value={media}
+                >
+                  <option value="all">{t('memories.filter_all')}</option>
+                  <option value="photo">{t('memories.media_photo')}</option>
+                  <option value="video">{t('memories.video_label')}</option>
+                  <option value="text">{t('memories.media_text')}</option>
+                </select>
+              </label>
             </div>
           ) : null}
           {visible.length > 0 ? (
             <div className="flex flex-wrap items-center justify-between gap-2">
               <output className="text-sm text-muted">
-                {needle
+                {filtering
                   ? results.length
                     ? t('memories.search_count', { count: results.length })
                     : t('memories.search_empty')
