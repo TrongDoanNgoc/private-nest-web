@@ -389,6 +389,14 @@ export function MemoryCreateView() {
     create.hasRecoverySnapshot ||
     Boolean(create.pendingDraft) ||
     form.formState.isSubmitting
+  const needsLocalPhoto =
+    create.pendingDraft?.userId === userId &&
+    create.pendingDraft.path === null &&
+    draft?.memoryId === create.pendingDraft.memoryId &&
+    !draft.file &&
+    !draft.path &&
+    !create.saved &&
+    create.canReplace
   const canSave = formActions.canSave
   const canCheckSaveStatus = formActions.canCheckSaveStatus || create.isCheckingStatus
   const isRetryState =
@@ -536,7 +544,9 @@ export function MemoryCreateView() {
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-sm font-semibold text-foreground">
-                {draft ? t('memories.selected_photo') : t('memories.photo_section_label')}
+                {draft && !needsLocalPhoto
+                  ? t('memories.selected_photo')
+                  : t('memories.photo_section_label')}
               </h2>
               <span
                 aria-live="polite"
@@ -565,7 +575,11 @@ export function MemoryCreateView() {
                   <div className="flex aspect-4/3 w-full flex-col items-center justify-center gap-2 rounded-xl border border-border bg-surface px-4 text-center text-sm text-muted">
                     <Icon name="Image" size="lg" />
                     <span>
-                      {draft.path ? t('memories.resumed_photo') : t('memories.no_photo_selected')}
+                      {draft.path
+                        ? t('memories.resumed_photo')
+                        : needsLocalPhoto
+                          ? t('memories.restore_local_photo')
+                          : t('memories.no_photo_selected')}
                     </span>
                   </div>
                 )}
@@ -594,7 +608,11 @@ export function MemoryCreateView() {
                     variant="secondary"
                   >
                     <Icon name="Camera" size="sm" />
-                    {isSelecting ? t('memories.validating_photo') : t('memories.choose_another')}
+                    {isSelecting
+                      ? t('memories.validating_photo')
+                      : needsLocalPhoto
+                        ? t('memories.choose_photos')
+                        : t('memories.choose_another')}
                   </Button>
                   <Button
                     className="min-h-11"

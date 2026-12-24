@@ -509,6 +509,8 @@ const vi = {
     'Ảnh sau khi chuyển đổi vượt quá 20 MB. Bạn chọn ảnh nhỏ hơn nhé.',
   'memories.pending_intent':
     'Có một lần lưu trước chưa hoàn tất. Mình giữ nguyên mã kỷ niệm để thử lại, tránh tạo trùng.',
+  'memories.restore_local_photo':
+    'Đã khôi phục nội dung bản nháp. Để thêm ảnh, hãy chọn lại ảnh từ thiết bị.',
   'memories.resumed_photo': 'Ảnh đã tải lên trước đó',
   'memories.uploaded_photo': 'Ảnh đã tải lên',
   'memories.prepared_photo_size': 'Dung lượng ảnh đã chuẩn bị: {bytes} byte',
