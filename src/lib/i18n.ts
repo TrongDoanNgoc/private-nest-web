@@ -471,6 +471,7 @@ const vi = {
   'memories.paste_photo_hint': 'Nhấn Tab đến nút chọn hoặc đổi ảnh, rồi dán bằng Ctrl+V hoặc ⌘V.',
   'memories.drop_hint': 'Kéo một ảnh vào đây hoặc bấm để chọn',
   'memories.choose_photos': 'Chọn ảnh',
+  'memories.take_photo': 'Chụp ảnh',
   'memories.choose_another': 'Chọn ảnh khác',
   'memories.upload_failed': 'Ảnh này chưa tải lên được',
   'memories.unsupported_photo': 'Bạn chọn ảnh JPG, PNG, WebP, HEIC hoặc HEIF nhé.',
