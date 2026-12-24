@@ -10,6 +10,7 @@ import {
   type CSSProperties,
   type ReactNode,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -438,6 +439,7 @@ export function MemoryDetailView({
   const memoryQuery = useMemory(memoryId)
   const update = useUpdateMemory()
   const remove = useDeleteMemory()
+  const editShortcutHintId = useId()
   const [editOpen, setEditOpen] = useState(false)
   const [editRevision, setEditRevision] = useState<MemoryEditRevision | null>(null)
   const [editOpening, setEditOpening] = useState<{
@@ -805,6 +807,14 @@ export function MemoryDetailView({
     const fieldsDisabled = editLocked && !rowMissing
     const editSession = editSessionRef.current
     const showConflict = update.isError && isMemoryUpdateConflict(update.error)
+    const isCurrentEditor = () =>
+      editOpen &&
+      canDelete &&
+      mountedRef.current &&
+      editSessionRef.current === editSession &&
+      editOpening?.scopeKey === currentViewerScopeKeyRef.current &&
+      currentMemoryRef.current?.userId === userId &&
+      currentMemoryRef.current?.id === memoryId
 
     return (
       <Modal.Backdrop
@@ -821,9 +831,37 @@ export function MemoryDetailView({
             </Modal.Header>
             <Modal.Body>
               <form
+                aria-keyshortcuts="Control+Enter Meta+Enter"
                 className="flex flex-col gap-4"
+                onKeyDown={(event) => {
+                  const field = event.target
+                  if (
+                    event.defaultPrevented ||
+                    event.key !== 'Enter' ||
+                    event.ctrlKey === event.metaKey ||
+                    event.altKey ||
+                    event.shiftKey ||
+                    event.repeat ||
+                    event.nativeEvent.isComposing ||
+                    event.nativeEvent.keyCode === 229 ||
+                    !(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) ||
+                    field.form !== event.currentTarget ||
+                    field.disabled ||
+                    field.readOnly ||
+                    editLocked ||
+                    rowMissing ||
+                    showConflict ||
+                    !editRevision ||
+                    !isCurrentEditor()
+                  ) {
+                    return
+                  }
+                  event.preventDefault()
+                  event.currentTarget.requestSubmit()
+                }}
                 onSubmit={form.handleSubmit((values) => {
                   if (
+                    !isCurrentEditor() ||
                     update.isPending ||
                     conflictReloading ||
                     rowMissing ||
@@ -1018,6 +1056,7 @@ export function MemoryDetailView({
                   </Button>
                   <Button
                     aria-busy={editLocked || undefined}
+                    aria-describedby={editShortcutHintId}
                     className="min-h-11"
                     isDisabled={editLocked || rowMissing}
                     isPending={update.isPending}
@@ -1026,6 +1065,12 @@ export function MemoryDetailView({
                     {update.isPending ? <Spinner color="current" size="sm" /> : null}
                     {update.isPending ? t('common.saving') : t('common.save')}
                   </Button>
+                  <kbd
+                    className="hidden self-center text-xs text-muted md:inline"
+                    id={editShortcutHintId}
+                  >
+                    Ctrl+Enter / ⌘+Enter
+                  </kbd>
                 </div>
               </form>
             </Modal.Body>
