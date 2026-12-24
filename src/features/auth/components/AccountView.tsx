@@ -166,6 +166,7 @@ function AccountForViewer({ userId, email }: ReturnType<typeof useCurrentUser>) 
 
   function handleSignOut() {
     if (signOutInFlightRef.current || signOut.isPending) return
+    if (!window.confirm(t('common.confirm_logout'))) return
     signOutInFlightRef.current = true
     signOut.mutate(undefined, {
       onSettled: () => {
