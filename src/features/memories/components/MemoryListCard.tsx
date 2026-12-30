@@ -20,6 +20,7 @@ import { formatDate } from '@/lib/format'
 import { t } from '@/lib/i18n'
 
 type MemoryListCardProps = {
+  compact?: boolean
   memory: Memory
   currentUserId: string
   partnerId: string | null
@@ -50,7 +51,13 @@ function previewRetryLabel(media: MemoryMediaKind, isRetrying: boolean): string 
   return isRetrying ? t('common.loading') : t('common.retry')
 }
 
-export function MemoryListCard({ memory, currentUserId, partnerId, href }: MemoryListCardProps) {
+export function MemoryListCard({
+  compact = false,
+  memory,
+  currentUserId,
+  partnerId,
+  href,
+}: MemoryListCardProps) {
   const retryMemoryMedia = useRetryMemoryMedia()
   const [previewFailure, setPreviewFailure] = useState<MemoryPreviewLoadFailure | null>(null)
   const [retryVersion, setRetryVersion] = useState(0)
@@ -152,9 +159,11 @@ export function MemoryListCard({ memory, currentUserId, partnerId, href }: Memor
         className="focus-ring group block min-w-0 rounded-3xl"
         href={href}
       >
-        <Card className="h-full gap-0 overflow-hidden p-0 transition-transform duration-200 motion-safe:group-hover:-translate-y-0.5">
+        <Card
+          className={`h-full gap-0 overflow-hidden p-0 transition-transform duration-200 motion-safe:group-hover:-translate-y-0.5 ${compact ? 'flex-row' : ''}`}
+        >
           <div
-            className="relative aspect-4/3 w-full overflow-hidden bg-surface-secondary"
+            className={`relative overflow-hidden bg-surface-secondary ${compact ? 'size-24 shrink-0 self-center [&_[role=img]>p]:sr-only' : 'aspect-4/3 w-full'}`}
             onLoadCapture={(event) => {
               if (
                 photoKey &&
@@ -204,12 +213,14 @@ export function MemoryListCard({ memory, currentUserId, partnerId, href }: Memor
               </span>
             ) : null}
           </div>
-          <div className="flex min-w-0 flex-1 flex-col gap-2 p-4">
+          <div className={`flex min-w-0 flex-1 flex-col ${compact ? 'gap-1 p-2.5' : 'gap-2 p-4'}`}>
             <h3 className="line-clamp-2 text-base font-semibold text-foreground [overflow-wrap:anywhere]">
               {memory.title}
             </h3>
             {memory.caption ? (
-              <p className="line-clamp-2 text-sm text-muted">{memory.caption}</p>
+              <p className={`text-sm text-muted ${compact ? 'line-clamp-1' : 'line-clamp-2'}`}>
+                {memory.caption}
+              </p>
             ) : null}
             <div className="mt-auto flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 pt-1 text-xs text-muted">
               <span className="inline-flex items-center gap-1">

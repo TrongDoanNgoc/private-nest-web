@@ -84,6 +84,7 @@ function memoryHref(id: string, filter: Filter): string {
 }
 
 export function MemoriesView({ initialFilter }: { initialFilter?: string }) {
+  const [compact, setCompact] = useState(false)
   const selectedFilterRef = useRef<HTMLButtonElement>(null)
   const router = useRouter()
   const searchParams = useSearchParams()
@@ -521,6 +522,15 @@ export function MemoriesView({ initialFilter }: { initialFilter?: string }) {
                     : t('memories.search_empty')
                   : t('memories.loaded_count', { count: visible.length })}
               </output>
+              <Button
+                aria-pressed={compact}
+                className="focus-ring min-h-11"
+                onPress={() => setCompact((current) => !current)}
+                size="sm"
+                variant={compact ? 'primary' : 'secondary'}
+              >
+                {t('memories.compact_layout')}
+              </Button>
               {randomPool.length > 0 ? (
                 <Button
                   className="focus-ring min-h-11"
@@ -533,7 +543,13 @@ export function MemoriesView({ initialFilter }: { initialFilter?: string }) {
               ) : null}
             </div>
           ) : null}
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <div
+            className={
+              compact
+                ? 'grid grid-cols-1 gap-2'
+                : 'grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3'
+            }
+          >
             {monthGroups.flatMap(([month, items]) => [
               ...(groupByMonth
                 ? [
@@ -549,6 +565,7 @@ export function MemoriesView({ initialFilter }: { initialFilter?: string }) {
                 : []),
               ...items.map((memory) => (
                 <MemoryListCard
+                  compact={compact}
                   currentUserId={userId}
                   href={memoryHref(memory.id, filter)}
                   key={memory.id}
