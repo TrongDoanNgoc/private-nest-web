@@ -6,6 +6,7 @@ import { animate } from 'motion/react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import {
+  type ChangeEvent,
   type ClipboardEvent,
   type DragEvent,
   useEffect,
@@ -207,6 +208,7 @@ export function MemoryCreateView() {
     avatarUrl: profile.data?.avatarUrl ?? null,
   })
   const inputRef = useRef<HTMLInputElement>(null)
+  const captureInputRef = useRef<HTMLInputElement>(null)
   const previousUserIdRef = useRef(userId)
   const selectionGate = useRef(createSelectionGate()).current
   const [dragActive, setDragActive] = useState(false)
@@ -412,6 +414,11 @@ export function MemoryCreateView() {
     const date = new Date()
     date.setDate(date.getDate() + offset)
     form.setValue('memoryDate', todayIsoDate(date), { shouldDirty: true, shouldValidate: true })
+  }
+
+  function onPhotoChange(event: ChangeEvent<HTMLInputElement>) {
+    if (!pickerDisabled) void selectFirstFile(event.currentTarget.files)
+    event.currentTarget.value = ''
   }
 
   function onPickerPaste(event: ClipboardEvent<HTMLFieldSetElement>) {
@@ -660,14 +667,34 @@ export function MemoryCreateView() {
               </button>
             )}
 
+            <div className="hidden pointer-coarse:block">
+              <Button
+                className="min-h-11"
+                isDisabled={pickerDisabled}
+                onPress={() => captureInputRef.current?.click()}
+                size="sm"
+                type="button"
+                variant="secondary"
+              >
+                <Icon name="Camera" size="sm" />
+                {t('memories.take_photo')}
+              </Button>
+            </div>
+            <input
+              accept="image/*"
+              capture="environment"
+              className="hidden"
+              disabled={pickerDisabled}
+              key={userId}
+              onChange={onPhotoChange}
+              ref={captureInputRef}
+              type="file"
+            />
             <input
               accept="image/jpeg,image/png,image/webp,image/heic,image/heif"
               className="hidden"
               multiple
-              onChange={(event) => {
-                void selectFirstFile(event.target.files)
-                event.target.value = ''
-              }}
+              onChange={onPhotoChange}
               ref={inputRef}
               type="file"
             />
