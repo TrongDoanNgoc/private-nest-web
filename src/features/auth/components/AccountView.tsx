@@ -222,6 +222,20 @@ function AccountForViewer({ userId, email }: ReturnType<typeof useCurrentUser>) 
     }
   }, [profileForm, savedName, userId])
 
+  useEffect(() => {
+    const lastSaved = savedName ?? previousName.current.name
+    if (lastSaved === undefined || nameDraft === lastSaved) return
+
+    function protectDraft(event: BeforeUnloadEvent) {
+      if (profileForm.getValues('fullName') === lastSaved) return
+      event.preventDefault()
+      event.returnValue = true
+    }
+
+    window.addEventListener('beforeunload', protectDraft)
+    return () => window.removeEventListener('beforeunload', protectDraft)
+  }, [nameDraft, profileForm, savedName])
+
   if (profile.isLoading) return <StatePanel status="loading" />
 
   if (profile.isError) {
