@@ -552,6 +552,8 @@ const vi = {
   'memories.filter_empty_partner_body':
     'Người ấy chưa chia sẻ kỷ niệm nào. Quay lại xem tất cả kỷ niệm nhé.',
   'memories.filter_show_all': 'Về Tất cả',
+  'memories.reading_mode': 'Đọc tập trung',
+  'memories.leave_reading_mode': 'Thoát chế độ đọc',
   'memories.view_full_image': 'Xem toàn ảnh',
   'memories.full_image_title': 'Xem toàn ảnh: {title}',
   'memories.close_full_image': 'Đóng ảnh',

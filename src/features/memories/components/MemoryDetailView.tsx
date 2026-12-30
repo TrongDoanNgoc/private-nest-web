@@ -554,6 +554,30 @@ export function MemoryDetailView({
     }
   }, [fullImageOpen, mediaState.kind])
 
+  const partnerId = relationship.data?.partnerId ?? null
+  const isPartner = Boolean(partnerId && memory?.userId === partnerId)
+  const confirmedViewer = Boolean(
+    userId &&
+      memoryId === memory?.id &&
+      memoryQuery.isEnabled &&
+      memoryQuery.isSuccess &&
+      !memoryQuery.isPlaceholderData &&
+      (isOwn ||
+        (isPartner &&
+          relationship.isEnabled &&
+          relationship.isSuccess &&
+          !relationship.isPlaceholderData &&
+          relationship.data?.userId === userId)),
+  )
+  const readingScope = confirmedViewer
+    ? JSON.stringify([viewerScopeKey, memory?.userId, relationship.data?.id ?? null])
+    : null
+  const [readingTarget, setReadingTarget] = useState<string | null>(null)
+  const reading = readingScope !== null && readingTarget === readingScope
+  useLayoutEffect(() => {
+    if (readingTarget !== null && readingTarget !== readingScope) setReadingTarget(null)
+  }, [readingTarget, readingScope])
+
   if (!memory) {
     if (!waitingForConnection && memoryQuery.isFetching) return <StatePanel status="loading" />
     return (
@@ -605,21 +629,6 @@ export function MemoryDetailView({
       dateLabel !== savedDateLabel &&
       eventDay.safeParse(memory.memoryDate).success &&
       savedInstant.safeParse(memory.createdAt).success,
-  )
-  const partnerId = relationship.data?.partnerId ?? null
-  const isPartner = Boolean(partnerId && currentMemory.userId === partnerId)
-  const canCopy = Boolean(
-    userId &&
-      memoryId === currentMemory.id &&
-      memoryQuery.isEnabled &&
-      memoryQuery.isSuccess &&
-      !memoryQuery.isPlaceholderData &&
-      (isOwn ||
-        (isPartner &&
-          relationship.isEnabled &&
-          relationship.isSuccess &&
-          !relationship.isPlaceholderData &&
-          relationship.data?.userId === userId)),
   )
   const copyText = memory.caption ? `${memory.title}\n\n${memory.caption}` : memory.title
   const creatorName =
@@ -1110,9 +1119,12 @@ export function MemoryDetailView({
   }
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="group/reader flex flex-col gap-6" data-reading={reading || undefined}>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <nav aria-label={t('nav.current_section')} className="min-w-0 text-sm font-medium">
+        <nav
+          aria-label={t('nav.current_section')}
+          className="min-w-0 text-sm font-medium group-data-reading/reader:hidden"
+        >
           <ol className="flex items-center gap-2">
             <li>
               <Link
@@ -1133,22 +1145,50 @@ export function MemoryDetailView({
             </li>
           </ol>
         </nav>
-        {isOwn ? (
-          <div className="flex flex-wrap gap-2">
-            <Button className="min-h-11" onPress={openEditModal} size="sm" variant="secondary">
-              <Icon name="Pencil" size="sm" />
-              {t('common.edit')}
+        <div className="flex flex-wrap gap-2">
+          {readingScope !== null ? (
+            <Button
+              aria-pressed={reading}
+              className="min-h-11"
+              onPress={() => setReadingTarget(reading ? null : readingScope)}
+              size="sm"
+              variant="secondary"
+            >
+              {reading ? t('memories.leave_reading_mode') : t('memories.reading_mode')}
             </Button>
-            <Button className="min-h-11" onPress={openDeleteModal} size="sm" variant="danger-soft">
-              <Icon name="Trash2" size="sm" />
-              {t('common.delete')}
-            </Button>
-          </div>
-        ) : null}
+          ) : null}
+          {isOwn && !reading ? (
+            <>
+              <Button className="min-h-11" onPress={openEditModal} size="sm" variant="secondary">
+                <Icon name="Pencil" size="sm" />
+                {t('common.edit')}
+              </Button>
+              <Button
+                className="min-h-11"
+                onPress={openDeleteModal}
+                size="sm"
+                variant="danger-soft"
+              >
+                <Icon name="Trash2" size="sm" />
+                {t('common.delete')}
+              </Button>
+            </>
+          ) : null}
+        </div>
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-[1.15fr_0.85fr]">
-        <div className="flex min-w-0 flex-col gap-3">
+      <div
+        className={
+          reading
+            ? 'mx-auto grid w-full max-w-3xl gap-4'
+            : 'grid gap-6 lg:grid-cols-[1.15fr_0.85fr]'
+        }
+      >
+        <div
+          className={
+            reading && mediaState.kind === 'none' ? 'hidden' : 'flex min-w-0 flex-col gap-3'
+          }
+        >
           {mediaState.kind === 'ready' && mediaState.media === 'video' ? (
             <MemoryVideo
               key={`${viewerScopeKey}:${mediaState.url}:${mediaRetryVersion}`}
@@ -1235,7 +1275,7 @@ export function MemoryDetailView({
             <h1 className="text-2xl font-semibold tracking-tight text-foreground [overflow-wrap:anywhere]">
               {memory.title}
             </h1>
-            <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-muted group-data-reading/reader:hidden">
               <span className="inline-flex items-center gap-1">
                 <Icon name="Calendar" size="sm" />
                 <span>
@@ -1251,24 +1291,26 @@ export function MemoryDetailView({
               <span aria-hidden="true">·</span>
               <span>{t('memories.updated_at', { date: formatDateTime(memory.updatedAt) })}</span>
             </div>
-            <span className="inline-flex w-fit max-w-full items-center gap-1.5 rounded-full bg-accent-soft/70 px-3 py-1 text-xs font-medium text-accent-soft-foreground">
+            <span className="inline-flex w-fit max-w-full items-center gap-1.5 rounded-full bg-accent-soft/70 px-3 py-1 text-xs font-medium text-accent-soft-foreground group-data-reading/reader:hidden">
               <Icon name={isOwn ? 'User' : 'Heart'} size="sm" />
               <span className="truncate">{shareLabel}</span>
             </span>
-            <p className="text-xs text-muted">{t('memories.visibility_note')}</p>
+            <p className="text-xs text-muted group-data-reading/reader:hidden">
+              {t('memories.visibility_note')}
+            </p>
           </div>
 
           {memory.caption ? (
-            <p className="text-sm leading-relaxed whitespace-pre-wrap text-foreground [overflow-wrap:anywhere]">
+            <p className="text-sm leading-relaxed whitespace-pre-wrap text-foreground [overflow-wrap:anywhere] group-data-reading/reader:text-base">
               {memory.caption}
             </p>
           ) : null}
 
-          {canCopy && copyText ? (
+          {confirmedViewer && !reading && copyText ? (
             <CopyMemoryText key={JSON.stringify([viewerScopeKey, copyText])} text={copyText} />
           ) : null}
 
-          <div className="mt-auto flex min-w-0 items-center gap-3 border-t border-border pt-4">
+          <div className="mt-auto flex min-w-0 items-center gap-3 border-t border-border pt-4 group-data-reading/reader:hidden">
             <Avatar className="size-9 shrink-0">
               {memory.creatorAvatarUrl ? (
                 <Avatar.Image alt={creatorName} src={memory.creatorAvatarUrl} />
@@ -1283,7 +1325,7 @@ export function MemoryDetailView({
             </div>
           </div>
 
-          {!isOwn ? (
+          {!isOwn && !reading ? (
             <Alert role="status" status="default">
               <Alert.Indicator>
                 <Icon name="CircleAlert" size="sm" />
