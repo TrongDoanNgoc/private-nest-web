@@ -1,6 +1,6 @@
 'use client'
 
-import { Alert, Button, Spinner } from '@heroui/react'
+import { Alert, Button, Modal, Spinner } from '@heroui/react'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { animate } from 'motion/react'
 import Link from 'next/link'
@@ -148,6 +148,34 @@ function PreviewImage({
   }, [shouldAnimate])
 
   return <img alt={alt} className={className} ref={imageRef} src={src} />
+}
+
+function DraftPreviewAction({ alt, src }: { alt: string; src: string }) {
+  return (
+    <Modal>
+      <Button className="min-h-11" size="sm" type="button" variant="secondary">
+        <Icon name="Image" size="sm" />
+        {t('memories.view_full_image')}
+      </Button>
+      <Modal.Backdrop>
+        <Modal.Container placement="center" size="full">
+          <Modal.Dialog className="flex h-dvh max-h-dvh flex-col gap-3 bg-overlay p-3 sm:p-6">
+            <Modal.Header className="flex shrink-0 flex-row items-center justify-between gap-3 p-0">
+              <Modal.Heading className="min-w-0 truncate text-base font-semibold text-foreground">
+                {t('memories.selected_photo')}
+              </Modal.Heading>
+              <Button className="min-h-11 shrink-0" slot="close" type="button" variant="secondary">
+                {t('memories.close_full_image')}
+              </Button>
+            </Modal.Header>
+            <Modal.Body className="min-h-0 flex-1 overflow-hidden p-0">
+              <img alt={alt} className="block h-full w-full object-contain" src={src} />
+            </Modal.Body>
+          </Modal.Dialog>
+        </Modal.Container>
+      </Modal.Backdrop>
+    </Modal>
+  )
 }
 
 const STATUS_LABEL: Record<PhotoSaveStatus, string> = {
@@ -442,14 +470,14 @@ export function MemoryCreateView() {
 
   function onDragOver(event: DragEvent<HTMLElement>) {
     event.preventDefault()
-    if (pickerDisabled) return
+    if (pickerDisabled || !event.currentTarget.contains(event.target as Node)) return
     setDragActive(true)
   }
 
   function onDrop(event: DragEvent<HTMLElement>) {
     event.preventDefault()
     setDragActive(false)
-    if (pickerDisabled) return
+    if (pickerDisabled || !event.currentTarget.contains(event.target as Node)) return
     void selectFirstFile(event.dataTransfer.files)
   }
 
@@ -605,6 +633,13 @@ export function MemoryCreateView() {
                 ) : null}
 
                 <div className="flex flex-wrap items-center gap-2">
+                  {draft.file && draft.previewUrl ? (
+                    <DraftPreviewAction
+                      alt={draft.file.name}
+                      key={`${userId}:${draft.previewUrl}`}
+                      src={draft.previewUrl}
+                    />
+                  ) : null}
                   <Button
                     aria-describedby="memory-photo-paste-hint"
                     className="min-h-11"
