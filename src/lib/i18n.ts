@@ -437,6 +437,7 @@ const vi = {
   'memories.compact_layout': 'Danh sách thu gọn',
   'memories.album_month': 'Tháng {month}/{year}',
   'memories.album_undated': 'Chưa rõ tháng',
+  'memories.page_added': 'Đã thêm {count} kỷ niệm vào kết quả đang hiển thị.',
   'memories.loaded_count': 'Đã tải {count} kỷ niệm',
   'memories.search_loaded': 'Tìm theo tiêu đề hoặc chú thích trong kỷ niệm đã tải',
   'memories.clear_search': 'Xóa tìm kiếm',

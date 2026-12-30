@@ -157,6 +157,7 @@ export function MemoryListCard({
       <Link
         aria-label={`${t('memories.open')}: ${memory.title}`}
         className="focus-ring group block min-w-0 rounded-3xl"
+        data-memory-id={memory.id}
         href={href}
       >
         <Card

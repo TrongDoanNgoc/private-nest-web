@@ -3,7 +3,7 @@
 import { Button, Input, Label, Spinner, ToggleButton, ToggleButtonGroup } from '@heroui/react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Icon } from '@/components/ui/Icon'
 import { PageHeader } from '@/components/ui/PageHeader'
 import { StatePanel } from '@/components/ui/StatePanel'
@@ -35,7 +35,7 @@ import {
 } from '@/features/memories/hooks/useMemories'
 import type { Memory } from '@/features/memories/types'
 import { t } from '@/lib/i18n'
-import { getVerifiedMediaViewer } from '@/lib/media'
+import { getMediaEpoch, getVerifiedMediaViewer } from '@/lib/media'
 
 type Filter = 'all' | 'mine' | 'partner'
 type MediaFilter = 'all' | 'photo' | 'video' | 'text'
@@ -98,6 +98,15 @@ export function MemoriesView({ initialFilter }: { initialFilter?: string }) {
   const queryClient = useQueryClient()
   const listScope = resolveMemoriesListScope({ filter, userId, partnerId })
   const memories = useMemories(listScope)
+  const gridRef = useRef<HTMLDivElement>(null)
+  const pageStatusRef = useRef<HTMLParagraphElement>(null)
+  const [arrival, setArrival] = useState<{
+    data: typeof memories.data
+    epoch: number
+    region: HTMLParagraphElement
+    trigger: Element | null
+    ids: Set<string>
+  } | null>(null)
   const listInfiniteKey = memoryKeys.listInfinite(userId, scopeToQueryKey(listScope))
   const partnerFilterState = filter === 'partner' ? relationshipState.kind : null
 
@@ -209,6 +218,46 @@ export function MemoriesView({ initialFilter }: { initialFilter?: string }) {
     : [['', results]]
   const randomPool = filtering ? results : eligible
 
+  useLayoutEffect(() => {
+    if (!arrival) return
+    if (
+      pageStatusRef.current !== arrival.region ||
+      !arrival.region.isConnected ||
+      getVerifiedMediaViewer() !== userId ||
+      getMediaEpoch() !== arrival.epoch ||
+      queryClient.getQueryData(listInfiniteKey) !== arrival.data ||
+      (filter !== 'mine' &&
+        queryClient.getQueryData(authKeys.relationship(userId)) !== relationship.data)
+    ) {
+      setArrival(null)
+      return
+    }
+    if (memories.data !== arrival.data) return
+    setArrival(null)
+    const allowed = new Set(eligible.map((memory) => memory.id))
+    const cards = Array.from(
+      gridRef.current?.querySelectorAll<HTMLAnchorElement>('a[data-memory-id]') ?? [],
+    ).filter(
+      (link) =>
+        link.dataset.memoryId &&
+        allowed.has(link.dataset.memoryId) &&
+        arrival.ids.has(link.dataset.memoryId),
+    )
+    arrival.region.textContent = t('memories.page_added', { count: cards.length })
+    if (document.activeElement === document.body || document.activeElement === arrival.trigger) {
+      cards[0]?.focus()
+    }
+  }, [
+    arrival,
+    eligible,
+    filter,
+    listInfiniteKey,
+    memories.data,
+    queryClient,
+    relationship.data,
+    userId,
+  ])
+
   function openRandomMemory() {
     if (
       !randomPool.length ||
@@ -282,10 +331,40 @@ export function MemoriesView({ initialFilter }: { initialFilter?: string }) {
 
   function fetchNextMemoriesPage() {
     if (queryClient.getQueryState(listInfiniteKey)?.fetchStatus !== 'idle') return
-    return runMemoriesFetchNextPage(queryClient, listInfiniteKey, memories.fetchNextPage, {
-      isRefetching: memories.isRefetching,
-      isFetchingNextPage: memories.isFetchingNextPage,
-    })
+    const region = pageStatusRef.current
+    const before = memories.data
+    const trigger = document.activeElement
+    const epoch = getMediaEpoch()
+    if (region) region.textContent = ''
+    return runMemoriesFetchNextPage(
+      queryClient,
+      listInfiniteKey,
+      async (options) => {
+        const next = await memories.fetchNextPage(options)
+        if (
+          region?.isConnected &&
+          before &&
+          next.isSuccess &&
+          next.data.pages.length === before.pages.length + 1 &&
+          next.data.pages.at(-1) &&
+          queryClient.getQueryData(listInfiniteKey) === next.data
+        ) {
+          const seen = new Set(visible.map((memory) => memory.id))
+          const ids = new Set(
+            next.data.pages
+              .at(-1)
+              ?.items.map((memory) => memory.id)
+              .filter((id) => !seen.has(id)),
+          )
+          setArrival({ data: next.data, epoch, region, trigger, ids })
+        }
+        return next
+      },
+      {
+        isRefetching: memories.isRefetching,
+        isFetchingNextPage: memories.isFetchingNextPage,
+      },
+    )
   }
 
   function refreshAlbum() {
@@ -543,7 +622,14 @@ export function MemoriesView({ initialFilter }: { initialFilter?: string }) {
               ) : null}
             </div>
           ) : null}
+          <p
+            className="sr-only"
+            key={JSON.stringify([searchScope, needle, media])}
+            ref={pageStatusRef}
+            role="status"
+          />
           <div
+            ref={gridRef}
             className={
               compact
                 ? 'grid grid-cols-1 gap-2'
