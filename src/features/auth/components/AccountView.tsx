@@ -523,13 +523,23 @@ function AccountForViewer({ userId, email }: ReturnType<typeof useCurrentUser>) 
             <Icon className="text-success-soft-foreground" name="CircleCheck" size="sm" />
             <span>{t('home.connected')}</span>
           </h2>
-          <Link
-            className={`${buttonVariants({ size: 'sm', variant: 'secondary' })} min-h-11`}
-            href="/home"
-          >
-            <Icon name="Home" size="sm" />
-            <span>{t('nav.home')}</span>
-          </Link>
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              className={`${buttonVariants({ size: 'sm', variant: 'secondary' })} min-h-11`}
+              href="/home"
+            >
+              <Icon name="Home" size="sm" />
+              <span>{t('nav.home')}</span>
+            </Link>
+            <Link
+              className={`${buttonVariants({ size: 'sm', variant: 'secondary' })} min-h-11`}
+              href="/memories?filter=mine"
+              prefetch={false}
+            >
+              <Icon name="Image" size="sm" />
+              <span>{t('memories.owned_by_you')}</span>
+            </Link>
+          </div>
         </div>
       )}
 
